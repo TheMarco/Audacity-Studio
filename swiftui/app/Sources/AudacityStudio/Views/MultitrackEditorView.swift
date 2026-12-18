@@ -66,7 +66,78 @@ struct MultitrackEditorView: View {
                 Rectangle().fill(StudioTheme.border).frame(height: 1)
             }
 
-            // Main Vertically Scrollable Multitrack Lanes
+            // Main Vertically Scrollable Multitrack Lanes (or Clean Apple Pro Empty Session Canvas)
+            if store.snapshot.tracks.isEmpty {
+                VStack(spacing: 18) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(0.035))
+                            .frame(width: 68, height: 68)
+                            .overlay(Circle().strokeBorder(StudioTheme.borderLight, lineWidth: 0.75))
+                        Image(systemName: "waveform")
+                            .font(.system(size: 26, weight: .light))
+                            .foregroundStyle(StudioTheme.textSecondary)
+                    }
+
+                    VStack(spacing: 5) {
+                        Text("New Multitrack Session")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(StudioTheme.textPrimary)
+                        Text("Drop audio files anywhere here, add a track, or press Record to begin.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(StudioTheme.textMuted)
+                    }
+
+                    HStack(spacing: 10) {
+                        Button { store.importAudioPanel() } label: {
+                            Label("Import Audio…", systemImage: "square.and.arrow.down")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 7)
+                                .background(StudioTheme.auditionBlue, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { store.addWaveTrack(channels: 2) } label: {
+                            Label("New Stereo Track", systemImage: "plus")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(StudioTheme.textPrimary)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button { store.openProjectPanel() } label: {
+                            Label("Open Project…", systemImage: "folder")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(StudioTheme.textPrimary)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(StudioTheme.bgCanvas)
+                .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+                    handleFileDrop(providers)
+                }
+                .overlay {
+                    if isDropTargeted {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(StudioTheme.auditionBlue, style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
+                            .background(StudioTheme.auditionBlue.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .padding(12)
+                            .allowsHitTesting(false)
+                    }
+                }
+            } else {
             ScrollView(.vertical, showsIndicators: true) {
                 HStack(alignment: .top, spacing: 0) {
                     // Left Track Headers Column
@@ -195,6 +266,7 @@ struct MultitrackEditorView: View {
                         .padding(8)
                         .allowsHitTesting(false)
                 }
+            }
             }
         }
         .background(StudioTheme.bgCanvas)

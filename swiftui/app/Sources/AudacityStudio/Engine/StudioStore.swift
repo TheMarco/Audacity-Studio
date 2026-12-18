@@ -106,12 +106,7 @@ final class StudioStore {
         reloadCatalogs()
         refreshSnapshot()
         startPollingTimer()
-
-        // Create a rich starter Multitrack session immediately if empty so user can play & test right away
-        if snapshot.tracks.isEmpty {
-            createStarterSession()
-        }
-        statusMessage = "Audacity Studio Engine Ready (\(effects.count) effects & plugins loaded)"
+        statusMessage = "Ready  •  \(effects.count) effects & plugins loaded"
     }
 
     func shutdownEngine() {
