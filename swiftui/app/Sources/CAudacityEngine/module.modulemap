@@ -1,0 +1,5 @@
+module CAudacityEngine [system] {
+    header "shim.h"
+    link "AudacityEngine"
+    export *
+}

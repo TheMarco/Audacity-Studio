@@ -1,0 +1,317 @@
+# Audacity Studio — Headless AU3 Engine Shared Library for Native SwiftUI macOS App
+cmake_minimum_required(VERSION 3.25)
+
+project(AudacityStudioEngine LANGUAGES C CXX OBJC OBJCXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "macOS build architecture" FORCE)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment target")
+
+# Locate upstream Audacity 4.0.2 root
+get_filename_component(AU4_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(AUDACITY_ROOT "${AU4_ROOT}/au3")
+set(MUSE_FRAMEWORK_PATH "${AU4_ROOT}/muse")
+set(MUSE_FRAMEWORK_SRC_PATH "${MUSE_FRAMEWORK_PATH}/framework")
+
+set(CMAKE_MODULE_PATH
+    "${AU4_ROOT}"
+    "${AU4_ROOT}/buildscripts/cmake"
+    "${MUSE_FRAMEWORK_PATH}/buildscripts/cmake"
+    "${MUSE_FRAMEWORK_PATH}/framework/cmake"
+    ${CMAKE_MODULE_PATH}
+)
+
+# Feature options — full Audacity capability parity
+set(AU_BUILD_CLOUD_AUDIOCOM OFF CACHE BOOL "" FORCE)
+set(AU_MODULE_EFFECTS_VST ON CACHE BOOL "" FORCE)
+set(AU_MODULE_EFFECTS_NYQUIST ON CACHE BOOL "" FORCE)
+set(AU_MODULE_EFFECTS_AUDIO_UNIT ON CACHE BOOL "" FORCE)
+set(AU_MODULE_EFFECTS_LV2 OFF CACHE BOOL "" FORCE)
+set(AU_USE_SBSMS ON CACHE BOOL "" FORCE)
+set(AU_USE_SOUNDTOUCH ON CACHE BOOL "" FORCE)
+set(AU_USE_LIBCURL OFF CACHE BOOL "" FORCE)
+set(AU_USE_PORTMIXER ON CACHE BOOL "" FORCE)
+set(MUSE_ENABLE_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+
+include(GetPlatformInfo)
+include(version)
+include(SetupCompileWarnings)
+
+# Qt6 Core + Network + Gui (required by au3-strings, au3-network-manager, au3-musehub; NO QML/Quick/Widgets!)
+list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/qtbase" "/opt/homebrew")
+find_package(Qt6 REQUIRED COMPONENTS Core Network Gui)
+
+# Resolve external dependencies via muse_deps (uses prebuilts or offline-deps/downloads cache)
+set(EXTDEPS_DIR "${AU4_ROOT}/muse_deps")
+set(LOCAL_ROOT_PATH "${CMAKE_BINARY_DIR}/_deps")
+if (NOT DEFINED EXTDEPS_CACHE AND EXISTS "${AU4_ROOT}/offline-deps")
+    set(EXTDEPS_CACHE "${AU4_ROOT}/offline-deps" CACHE PATH "Offline dependency cache")
+endif()
+include("${EXTDEPS_DIR}/buildtools/manifest.cmake")
+include("${AU4_ROOT}/buildscripts/cmake/DependencyManifest.cmake")
+
+# Collect runtime dylibs from consumed deps for bundling into Audacity Studio.app
+set(AU_ENGINE_RUNTIME_LIBS "")
+get_property(_extdeps_consumed GLOBAL PROPERTY EXTDEPS_CONSUMED)
+foreach(_dep ${_extdeps_consumed})
+    get_property(_libs GLOBAL PROPERTY ${_dep}_INSTALL_LIBRARIES)
+    if (_libs)
+        list(APPEND AU_ENGINE_RUNTIME_LIBS ${_libs})
+    endif()
+    if (EXISTS "${LOCAL_ROOT_PATH}/${_dep}/lib")
+        list(APPEND CMAKE_BUILD_RPATH "${LOCAL_ROOT_PATH}/${_dep}/lib")
+    endif()
+endforeach()
+if (AU_ENGINE_RUNTIME_LIBS)
+    list(REMOVE_DUPLICATES AU_ENGINE_RUNTIME_LIBS)
+endif()
+
+# AU3 definitions and compatibility macros
+include("${AU4_ROOT}/src/au3wrap/au3wrapDefs.cmake")
+
+# Third-party engine libraries
+add_subdirectory("${AU4_ROOT}/src/au3wrap/thirdparty/pffft" au3-pffft)
+add_subdirectory("${AU4_ROOT}/src/au3wrap/thirdparty/portmixer" au3-portmixer)
+tft_add_to_build()
+rapidjson_add_to_build()
+
+# Nyquist C/C++ Lisp DSP engine
+add_subdirectory("${AU4_ROOT}/src/effects/nyquist/libnyquist" au3-libnyquist)
+
+# VST3 SDK static library (clean standalone target without Muse module wrapper)
+get_property(VST3_SDK_PATH GLOBAL PROPERTY vst3sdk_SOURCE_DIR)
+if (NOT VST3_SDK_PATH)
+    message(FATAL_ERROR "[vst3sdk] not populated by DependencyManifest")
+endif()
+add_library(vst_sdk_3 STATIC
+    ${VST3_SDK_PATH}/base/source/baseiids.cpp
+    ${VST3_SDK_PATH}/base/source/fbuffer.cpp
+    ${VST3_SDK_PATH}/base/source/fdebug.cpp
+    ${VST3_SDK_PATH}/base/source/fdynlib.cpp
+    ${VST3_SDK_PATH}/base/source/fobject.cpp
+    ${VST3_SDK_PATH}/base/source/fstreamer.cpp
+    ${VST3_SDK_PATH}/base/source/fstring.cpp
+    ${VST3_SDK_PATH}/base/source/updatehandler.cpp
+    ${VST3_SDK_PATH}/base/source/timer.cpp
+    ${VST3_SDK_PATH}/base/thread/source/fcondition.cpp
+    ${VST3_SDK_PATH}/base/thread/source/flock.cpp
+    ${VST3_SDK_PATH}/pluginterfaces/base/conststringtable.cpp
+    ${VST3_SDK_PATH}/pluginterfaces/base/coreiids.cpp
+    ${VST3_SDK_PATH}/pluginterfaces/base/funknown.cpp
+    ${VST3_SDK_PATH}/pluginterfaces/base/ustring.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/commoniids.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/commonstringconvert.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/openurl.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/pluginview.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/common/memorystream.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/main/pluginfactory.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/vstpresetfile.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/connectionproxy.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/eventlist.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/hostclasses.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/module.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/parameterchanges.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/pluginterfacesupport.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/processdata.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/plugprovider.cpp
+    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/module_mac.mm
+    ${VST3_SDK_PATH}/public.sdk/source/common/threadchecker_mac.mm
+)
+target_include_directories(vst_sdk_3 PUBLIC "${VST3_SDK_PATH}")
+target_compile_definitions(vst_sdk_3 PRIVATE RELEASE)
+target_compile_options(vst_sdk_3 PRIVATE -w -fobjc-arc)
+
+# All headless AU3 libraries
+add_subdirectory("${AUDACITY_ROOT}/libraries" au3-libraries)
+
+# AU3 import/export format modules (PCM/WAV/AIFF, FLAC, MP3, OGG, Opus, MP2, WavPack, FFmpeg)
+set(AU3_IMPORT_EXPORT_SRC
+    ${IMPORT_EXPORT_MODULE}/RegisterExportPlugins.cpp
+    ${IMPORT_EXPORT_MODULE}/RegisterImportPlugins.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-mp3/ExportMP3.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-mpg123/ImportMP3_MPG123.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-wavpack/ExportWavPack.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-wavpack/ImportWavPack.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-pcm/ExportPCM.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-pcm/ImportPCM.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ogg/ExportOGG.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ogg/ImportOGG.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-flac/ExportFLAC.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-flac/ImportFLAC.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-opus/ExportOpus.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-opus/ImportOpus.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-mp2/ExportMP2.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/FFmpeg.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/ExportFFmpegOptions.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/FFmpegFunctions.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/FifoBuffer.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVCodecContextWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVCodecWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVDictionaryWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVFormatContextWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVFrameWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVInputFormatWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVIOContextWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVOutputFormatWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVPacketWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/wrappers/AVStreamWrapper.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/DynamicLibraryHelpers.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/FFmpegAPIResolver.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/55/AVCodecIDLookup.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/55/AVCodecImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/55/AVFormatImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/52/AVUtilImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/57/AVCodecIDLookup.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/57/AVCodecImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/57/AVFormatImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/55/AVUtilImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/58/AVCodecIDLookup.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/58/AVCodecImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/58/AVFormatImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/56/AVUtilImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/59/AVCodecIDLookup.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/59/AVCodecImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/59/AVFormatImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/57/AVUtilImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/60/AVCodecIDLookup.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/60/AVCodecImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/60/AVFormatImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/58/AVUtilImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/61/AVCodecIDLookup.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/61/AVCodecImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/61/AVFormatImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/59/AVUtilImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/62/AVCodecIDLookup.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/62/AVCodecImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/62/AVFormatImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/60/AVUtilImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/63/AVCodecIDLookup.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/63/AVCodecImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/63/AVFormatImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/61/AVUtilImpl.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avcodec/AVCodecFunctionsLoader.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avformat/AVFormatFunctionsLoader.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/impl/avutil/AVUtilFunctionsLoader.cpp
+)
+
+# All pure-C++ built-in DSP effects from Audacity 4's builtin_collection
+set(BC "${AU4_ROOT}/src/effects/builtin_collection")
+set(AU4_BUILTIN_EFFECTS_SRC
+    ${BC}/common/generatoreffect.cpp
+    ${BC}/amplify/amplifyeffect.cpp
+    ${BC}/loudness/normalizeloudnesseffect.cpp
+    ${BC}/clickremoval/clickremovaleffect.cpp
+    ${BC}/dynamics/compressor/compressoreffect.cpp
+    ${BC}/dynamics/limiter/limitereffect.cpp
+    ${BC}/normalize/normalizeeffect.cpp
+    ${BC}/removedcoffset/removedcoffseteffect.cpp
+    ${BC}/tonegen/chirpeffect.cpp
+    ${BC}/tonegen/toneeffect.cpp
+    ${BC}/reverb/reverbeffect.cpp
+    ${BC}/basstreble/basstrebleeffect.cpp
+    ${BC}/paulstretch/paulstretcheffect.cpp
+    ${BC}/dtmfgen/dtmfgenerator.cpp
+    ${BC}/silencegen/silencegenerator.cpp
+    ${BC}/slidingstretch/slidingstretcheffect.cpp
+    ${BC}/noisegen/noisegenerator.cpp
+    ${BC}/noisereduction/noisereductioneffect.cpp
+    ${BC}/fade/fadeeffect.cpp
+    ${BC}/equalization_common/equalizationenvelopeutils.cpp
+    ${BC}/graphiceq/graphiceq.cpp
+    ${BC}/filtercurveeq/filtercurveeq.cpp
+    ${BC}/invert/inverteffect.cpp
+    ${BC}/reverse/reverseeffect.cpp
+    ${BC}/repair/repaireffect.cpp
+    ${BC}/truncatesilence/truncatesilenceeffect.cpp
+    ${BC}/changepitch/changepitcheffect.cpp
+)
+
+add_library(AudacityEngine SHARED
+    src/engine_core.cpp
+    src/engine_tracks.cpp
+    src/engine_transport.cpp
+    src/engine_effects.cpp
+    src/engine_plugin_ui.mm
+    src/muse_shims.cpp
+    ${AU4_ROOT}/src/shared/types/decibel.cpp
+    ${AU3_IMPORT_EXPORT_SRC}
+    ${AU4_BUILTIN_EFFECTS_SRC}
+)
+
+set_source_files_properties(src/engine_plugin_ui.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+
+target_include_directories(AudacityEngine
+    PUBLIC
+        "${CMAKE_CURRENT_LIST_DIR}/include"
+    PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/shims"
+        "${AU4_ROOT}/src"
+        "${AU4_ROOT}/src/effects/builtin_collection"
+        "${MUSE_FRAMEWORK_PATH}"
+        "${MUSE_FRAMEWORK_SRC_PATH}"
+        "${MUSE_FRAMEWORK_SRC_PATH}/global"
+        ${AU3_INCLUDE}
+)
+
+target_compile_definitions(AudacityEngine
+    PRIVATE
+        ${AU3_DEF}
+        -DBUILTIN_EFFECTS_API=
+        -DUSE_NYQUIST=1
+)
+
+target_compile_options(AudacityEngine PRIVATE -w)
+
+find_library(APPKIT_FW AppKit REQUIRED)
+find_library(AUDIOTOOLBOX_FW AudioToolbox REQUIRED)
+find_library(AUDIOUNIT_FW AudioUnit REQUIRED)
+find_library(COREAUDIO_FW CoreAudio REQUIRED)
+find_library(COREAUDIOKIT_FW CoreAudioKit REQUIRED)
+find_library(COREFOUNDATION_FW CoreFoundation REQUIRED)
+
+target_link_libraries(AudacityEngine
+    PRIVATE
+        ${AU3_LIBRARIES_LIST}
+        ${AU3_LINK}
+        twolame
+        sqlite
+        rapidjson::rapidjson
+        libsbsms
+        soundtouch
+        libnyquist
+        pffft
+        portmixer
+        vst_sdk_3
+        Qt6::Core
+        Qt6::Network
+        Qt6::Gui
+        ${APPKIT_FW}
+        ${AUDIOTOOLBOX_FW}
+        ${AUDIOUNIT_FW}
+        ${COREAUDIO_FW}
+        ${COREAUDIOKIT_FW}
+        ${COREFOUNDATION_FW}
+)
+
+set_target_properties(AudacityEngine PROPERTIES
+    INSTALL_RPATH "@loader_path;@loader_path/../Frameworks"
+    BUILD_WITH_INSTALL_RPATH OFF
+)
+
+# Write out runtime dylib manifest so the packaging script bundles every dependency cleanly
+file(WRITE "${CMAKE_BINARY_DIR}/runtime_libs.txt" "")
+foreach(_lib ${AU_ENGINE_RUNTIME_LIBS})
+    file(APPEND "${CMAKE_BINARY_DIR}/runtime_libs.txt" "${_lib}\n")
+endforeach()
+
+# Automated end-to-end engine smoke test
+add_executable(audacity_engine_smoke_test tests/engine_smoke_test.cpp)
+target_link_libraries(audacity_engine_smoke_test PRIVATE AudacityEngine rapidjson::rapidjson)
+target_include_directories(audacity_engine_smoke_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/include")
+target_compile_definitions(audacity_engine_smoke_test PRIVATE AU4_DEFAULT_SHARE_DIR="${AU4_ROOT}/share")
+

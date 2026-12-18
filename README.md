@@ -1,4 +1,12 @@
-# Audacity
+# Audacity-SwiftUI (Audacity Studio for macOS)
+
+> **Native macOS SwiftUI + Metal fork of [Audacity 4.0.2](https://github.com/audacity/audacity/releases/tag/Audacity-4.0.2)** modeled closely on **Adobe Audition**, bridged directly to Audacity's full headless C++ AU3 audio engine with complete capability parity.
+>
+> See **[`swiftui/README.md`](swiftui/README.md)** for architecture details, feature coverage, and one-command macOS build instructions (`./swiftui/scripts/build_app.sh`).
+
+---
+
+# Audacity (Upstream 4.0.2)
 
 [![Coverage](https://s3.us-east-1.amazonaws.com/extensions.musescore.org/test/code_coverage/au_coverage_badge.svg)](https://github.com/audacity/audacity/actions/workflows/au4_check_unit_tests.yml)
 

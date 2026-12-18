@@ -1,0 +1,4 @@
+module CAudacityEngine {
+    header "audacity_engine.h"
+    export *
+}

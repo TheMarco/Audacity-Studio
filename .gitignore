@@ -277,3 +277,12 @@ CMakeUserPresets.json
 
 .claude/settings.local.json
 _deps/
+
+# Audacity Studio (SwiftUI + Metal macOS build outputs & local offline deps)
+swiftui/build-engine/
+swiftui/dist/
+swiftui/app/.build/
+swiftui/app/.swiftpm/
+offline-deps/
+.DS_Store
+
