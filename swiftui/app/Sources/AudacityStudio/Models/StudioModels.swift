@@ -1,4 +1,58 @@
 import SwiftUI
+import AppKit
+
+// ============================================================================
+// Safe AppKit Cursor Rect Modifier (Zero NSCursor.push/pop Stack Leaks!)
+// ============================================================================
+
+struct CursorRectView: NSViewRepresentable {
+    let cursor: NSCursor
+
+    func makeNSView(context: Context) -> CursorTrackingNSView {
+        let view = CursorTrackingNSView()
+        view.cursor = cursor
+        return view
+    }
+
+    func updateNSView(_ nsView: CursorTrackingNSView, context: Context) {
+        if nsView.cursor !== cursor {
+            nsView.cursor = cursor
+            nsView.window?.invalidateCursorRects(for: nsView)
+        }
+    }
+
+    final class CursorTrackingNSView: NSView {
+        var cursor: NSCursor = .arrow
+        override func resetCursorRects() {
+            discardCursorRects()
+            let rect = visibleRect
+            if !rect.isEmpty {
+                addCursorRect(rect, cursor: cursor)
+            }
+        }
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            window?.invalidateCursorRects(for: self)
+        }
+        override func setFrameOrigin(_ newOrigin: NSPoint) {
+            super.setFrameOrigin(newOrigin)
+            window?.invalidateCursorRects(for: self)
+        }
+        override func layout() {
+            super.layout()
+            window?.invalidateCursorRects(for: self)
+        }
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil // Never intercept mouse clicks or drags!
+        }
+    }
+}
+
+extension View {
+    func studioCursor(_ cursor: NSCursor) -> some View {
+        background(CursorRectView(cursor: cursor))
+    }
+}
 
 // ============================================================================
 // Apple Pro Studio Design Tokens (Final Cut Pro / Logic Pro / Lightroom)
@@ -6,53 +60,101 @@ import SwiftUI
 // ============================================================================
 
 enum StudioTheme {
-    // Neutral calibrated obsidian luminance hierarchy (zero muddy blue cast)
-    static let bgVoid       = Color(white: 0.055) // #0E0E0F deep recessed wells / LCD / meters
-    static let bgCanvas     = Color(white: 0.082) // #151517 main timeline backdrop
-    static let bgPanel      = Color(white: 0.112) // #1C1C1E sidebar / inspector / mixer shell
-    static let bgElevated   = Color(white: 0.145) // #252528 cards / rack slots / active headers
-    static let bgHeader     = Color(white: 0.130) // #212124 unified control bar / headers
-    static let bgControl    = Color(white: 0.185) // #2F2F33 interactive pill surfaces
+    // Neutral calibrated Apple Pro obsidian luminance hierarchy (Final Cut Pro / Logic Pro)
+    static let bgVoid       = Color(red: 0.068, green: 0.071, blue: 0.082) // #111215 recessed wells / meter tracks
+    static let bgCanvas     = Color(red: 0.082, green: 0.086, blue: 0.098) // #151619 main timeline canvas
+    static let bgPanel      = Color(red: 0.114, green: 0.118, blue: 0.133) // #1D1E22 inspector / sidebar / mixer
+    static let bgElevated   = Color(red: 0.149, green: 0.153, blue: 0.173) // #26272C active headers / inserts
+    static let bgHeader     = Color(red: 0.133, green: 0.137, blue: 0.153) // #222327 toolbar / section headers
+    static let bgControl    = Color(red: 0.188, green: 0.196, blue: 0.216) // #303237 interactive pills
 
-    // Apple Pro hairline bevels & dark crevices (replaces heavy gray borders)
-    static let border       = Color.black.opacity(0.72)
+    // Crisp Apple Pro 1px dark crevices & hairlines (restrained, flat, no heavy gray boxes)
+    static let border       = Color.black.opacity(0.68)
     static let borderLight  = Color.white.opacity(0.085)
     static let borderSubtle = Color.white.opacity(0.055)
-    static let innerHighlight = Color.white.opacity(0.12)
+    static let innerHighlight = Color.white.opacity(0.11)
 
     // Calibrated SF Pro dark-mode typography scale
     static let textPrimary   = Color.white.opacity(0.92)
-    static let textSecondary = Color.white.opacity(0.60)
-    static let textMuted     = Color.white.opacity(0.38)
+    static let textSecondary = Color.white.opacity(0.62)
+    static let textMuted     = Color.white.opacity(0.42)
 
-    // Restrained Apple Pro accents (FCP / Logic Pro / Lightroom)
-    static let auditionCyan  = Color(red: 0.200, green: 0.720, blue: 0.960) // Logic/FCP Pro Sky-Teal
-    static let auditionBlue  = Color(red: 0.039, green: 0.518, blue: 1.000) // macOS Pro System Blue #0A84FF
-    static let timecodeGreen = Color(red: 0.340, green: 0.870, blue: 0.760) // Calm studio OLED readout
-    static let recordRed     = Color(red: 0.980, green: 0.265, blue: 0.255) // Apple Pro Crimson #FA4441
-    static let soloYellow    = Color(red: 0.990, green: 0.785, blue: 0.215) // Logic Pro Solo Gold
-    static let muteOrange    = Color(red: 0.980, green: 0.530, blue: 0.175) // Pro Amber Mute
-    static let meterGreen    = Color(red: 0.190, green: 0.820, blue: 0.345) // Apple Pro Green #30D158
-    static let meterYellow   = Color(red: 0.990, green: 0.810, blue: 0.140)
-    static let meterRed      = Color(red: 0.990, green: 0.235, blue: 0.220)
+    // Restrained Apple Pro accents (FCP / Logic Pro / Lightroom — zero neon glare)
+    static let auditionCyan  = Color(red: 0.325, green: 0.620, blue: 0.612) // #539E9C calm studio waveform teal
+    static let auditionBlue  = Color(red: 0.039, green: 0.518, blue: 1.000) // #0A84FF macOS Pro Accent Blue
+    static let timecodeGreen = Color(red: 0.480, green: 0.855, blue: 0.770) // Calm studio OLED readout
+    static let recordRed     = Color(red: 0.960, green: 0.275, blue: 0.265) // #F54644 Apple Pro Crimson
+    static let soloYellow    = Color(red: 0.965, green: 0.765, blue: 0.220) // Logic Pro Solo Gold
+    static let muteOrange    = Color(red: 0.955, green: 0.545, blue: 0.195) // Pro Amber Mute
+    static let meterGreen    = Color(red: 0.188, green: 0.800, blue: 0.365) // Calibrated IEC Green (< -12 dB)
+    static let meterYellow   = Color(red: 0.965, green: 0.790, blue: 0.175) // Calibrated IEC Yellow (-12..-3 dB)
+    static let meterRed      = Color(red: 0.965, green: 0.255, blue: 0.240) // Calibrated IEC Red (> -3 dB)
 
     // Refined muted-jewel track palette (Logic Pro / Final Cut Pro roles)
     static let trackColors: [Color] = [
-        Color(red: 0.18, green: 0.72, blue: 0.64), // 0: Studio Jade
-        Color(red: 0.22, green: 0.56, blue: 0.95), // 1: Pro Sapphire
-        Color(red: 0.90, green: 0.58, blue: 0.20), // 2: Warm Ochre
-        Color(red: 0.62, green: 0.44, blue: 0.92), // 3: Amethyst
-        Color(red: 0.88, green: 0.36, blue: 0.44), // 4: Rose Quartz
-        Color(red: 0.44, green: 0.78, blue: 0.34), // 5: Sage Emerald
-        Color(red: 0.84, green: 0.39, blue: 0.66), // 6: Orchid
-        Color(red: 0.20, green: 0.68, blue: 0.82), // 7: Glacier Cyan
-        Color(red: 0.90, green: 0.47, blue: 0.26), // 8: Terracotta
-        Color(red: 0.44, green: 0.52, blue: 0.92)  // 9: Cobalt
+        Color(red: 0.325, green: 0.620, blue: 0.612), // 0: Studio Teal (#539E9C)
+        Color(red: 0.285, green: 0.545, blue: 0.845), // 1: Pro Sapphire
+        Color(red: 0.815, green: 0.560, blue: 0.265), // 2: Warm Ochre
+        Color(red: 0.575, green: 0.450, blue: 0.825), // 3: Amethyst
+        Color(red: 0.810, green: 0.395, blue: 0.460), // 4: Rose Quartz
+        Color(red: 0.425, green: 0.715, blue: 0.380), // 5: Sage Emerald
+        Color(red: 0.765, green: 0.435, blue: 0.655), // 6: Orchid
+        Color(red: 0.285, green: 0.635, blue: 0.745), // 7: Glacier Cyan
+        Color(red: 0.830, green: 0.480, blue: 0.310), // 8: Terracotta
+        Color(red: 0.455, green: 0.525, blue: 0.835)  // 9: Cobalt
     ]
 
     static func trackColor(_ index: Int) -> Color {
         trackColors[((index % trackColors.count) + trackColors.count) % trackColors.count]
     }
+}
+
+// ============================================================================
+// Single Calibrated IEC / Logic Pro Meter & Fader Scale Transform
+// Guarantees 100% alignment between meter fill, RMS bar, peak hold, and dB labels!
+// ============================================================================
+
+enum CalibratedMeterScale {
+    /// Piecewise-linear IEC-style audio meter curve (-60 dB .. 0 dB):
+    /// Gives generous visual resolution in the working -24..0 dB studio range!
+    static func dbToNorm(_ db: Float) -> CGFloat {
+        if db <= -60.0 { return 0.0 }
+        if db >= 0.0   { return 1.0 }
+        // Knot points (dB -> normalized 0..1 from bottom):
+        //   0 dB -> 1.00
+        //  -3 dB -> 0.92
+        //  -6 dB -> 0.84
+        // -12 dB -> 0.68
+        // -18 dB -> 0.54
+        // -24 dB -> 0.42
+        // -36 dB -> 0.24
+        // -48 dB -> 0.10
+        // -60 dB -> 0.00
+        let knots: [(Float, CGFloat)] = [
+            (-60, 0.00), (-48, 0.10), (-36, 0.24), (-24, 0.42),
+            (-18, 0.54), (-12, 0.68), ( -6, 0.84), ( -3, 0.92), (0, 1.00)
+        ]
+        for i in 0..<(knots.count - 1) {
+            let (d0, y0) = knots[i]
+            let (d1, y1) = knots[i + 1]
+            if db >= d0 && db <= d1 {
+                let t = CGFloat((db - d0) / (d1 - d0))
+                return y0 + t * (y1 - y0)
+            }
+        }
+        return 0.0
+    }
+
+    static let tickMarks: [(db: Float, label: String)] = [
+        (0, "0"), (-6, "-6"), (-12, "-12"), (-24, "-24"), (-48, "-48")
+    ]
+}
+
+enum FollowMode: String, CaseIterable, Identifiable {
+    case off    = "Off"
+    case page   = "Page"
+    case smooth = "Smooth"
+    var id: String { rawValue }
 }
 
 // ============================================================================
@@ -109,6 +211,7 @@ struct LightroomSlider: View {
     var accent: Color = StudioTheme.auditionBlue
     var valueFormatter: (Double) -> String = { String(format: "%.1f", $0) }
     var compact: Bool = false
+    var onEditingEnd: (() -> Void)? = nil
 
     @State private var isHovering = false
 
@@ -147,6 +250,8 @@ struct LightroomSlider: View {
                 let thumbD: CGFloat = compact ? 10 : 12
                 let travel = max(1, w - thumbD)
                 let thumbX = travel * norm
+                let thumbCenterX = thumbD * 0.5 + thumbX
+                let zeroCenterX = thumbD * 0.5 + travel * zeroNorm
 
                 ZStack(alignment: .leading) {
                     // Recessed dark track groove
@@ -155,10 +260,10 @@ struct LightroomSlider: View {
                         .frame(height: compact ? 3 : 3.5)
                         .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
 
-                    // Active fill (bipolar from 0 or unipolar from left)
+                    // Active fill (bipolar from 0 or unipolar from left — aligned to thumb center!)
                     if hasBipolarZero {
-                        let lo = min(zeroNorm, norm) * w
-                        let hi = max(zeroNorm, norm) * w
+                        let lo = min(zeroCenterX, thumbCenterX)
+                        let hi = max(zeroCenterX, thumbCenterX)
                         Capsule()
                             .fill(accent.opacity(0.85))
                             .frame(width: max(2, hi - lo), height: compact ? 3 : 3.5)
@@ -167,11 +272,11 @@ struct LightroomSlider: View {
                         Rectangle()
                             .fill(Color.white.opacity(0.32))
                             .frame(width: 1, height: compact ? 7 : 8)
-                            .offset(x: zeroNorm * w)
+                            .offset(x: zeroCenterX - 0.5)
                     } else {
                         Capsule()
                             .fill(accent.opacity(0.85))
-                            .frame(width: max(2, thumbX + thumbD * 0.5), height: compact ? 3 : 3.5)
+                            .frame(width: max(2, thumbCenterX), height: compact ? 3 : 3.5)
                     }
 
                     // Machined circular thumb
@@ -190,16 +295,20 @@ struct LightroomSlider: View {
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    value = defaultValue
+                    onEditingEnd?()
+                }
                 .gesture(
-                    DragGesture(minimumDistance: 0)
+                    DragGesture(minimumDistance: 2)
                         .onChanged { g in
                             let frac = max(0, min(1, Double((g.location.x - thumbD * 0.5) / travel)))
                             value = range.lowerBound + frac * (range.upperBound - range.lowerBound)
                         }
+                        .onEnded { _ in
+                            onEditingEnd?()
+                        }
                 )
-                .onTapGesture(count: 2) {
-                    value = defaultValue
-                }
             }
             .frame(height: compact ? 13 : 16)
         }
@@ -317,6 +426,12 @@ struct ProjectSnapshot: Codable {
     var canRedo: Bool = false
     var historyIndex: Int = 0
     var history: [HistoryItemModel] = []
+
+    var projectName: String {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Untitled Session" }
+        return URL(fileURLWithPath: trimmed).deletingPathExtension().lastPathComponent
+    }
 }
 
 struct SelectionModel: Codable, Equatable {
@@ -543,7 +658,7 @@ struct TransportState: Codable {
     var speed: Double = 1.0
 }
 
-struct ChannelMeterReading: Codable {
+struct ChannelMeterReading: Codable, Equatable {
     var peakL: Float = -120
     var peakR: Float = -120
     var rmsL: Float = -120
@@ -571,6 +686,76 @@ struct ContrastResult: Codable {
     var wcagPass: Bool = false
 }
 
+enum LoudnessTargetPreset: String, CaseIterable, Identifiable, Codable {
+    case youtubeSpotify = "Streaming (-14 LUFS)"
+    case applePodcasts  = "Apple / Podcasts (-16 LUFS)"
+    case ebuR128        = "EBU R128 Broadcast (-23 LUFS)"
+    case atscA85        = "ATSC A/85 TV (-24 LUFS)"
+    case clubMaster     = "Loud Master (-9 LUFS)"
+
+    var id: String { rawValue }
+    var shortLabel: String {
+        switch self {
+        case .youtubeSpotify: return "Streaming -14"
+        case .applePodcasts:  return "Apple -16"
+        case .ebuR128:        return "EBU -23"
+        case .atscA85:        return "ATSC -24"
+        case .clubMaster:     return "Master -9"
+        }
+    }
+    var targetLufs: Double {
+        switch self {
+        case .youtubeSpotify: return -14.0
+        case .applePodcasts:  return -16.0
+        case .ebuR128:        return -23.0
+        case .atscA85:        return -24.0
+        case .clubMaster:     return -9.0
+        }
+    }
+    var maxTruePeakDbtp: Double {
+        switch self {
+        case .atscA85:    return -2.0
+        case .clubMaster: return -0.5
+        default:          return -1.0
+        }
+    }
+}
+
+struct LoudnessComplianceModel: Codable {
+    var spotifyYoutubePass: Bool = false
+    var applePodcastsPass: Bool = false
+    var ebuR128Pass: Bool = false
+    var atscA85Pass: Bool = false
+}
+
+struct LoudnessAnalysisResult: Codable {
+    var hasSignal: Bool = false
+    var sampleRate: Double = 48000
+    var startSec: Double = 0
+    var endSec: Double = 0
+    var durationSec: Double = 0
+    var trackCount: Int = 0
+    var integratedLufs: Double = -70
+    var shortTermMaxLufs: Double = -70
+    var momentaryMaxLufs: Double = -70
+    var loudnessRangeLu: Double = 0
+    var truePeakL: Double = -120
+    var truePeakR: Double = -120
+    var truePeakMaxDbtp: Double = -120
+    var samplePeakMaxDbfs: Double = -120
+    var compliance: LoudnessComplianceModel = LoudnessComplianceModel()
+}
+
+struct AIProvenanceEntry: Identifiable, Codable {
+    var id: String = UUID().uuidString
+    var timestampMs: Int64
+    var actor: String       // "mcp-generator" | "external-agent" | "loudness-engine" | "human"
+    var serverOrAgent: String
+    var action: String
+    var detail: String
+    var trackName: String? = nil
+}
+
 struct NyquistPromptResult: Codable {
     var ok: Bool
     var output: String
@@ -583,11 +768,44 @@ struct MediaPoolItem: Identifiable, Hashable {
     var name: String { url.lastPathComponent }
 }
 
-struct ActiveEffectSheet: Identifiable {
+struct ActiveEffectSheet: Identifiable, Equatable {
     let id = UUID()
     let pluginId: String
     let trackId: Int64?     // nil for offline/destructive effect; -1 for master rack; >=0 for track rack
     let slotIndex: Int?     // non-nil when editing a live Realtime Effects Rack slot
+}
+
+/// Unified single modal sheet state — guarantees two sheets can NEVER stack or strand `hasOpenSheet = true`!
+enum ActiveStudioSheet: Identifiable {
+    case effect(ActiveEffectSheet)
+    case nyquistPrompt
+    case plotSpectrum
+    case contrast
+    case loudness
+    case mcpStudio
+    case agentHub
+    case exportAudio
+    case importRaw
+    case metadata
+    case macros
+    case preferences
+
+    var id: String {
+        switch self {
+        case .effect(let s): return "effect_\(s.id.uuidString)"
+        case .nyquistPrompt: return "nyquistPrompt"
+        case .plotSpectrum:  return "plotSpectrum"
+        case .contrast:      return "contrast"
+        case .loudness:      return "loudness"
+        case .mcpStudio:     return "mcpStudio"
+        case .agentHub:      return "agentHub"
+        case .exportAudio:   return "exportAudio"
+        case .importRaw:     return "importRaw"
+        case .metadata:      return "metadata"
+        case .macros:        return "macros"
+        case .preferences:   return "preferences"
+        }
+    }
 }
 
 struct MacroStepModel: Identifiable, Codable {
@@ -601,24 +819,36 @@ struct MacroStepModel: Identifiable, Codable {
 // Timecode Formatter
 // ============================================================================
 
-func formatTimecode(_ seconds: Double, format: TimeDisplayFormat = .hmsMs, tempo: Double = 120.0, sampleRate: Double = 48000.0) -> String {
+func formatTimecode(
+    _ seconds: Double,
+    format: TimeDisplayFormat = .hmsMs,
+    tempo: Double = 120.0,
+    sampleRate: Double = 48000.0,
+    timeSigUpper: Int = 4,
+    timeSigLower: Int = 4
+) -> String {
     let s = max(0, seconds)
     switch format {
     case .hmsMs:
-        let hrs = Int(s) / 3600
-        let mins = (Int(s) % 3600) / 60
-        let secs = Int(s) % 60
-        let ms = Int((s - floor(s)) * 1000.0)
+        let totalMs = Int64((s * 1000.0).rounded())
+        let ms = Int(totalMs % 1000)
+        let totalSec = Int(totalMs / 1000)
+        let hrs = totalSec / 3600
+        let mins = (totalSec % 3600) / 60
+        let secs = totalSec % 60
         if hrs > 0 {
             return String(format: "%02d:%02d:%02d.%03d", hrs, mins, secs, ms)
         }
         return String(format: "%02d:%02d.%03d", mins, secs, ms)
     case .bars:
-        let beatsPerSec = max(20.0, tempo) / 60.0
-        let totalBeats = s * beatsPerSec
-        let bar = Int(totalBeats / 4.0) + 1
-        let beat = Int(totalBeats.truncatingRemainder(dividingBy: 4.0)) + 1
-        let tick = Int((totalBeats - floor(totalBeats)) * 960.0)
+        let beatsPerBar = max(1, timeSigUpper)
+        let beatUnitScale = Double(max(1, timeSigLower)) / 4.0
+        let beatsPerSec = (max(20.0, tempo) / 60.0) * beatUnitScale
+        let totalTicks = Int64((s * beatsPerSec * 960.0).rounded())
+        let tick = Int(totalTicks % 960)
+        let totalBeats = Int(totalTicks / 960)
+        let bar = (totalBeats / beatsPerBar) + 1
+        let beat = (totalBeats % beatsPerBar) + 1
         return String(format: "%03d:%d:%03d", bar, beat, tick)
     case .samples:
         let smp = Int64((s * sampleRate).rounded())

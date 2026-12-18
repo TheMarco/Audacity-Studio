@@ -65,6 +65,8 @@ bool  au_import_labels(const char* path);
 char* au_export_formats_json(void);
 bool  au_export_audio(const char* path, const char* format_id, double sample_rate, int channels,
                       bool selection_only, double t0, double t1, const char* options_json);
+bool  au_export_audio_ex(const char* path, const char* format_id, double sample_rate, int channels,
+                         bool use_time_range, bool selected_tracks_only, double t0, double t1, const char* options_json);
 bool  au_export_multiple_by_tracks(const char* dir_path, const char* format_id, double sample_rate, const char* options_json);
 bool  au_export_multiple_by_labels(const char* dir_path, const char* format_id, double sample_rate, const char* options_json);
 bool  au_export_labels(int64_t label_track_id, const char* path);
@@ -134,6 +136,7 @@ bool   au_selection_set(double t0, double t1, double f0, double f1);
 bool   au_edit_cut(double t0, double t1, bool split_cut);
 bool   au_edit_copy(double t0, double t1);
 bool   au_edit_paste(double t0);
+bool   au_edit_paste_replacing(double t0, double t1);
 bool   au_edit_delete(double t0, double t1, bool ripple);
 bool   au_edit_silence(double t0, double t1);
 bool   au_edit_trim_to_selection(double t0, double t1);
@@ -145,6 +148,7 @@ double au_edit_find_zero_crossing(int64_t track_id, double time_sec);
 // ============================================================================
 
 bool au_envelope_set_point(int64_t track_id, int64_t clip_id, double time_sec, double linear_gain);
+bool au_envelope_move_point(int64_t track_id, int64_t clip_id, int point_index, double new_time_sec, double new_linear_gain);
 bool au_envelope_remove_point(int64_t track_id, int64_t clip_id, int point_index);
 bool au_envelope_clear(int64_t track_id, int64_t clip_id);
 /// Sample envelope curve across [t0, t1] into `out_values` (length `num_samples`).
@@ -168,25 +172,83 @@ bool  au_history_jump_to(int state_index);
 char* au_history_list_json(void);
 
 // ============================================================================
-// Transport, Playback, Recording & Live Metering
+// Transport, Playback, Recording & Lock-Free Live Metering (Typed C ABI)
 // ============================================================================
+
+typedef struct AUTransportSnapshot {
+    uint64_t generation;
+    double   playhead;
+    double   sample_rate;
+    double   loop_start;
+    double   loop_end;
+    double   speed;
+    bool     playing;
+    bool     paused;
+    bool     recording;
+    bool     monitoring;
+    bool     loop_enabled;
+} AUTransportSnapshot;
+
+typedef struct AUChannelMeterData {
+    float peak_l;
+    float peak_r;
+    float rms_l;
+    float rms_r;
+    bool  clipped;
+} AUChannelMeterData;
+
+typedef struct AUTrackMeterData {
+    int64_t            track_id;
+    AUChannelMeterData meter;
+} AUTrackMeterData;
+
+#define AU_MAX_TRACK_METERS 64
+
+typedef struct AUMeterSnapshot {
+    AUChannelMeterData master;
+    AUChannelMeterData input;
+    int32_t            track_count;
+    AUTrackMeterData   tracks[AU_MAX_TRACK_METERS];
+} AUMeterSnapshot;
 
 bool  au_transport_play(double start_time, double end_time, bool loop);
 bool  au_transport_pause(bool paused);
 bool  au_transport_stop(void);
 bool  au_transport_seek(double time_sec);
 bool  au_transport_set_speed(double speed);
+bool  au_transport_set_loop(bool enabled, double t0, double t1);
 bool  au_transport_record(double start_time, bool overdub, bool new_track, int channels);
+bool  au_transport_record_targeted(double start_time, bool overdub, bool new_track, int channels, int64_t target_track_id);
 bool  au_transport_start_monitoring(void);
 bool  au_transport_stop_monitoring(void);
+bool  au_transport_poll_fast(AUTransportSnapshot* out_snapshot);
 char* au_transport_state_json(void);
 
-/// Poll live master & per-track peak/RMS dB levels as JSON.
+/// Lock-free live master, input & per-track peak/RMS dB polling (zero allocation!)
+bool  au_meter_poll_fast(AUMeterSnapshot* out_snapshot);
 char* au_meter_poll_json(void);
 
 /// Copy latest interleaved stereo master output samples for live FFT / Phase Scope.
 /// Returns number of stereo frames copied (up to `max_frames`).
 int   au_meter_read_scope_samples(float* out_left, float* out_right, int max_frames);
+
+/// Real-time ITU-R BS.1770-4 / EBU R128 Loudness (M/S/I/LRA) & 4x Oversampled True Peak (dBTP).
+typedef struct AULoudnessSnapshot {
+    float momentary_lufs;
+    float short_term_lufs;
+    float integrated_lufs;
+    float loudness_range;
+    float true_peak_l;
+    float true_peak_r;
+    float true_peak_max;
+    float sample_peak_max;
+    float momentary_max;
+    float short_term_max;
+    bool  has_signal;
+} AULoudnessSnapshot;
+
+bool  au_loudness_poll_fast(AULoudnessSnapshot* out_snapshot);
+void  au_loudness_reset(void);
 
 // ============================================================================
 // High-Speed Waveform & Metal Spectrogram Data Pipelines
@@ -196,6 +258,9 @@ int   au_meter_read_scope_samples(float* out_left, float* out_right, int max_fra
 /// `out_triplets` must hold `num_columns * 3` floats: [min0, max0, rms0, min1, max1, rms1, ...].
 bool au_waveform_get_peaks(int64_t track_id, int64_t clip_id, int channel,
                            double t0, double t1, int num_columns, float* out_triplets);
+/// Compute track-wide min/max/rms triplets spanning ALL clips on `track_id` (gaps are zero-filled).
+bool au_waveform_get_track_peaks(int64_t track_id, int channel,
+                                 double t0, double t1, int num_columns, float* out_triplets);
 
 /// Compute STFT spectrogram dB matrix (normalized 0..1) for Metal Spectral Frequency Display.
 /// `out_pixels` must hold `width * height` floats (row-major: y=0 is min_freq, y=height-1 is max_freq).
@@ -215,6 +280,13 @@ char* au_analyze_contrast_json(double fg_t0, double fg_t1, double bg_t0, double 
 /// Find Clipping across selected tracks and add markers to a LabelTrack -> returns count found.
 int   au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop_threshold);
 
+/// Offline ITU-R BS.1770-4 Loudness & 4x True Peak analysis over [t0, t1] (or full mix if t1 <= t0).
+char* au_analyze_loudness_json(double t0, double t1, bool selected_tracks_only);
+
+/// Normalize tracks over [t0, t1] (or full duration if t1 <= t0) to target Integrated LUFS
+/// with optional True Peak ceiling enforcement (e.g. -14.0 LUFS, -1.0 dBTP).
+bool  au_loudness_normalize_target(double t0, double t1, double target_lufs, double max_true_peak_dbtp, bool selected_tracks_only);
+
 // ============================================================================
 // Full Effects, Generators, Analyzers, Nyquist, AudioUnit & VST3 + Realtime Rack
 // ============================================================================
@@ -229,8 +301,11 @@ bool  au_effect_set_params_json(const char* plugin_id, const char* params_json);
 bool  au_effect_load_preset(const char* plugin_id, const char* preset_name);
 bool  au_effect_save_preset(const char* plugin_id, const char* preset_name);
 
-/// Execute effect / generator / analyzer destructively on selected tracks & [t0, t1] (+ optional [f0, f1]).
+/// Execute effect / generator / analyzer destructively on selected tracks (or explicit track_id >= 0).
 bool  au_effect_apply(const char* plugin_id, double t0, double t1, double f0, double f1, const char* params_json);
+bool  au_effect_apply_targeted(const char* plugin_id, int64_t track_id, double t0, double t1, double f0, double f1, const char* params_json);
+/// Last informational message output by an Analyzer / Nyquist effect (do not free).
+const char* au_effect_last_message(void);
 
 /// Noise Reduction two-step Audition-style workflow (Capture Noise Print + Apply)
 bool  au_noise_reduction_capture_profile(double t0, double t1);
@@ -247,11 +322,16 @@ bool    au_rtfx_set_slot_active(int64_t track_id, int slot_index, bool active);
 bool    au_rtfx_set_rack_active(int64_t track_id, bool active);
 char*   au_rtfx_get_params_json(int64_t track_id, int slot_index);
 bool    au_rtfx_set_params_json(int64_t track_id, int slot_index, const char* params_json);
+bool    au_rtfx_flush_params(int64_t track_id, int slot_index);
+bool    au_rtfx_load_preset(int64_t track_id, int slot_index, const char* preset_name);
+bool    au_rtfx_save_preset(int64_t track_id, int slot_index, const char* preset_name);
 
 /// Native macOS Cocoa Plugin View Hosting (AudioUnit AUViewController / VST3 IPlugView).
 /// Returns an opaque retained NSView* (bridged to Swift via Unmanaged<NSView>) or NULL if generic-only.
 void*   au_plugin_ui_create_realtime_view(int64_t track_id, int slot_index, int* out_width, int* out_height);
+bool    au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int slot_index);
 void*   au_plugin_ui_create_offline_view(const char* plugin_id, int* out_width, int* out_height);
+bool    au_plugin_ui_commit_offline_view(void* view_handle, const char* plugin_id);
 void    au_plugin_ui_destroy_view(void* view_handle);
 
 // ============================================================================

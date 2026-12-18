@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audacity_engine.h"
+#include "loudness_bs1770.h"
 
 #include <QCoreApplication>
 #include <QString>
@@ -19,6 +20,7 @@
 #include "au3-effects/Effect.h"
 #include "au3-effects/EffectBase.h"
 #include "au3-effects/LoadEffects.h"
+#include "au3-exceptions/AudacityException.h"
 #include "au3-label-track/LabelTrack.h"
 #include "au3-mixer/Envelope.h"
 #include "au3-module-manager/PluginManager.h"
@@ -94,7 +96,8 @@ inline float dbToLinear(float db) {
 }
 
 // ============================================================================
-// Real-Time Meter + Scope Ring Buffer (fed directly from AU3 AudioIO)
+// Lock-Free Real-Time Meter + Aligned Stereo Scope Ring Buffer
+// ZERO mutexes and ZERO heap allocations on the CoreAudio callback thread!
 // ============================================================================
 
 struct ChannelMeterValues {
@@ -107,12 +110,57 @@ struct ChannelMeterValues {
 
 class EngineMeterSender final : public IMeterSender {
 public:
-    static constexpr size_t kScopeCapacity = 8192;
+    static constexpr size_t kScopeCapacity = 32768; // power of 2 (~682ms @ 48kHz for zero-drop LUFS polling)
+    static constexpr size_t kScopeMask = kScopeCapacity - 1;
+    static constexpr size_t kMaxTrackSlots = AU_MAX_TRACK_METERS;
+
+    struct AtomicMeterSlot {
+        std::atomic<int64_t> trackId{ -1 };
+        std::atomic<float> peakL{ -120.0f };
+        std::atomic<float> peakR{ -120.0f };
+        std::atomic<float> rmsL{ -120.0f };
+        std::atomic<float> rmsR{ -120.0f };
+        std::atomic<uint32_t> flags{ 0 }; // bit0=clipped, bit1=isStereo
+
+        void resetValues() noexcept {
+            peakL.store(-120.0f, std::memory_order_relaxed);
+            peakR.store(-120.0f, std::memory_order_relaxed);
+            rmsL.store(-120.0f, std::memory_order_relaxed);
+            rmsR.store(-120.0f, std::memory_order_relaxed);
+            uint32_t f = flags.load(std::memory_order_relaxed);
+            flags.store(f & 2u, std::memory_order_relaxed);
+        }
+
+        static void atomicMax(std::atomic<float>& dst, float v) noexcept {
+            float cur = dst.load(std::memory_order_relaxed);
+            while (v > cur && !dst.compare_exchange_weak(cur, v, std::memory_order_relaxed)) {}
+        }
+
+        ChannelMeterValues consume() noexcept {
+            ChannelMeterValues out;
+            out.peakL = peakL.exchange(-120.0f, std::memory_order_relaxed);
+            out.peakR = peakR.exchange(-120.0f, std::memory_order_relaxed);
+            out.rmsL  = rmsL.exchange(-120.0f, std::memory_order_relaxed);
+            out.rmsR  = rmsR.exchange(-120.0f, std::memory_order_relaxed);
+            uint32_t f = flags.fetch_and(2u, std::memory_order_relaxed);
+            out.clipped = (f & 1u) != 0;
+            bool isStereo = (f & 2u) != 0;
+            if (!isStereo && out.peakR <= -119.5f && out.peakL > -119.5f) {
+                out.peakR = out.peakL;
+                out.rmsR  = out.rmsL;
+            }
+            return out;
+        }
+    };
 
     EngineMeterSender() {
         m_scopeL.assign(kScopeCapacity, 0.0f);
         m_scopeR.assign(kScopeCapacity, 0.0f);
+        m_pendingL.assign(kScopeCapacity, 0.0f);
     }
+
+    // Call from main thread BEFORE AudioIO::StartStream to pre-register track IDs & channel counts!
+    void prepareTracks(const std::vector<std::pair<int64_t, bool>>& trackStereoList);
 
     void push(uint8_t channel, const InterleavedSampleData& data, const std::optional<TrackId>& trackId) override;
     void start(double sampleRate) override;
@@ -120,17 +168,25 @@ public:
 
     ChannelMeterValues pollMaster();
     std::map<int64_t, ChannelMeterValues> pollTracks();
+    int pollTracksFast(AUTrackMeterData* outTracks, int maxTracks);
     int readScopeSamples(float* outL, float* outR, int maxFrames);
+    size_t drainNewScopeSamples(uint64_t& cursor, std::vector<float>& outL, std::vector<float>& outR, double& outSampleRate);
+    double currentSampleRate() const noexcept { return m_sampleRate.load(std::memory_order_relaxed); }
 
 private:
-    std::mutex m_mutex;
-    ChannelMeterValues m_master{};
-    std::map<int64_t, ChannelMeterValues> m_tracks;
+    AtomicMeterSlot m_master{};
+    AtomicMeterSlot m_trackSlots[kMaxTrackSlots]{};
+    std::atomic<int> m_trackSlotCount{ 0 };
+
+    // Lock-free SPSC aligned stereo scope ring:
+    // Channel 0 stages L into m_pendingL; Channel 1 commits BOTH L+R atomically into m_scopeL/R
+    // (or mono commits immediately), guaranteeing L & R are ALWAYS from the exact same callback!
     std::vector<float> m_scopeL;
     std::vector<float> m_scopeR;
-    size_t m_scopeWritePos = 0;
-    size_t m_scopeAvailable = 0;
-    double m_sampleRate = 44100.0;
+    std::vector<float> m_pendingL;
+    size_t m_pendingLFrames = 0;
+    std::atomic<uint64_t> m_scopeCommitted{ 0 };
+    std::atomic<double> m_sampleRate{ 48000.0 };
 };
 
 // ============================================================================
@@ -250,6 +306,12 @@ struct EngineState {
     std::shared_ptr<EngineMeterSender> playbackMeter;
     std::shared_ptr<EngineMeterSender> captureMeter;
 
+    // Live ITU-R BS.1770-4 / EBU R128 loudness & 4x True Peak meter (fed lock-free from playbackMeter)
+    LoudnessMeterBS1770 liveLoudness;
+    uint64_t liveLoudnessCursor = 0;
+    std::vector<float> liveLoudnessScratchL;
+    std::vector<float> liveLoudnessScratchR;
+
     // Track visual metadata (color index per trackId, clip color index per clipId)
     std::unordered_map<int64_t, int> trackColors;
     std::unordered_map<int64_t, int> clipColors;
@@ -262,6 +324,10 @@ struct EngineState {
     double selF1 = -1.0;
 
     // Transport / master state
+    struct PlaybackClockTarget {
+        std::chrono::steady_clock::time_point time;
+        unsigned long long consumedSamples = 0;
+    };
     float masterGainDb = 0.0f;
     double playbackSpeed = 1.0;
     bool loopEnabled = false;
@@ -270,7 +336,16 @@ struct EngineState {
     double playheadFallback = 0.0;
     int activeStreamToken = -1;
     bool isRecording = false;
+    std::optional<PlaybackClockTarget> playbackClockTarget;
+    unsigned long long consumedSamplesSoFar = 0;
+    uint64_t transportGeneration = 0;
+    // Anti-double-jump seek guard while PortAudio commits SeekStream asynchronously
+    double pendingSeekTarget = -1.0;
+    std::chrono::steady_clock::time_point pendingSeekUntil{};
     std::vector<std::shared_ptr<WaveTrack>> recordingTracks;
+    // Retain WaveTrack shared_ptrs for the duration of active playback so StretchingSequence's
+    // `const PlayableSequence& mSequence` reference can NEVER dangle!
+    std::vector<std::shared_ptr<const WaveTrack>> retainedPlaybackTracks;
 
     // Internal clipboard (cloned tracks)
     std::vector<Track::Holder> clipboardTracks;
@@ -296,7 +371,37 @@ struct EngineState {
     Track* findTrack(int64_t trackId);
     std::shared_ptr<WaveClip> findClip(WaveTrack* track, int64_t clipId);
     void pushUndo(const std::string& description, const std::string& shortDesc);
+    void markDirty();
+    void collapseSelectionAt(double t);
+    void syncSelectionFromViewInfo();
 };
+
+// Exception safety guard for ALL extern "C" entrypoints (prevents std::terminate across C ABI!)
+#define AU_CATCH_ALL_RET(retVal) \
+    catch (const MessageBoxException& e) { \
+        au_studio::EngineState::get().setError(e.ErrorMessage().translated().toStdString()); \
+        return (retVal); \
+    } catch (const AudacityException&) { \
+        au_studio::EngineState::get().setError("Audacity engine operation failed"); \
+        return (retVal); \
+    } catch (const std::exception& e) { \
+        au_studio::EngineState::get().setError(e.what()); \
+        return (retVal); \
+    } catch (...) { \
+        au_studio::EngineState::get().setError("Unexpected internal engine error"); \
+        return (retVal); \
+    }
+
+#define AU_CATCH_ALL_VOID() \
+    catch (const MessageBoxException& e) { \
+        au_studio::EngineState::get().setError(e.ErrorMessage().translated().toStdString()); \
+    } catch (const AudacityException&) { \
+        au_studio::EngineState::get().setError("Audacity engine operation failed"); \
+    } catch (const std::exception& e) { \
+        au_studio::EngineState::get().setError(e.what()); \
+    } catch (...) { \
+        au_studio::EngineState::get().setError("Unexpected internal engine error"); \
+    }
 
 // Internal cross-TU functions
 void registerAllBuiltinAndExternalEffects(EngineState& state);
@@ -307,5 +412,9 @@ EffectSettings* resolveEffectSettings(EngineState& state, const std::string& id)
 std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings& settings, const std::string& family);
 bool applyJsonParamsToEffect(EffectPlugin* plugin, EffectSettings& settings, const std::string& family, const std::string& json);
 void ensureProjectOpen(EngineState& state, double sampleRate);
+void stopStreamAndReset(EngineState& state);
+void appendNyquistMessage(const std::string& msg);
+const std::string& getLastEffectMessage();
+void clearLastEffectMessage();
 
 } // namespace au_studio

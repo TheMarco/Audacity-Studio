@@ -2,9 +2,11 @@
 using namespace metal;
 
 // ============================================================================
-// Apple Pro 120fps GPU Waveform Shader
-// Final Cut Pro / Logic Pro tinted-glass body, luminous dual-layer Peak + RMS,
-// subtle dB gridlines, crisp peak crest highlight, and shaded fade triangles
+// Apple Pro 120fps GPU Waveform Shader (Logic Pro / Final Cut Pro Craft)
+// - Neutral dark backdrop (no muddy tinted vignette)
+// - Screen-space derivative pixel-aware AA (crisp at every lane height & Retina DPI)
+// - True silence (no artificial minimum bar thickness)
+// - Restrained dual-layer Peak + brighter RMS core (zero neon crest bloom)
 // ============================================================================
 
 struct WaveformUniforms {
@@ -43,29 +45,25 @@ fragment float4 waveform_fragment(
     device const float* peaks [[buffer(0)]],
     constant WaveformUniforms& u [[buffer(1)]]
 ) {
-    // Final Cut Pro / Logic Pro vertical jewel-tinted dark glass gradient
-    float vGrad = 1.0 - in.uv.y;
-    float3 tintBg = mix(u.bgColor.rgb, u.bgColor.rgb + u.peakColor.rgb * 0.14, vGrad * 0.85);
-    // Subtle dark vignette at very bottom for depth
-    tintBg *= mix(0.86, 1.04, vGrad);
-    float4 col = float4(tintBg, 1.0);
+    // Clean neutral studio backdrop with ultra-subtle top-edge depth only
+    float3 col = u.bgColor.rgb;
+    float amp = 1.0 - 2.0 * in.uv.y; // +1 at top, 0 at center, -1 at bottom
+    float pxAmp = max(0.002, abs(dfdy(amp))); // exact vertical amplitude span of 1 physical pixel!
 
-    // Subtle -6 dB (+/-0.5) studio headroom hairlines
-    float amp = 1.0 - 2.0 * in.uv.y;
-    if (abs(abs(amp) - 0.5) < 0.008) {
-        col.rgb = mix(col.rgb, float3(1.0), 0.04);
-    }
+    // Subtle -6 dB (+/-0.5) headroom guides (1px crisp)
+    float distHeadroom = abs(abs(amp) - 0.5);
+    float headroomLine = 1.0 - smoothstep(0.0, pxAmp * 1.15, distHeadroom);
+    col = mix(col, float3(1.0), headroomLine * 0.035);
 
-    // Crisp center zero-crossing hairline
-    if (abs(amp) < 0.011) {
-        col = mix(col, float4(u.zeroLineColor.rgb, 1.0), 0.35);
-    }
+    // Crisp 1px zero-crossing axis hairline
+    float zeroLine = 1.0 - smoothstep(0.0, pxAmp * 1.1, abs(amp));
+    col = mix(col, u.zeroLineColor.rgb, zeroLine * 0.24);
 
     if (u.columnCount == 0) {
-        return col;
+        return float4(col, 1.0);
     }
 
-    // Horizontal sub-column interpolation for smooth Retina zooming
+    // Horizontal sub-column interpolation
     float fx = clamp(in.uv.x, 0.0, 0.99999) * float(u.columnCount - 1);
     uint idx0 = uint(floor(fx));
     uint idx1 = min(idx0 + 1, u.columnCount - 1);
@@ -75,7 +73,7 @@ fragment float4 waveform_fragment(
     float mx  = mix(peaks[idx0 * 3 + 1], peaks[idx1 * 3 + 1], frac) * u.gainScale;
     float rms = mix(peaks[idx0 * 3 + 2], peaks[idx1 * 3 + 2], frac) * u.gainScale;
 
-    // Fade preview scaling when dragging fade diamonds
+    // Live fade preview curve overlay while dragging fade handles
     float fadeMul = 1.0;
     bool inFadeShade = false;
     if (u.fadeInFrac > 0.001 && in.uv.x < u.fadeInFrac) {
@@ -95,47 +93,53 @@ fragment float4 waveform_fragment(
     mx  = clamp(mx * fadeMul, -1.0, 1.0);
     rms = clamp(rms * fadeMul, 0.0, 1.0);
 
-    float minBar = min(mn, -0.006);
-    float maxBar = max(mx,  0.006);
+    // True silence stays cleanly on the zero hairline (no artificial minimum bar thickness!)
+    float peakSpan = mx - mn;
+    if (peakSpan > 1e-5 || abs(mx) > 1e-5 || abs(mn) > 1e-5) {
+        // Ensure real sub-pixel non-silent waveforms stay at least 1px visible
+        float lo = min(mn, mx);
+        float hi = max(mn, mx);
+        if (hi - lo < pxAmp) {
+            float mid = 0.5 * (lo + hi);
+            lo = mid - pxAmp * 0.5;
+            hi = mid + pxAmp * 0.5;
+        }
 
-    float edgeSoft = 0.018;
-    float inPeak = smoothstep(minBar - edgeSoft, minBar + edgeSoft, amp)
-                 * (1.0 - smoothstep(maxBar - edgeSoft, maxBar + edgeSoft, amp));
+        float aa = pxAmp * 0.9;
+        float inPeak = smoothstep(lo - aa, lo + aa, amp)
+                     * (1.0 - smoothstep(hi - aa, hi + aa, amp));
 
-    // Subtle luminous crest rim along peak boundary (Logic Pro high-DPI waveform sheen)
-    float crest = exp(-pow(abs(amp - maxBar) / 0.032, 2.0)) + exp(-pow(abs(amp - minBar) / 0.032, 2.0));
-    crest *= smoothstep(0.02, 0.08, maxBar - minBar);
+        // Subtle, refined vertical tone across peak body (never washed out)
+        float3 peakTone = mix(u.peakColor.rgb * 0.86, u.peakColor.rgb * 1.02, 1.0 - abs(amp) * 0.45);
+        col = mix(col, peakTone, inPeak * 0.88);
 
-    float inRms = smoothstep(-rms - edgeSoft, -rms + edgeSoft, amp)
-                * (1.0 - smoothstep(rms - edgeSoft, rms + edgeSoft, amp));
+        // Calm brighter inner RMS core (only when RMS is clearly non-zero)
+        if (rms > pxAmp * 0.5) {
+            float inRms = smoothstep(-rms - aa, -rms + aa, amp)
+                        * (1.0 - smoothstep(rms - aa, rms + aa, amp));
+            col = mix(col, u.rmsColor.rgb, inRms * 0.40);
+        }
 
-    // Subtle vertical tonal modulation across the waveform body
-    float3 peakGrad = mix(u.peakColor.rgb * 0.82, u.peakColor.rgb * 1.12, 1.0 - abs(amp) * 0.45);
-    float3 rmsGrad  = mix(u.rmsColor.rgb * 0.92,  u.rmsColor.rgb * 1.14,  1.0 - abs(amp) * 0.5);
-
-    col.rgb = mix(col.rgb, peakGrad, inPeak * u.peakColor.a);
-    col.rgb = mix(col.rgb, rmsGrad,  inRms  * u.rmsColor.a);
-    col.rgb = mix(col.rgb, min(float3(1.0), u.rmsColor.rgb + 0.22), clamp(crest * 0.38, 0.0, 0.45));
-
-    // Clipping crest highlight (> 0.99) in Apple Pro crimson
-    if ((mx >= 0.99 || mn <= -0.99) && inPeak > 0.4 && abs(amp) > 0.88) {
-        col.rgb = mix(col.rgb, float3(1.0, 0.24, 0.22), 0.88);
+        // Crisp crimson clip highlight only on genuine digital clipping (>= 0.998)
+        if ((mx >= 0.998 && amp >= hi - pxAmp * 3.0 && amp <= hi + aa) ||
+            (mn <= -0.998 && amp <= lo + pxAmp * 3.0 && amp >= lo - aa)) {
+            col = mix(col, float3(0.96, 0.25, 0.24), 0.92);
+        }
     }
 
-    // Subtle translucent fade curve shadow mask
     if (inFadeShade) {
-        col.rgb = mix(col.rgb, float3(0.02, 0.02, 0.03), 0.52);
+        col = mix(col, float3(0.03, 0.03, 0.04), 0.52);
     }
 
-    return col;
+    return float4(col, 1.0);
 }
 
 // ============================================================================
-// GPU Spectral Frequency Display Shader (Perceptual Magma / Cyan / Monochrome)
+// GPU Spectral Frequency Display Shader (Perceptual Magma / Glacier / Mono)
 // ============================================================================
 
 struct SpectrogramUniforms {
-    int   colormap;     // 0=Audition Magma, 1=Cyan Thermal, 2=Grayscale
+    int   colormap;     // 0=Audition Magma, 1=Glacier Cyan, 2=Grayscale
     float contrast;
     float brightness;
     float selX0;
@@ -149,10 +153,10 @@ static float3 auditionMagma(float t) {
     t = clamp(t, 0.0, 1.0);
     float3 c0 = float3(0.025, 0.025, 0.035);
     float3 c1 = float3(0.16, 0.05, 0.34);
-    float3 c2 = float3(0.58, 0.10, 0.38);
-    float3 c3 = float3(0.92, 0.36, 0.14);
-    float3 c4 = float3(1.00, 0.80, 0.22);
-    float3 c5 = float3(1.00, 0.98, 0.90);
+    float3 c2 = float3(0.56, 0.11, 0.38);
+    float3 c3 = float3(0.90, 0.36, 0.14);
+    float3 c4 = float3(0.98, 0.78, 0.22);
+    float3 c5 = float3(1.00, 0.97, 0.88);
 
     if (t < 0.20) return mix(c0, c1, t / 0.20);
     if (t < 0.42) return mix(c1, c2, (t - 0.20) / 0.22);
@@ -163,10 +167,10 @@ static float3 auditionMagma(float t) {
 
 static float3 cyanThermal(float t) {
     t = clamp(t, 0.0, 1.0);
-    float3 c0 = float3(0.025, 0.03, 0.04);
-    float3 c1 = float3(0.05, 0.24, 0.44);
-    float3 c2 = float3(0.12, 0.64, 0.84);
-    float3 c3 = float3(0.84, 0.97, 1.00);
+    float3 c0 = float3(0.025, 0.032, 0.045);
+    float3 c1 = float3(0.06, 0.24, 0.42);
+    float3 c2 = float3(0.16, 0.62, 0.78);
+    float3 c3 = float3(0.86, 0.96, 1.00);
     if (t < 0.35) return mix(c0, c1, t / 0.35);
     if (t < 0.72) return mix(c1, c2, (t - 0.35) / 0.37);
     return mix(c2, c3, (t - 0.72) / 0.28);
@@ -191,14 +195,11 @@ fragment float4 spectrogram_fragment(
         rgb = float3(val);
     }
 
-    // Whisper-thin horizontal frequency gridlines
     float freqY = 1.0 - in.uv.y;
-    float gridFrac = fract(freqY * 5.0);
-    if (gridFrac < 0.006 || gridFrac > 0.994) {
-        rgb = mix(rgb, float3(1.0), 0.07);
-    }
+    float pxX = max(0.0005, abs(dfdx(in.uv.x)));
+    float pxY = max(0.0005, abs(dfdy(freqY)));
 
-    // Spectral Marquee Selection box
+    // Crisp physical-pixel Spectral Marquee Selection box
     if (u.hasSelection != 0) {
         float x0 = min(u.selX0, u.selX1);
         float x1 = max(u.selX0, u.selX1);
@@ -206,11 +207,11 @@ fragment float4 spectrogram_fragment(
         float y1 = max(u.selY0, u.selY1);
         bool inside = (in.uv.x >= x0 && in.uv.x <= x1 && freqY >= y0 && freqY <= y1);
         if (inside) {
-            rgb = mix(rgb, float3(0.15, 0.65, 1.0), 0.20);
-            bool border = (abs(in.uv.x - x0) < 0.003 || abs(in.uv.x - x1) < 0.003 ||
-                           abs(freqY - y0) < 0.010 || abs(freqY - y1) < 0.010);
+            rgb = mix(rgb, float3(0.10, 0.55, 1.0), 0.22);
+            bool border = (abs(in.uv.x - x0) <= pxX * 1.5 || abs(in.uv.x - x1) <= pxX * 1.5 ||
+                           abs(freqY - y0) <= pxY * 1.5 || abs(freqY - y1) <= pxY * 1.5);
             if (border) {
-                rgb = float3(0.45, 0.85, 1.0);
+                rgb = float3(0.45, 0.82, 1.0);
             }
         }
     }

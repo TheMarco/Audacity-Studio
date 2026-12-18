@@ -1,19 +1,88 @@
 import SwiftUI
+import AppKit
 
-/// Pro Studio Split Waveform + Metal Spectral Frequency Display Editor
-/// with floating glass Amplitude HUD and Spectral Marquee selection
+private enum NavDragMode {
+    case zoomBox(anchorFrac: Double)
+    case pan(startLo: Double, startHi: Double)
+    case resizeLeft(startLo: Double, fixedHi: Double)
+    case resizeRight(fixedLo: Double, startHi: Double)
+}
+
+/// Adobe Audition / SpectraLayers Style Full-Track Split Waveform & Spectral Frequency Editor
+/// - Renders the ENTIRE active track across all clips & gaps (no single-clip blindness!)
+/// - Full Overview Navigator with locked zoom-box, edge-resize, and relative pan modes
+/// - .global coordinate space drags (ZERO oscillation!) & AppKit cursor rects (ZERO cursor leaks!)
+/// - Calibrated Per-Channel dB Amplitude Ruler + Scale-Matched Hz Frequency Ruler (Linear / Log / Mel)
+/// - Draggable selection boundary handles, Shift+Click selection extension, & click-to-seek spectrogram
+/// - Targeted Floating Gain HUD + Isolated 60Hz Playhead Overlays
 struct WaveformEditorView: View {
     @Bindable var store: StudioStore
 
     @State private var hudGainDb: Double = 0.0
+    @State private var hudOffset: CGSize? = nil
+    @State private var hudDragStartOffset: CGSize? = nil
+    @State private var dragStartSplitRatio: CGFloat? = nil
+    @State private var hoverTimeSec: Double? = nil
+    @State private var hoverFreqHz: Double? = nil
+    @State private var navDragMode: NavDragMode? = nil
+    @State private var selEdgeStartT0: Double? = nil
+    @State private var selEdgeStartT1: Double? = nil
+    @State private var pressPlayheadSnapshot: Double? = nil
 
     private var activeTrack: TrackModel? { store.selectedTrack }
-    private var activeClip: ClipModel? { store.selectedClip }
+
+    private func trackDuration(for track: TrackModel) -> Double {
+        max(0.01, store.trackEndTime(track))
+    }
+
+    private func viewRange(for track: TrackModel) -> (Double, Double) {
+        let dur = trackDuration(for: track)
+        let f0 = max(0.0, min(0.998, store.waveformViewStartFrac))
+        let f1 = max(f0 + 0.0005, min(1.0, store.waveformViewEndFrac))
+        return (f0 * dur, f1 * dur)
+    }
+
+    // Exact forward/inverse frequency transforms matching C++ `freqForRow` in `engine_transport.cpp`!
+    private func freqForNormY(_ u: Double, scaleMode: Int, minHz: Double, nyquist: Double) -> Double {
+        let clamped = max(0.0, min(1.0, u))
+        switch scaleMode {
+        case 1: // Logarithmic
+            let lo = max(10.0, minHz)
+            let hi = max(lo + 1.0, nyquist)
+            return lo * pow(hi / lo, clamped)
+        case 2: // Mel
+            func hzToMel(_ f: Double) -> Double { 2595.0 * log10(1.0 + f / 700.0) }
+            func melToHz(_ m: Double) -> Double { 700.0 * (pow(10.0, m / 2595.0) - 1.0) }
+            let m0 = hzToMel(minHz)
+            let m1 = hzToMel(nyquist)
+            return melToHz(m0 + clamped * (m1 - m0))
+        default: // Linear
+            return minHz + clamped * (nyquist - minHz)
+        }
+    }
+
+    private func normYForFreq(_ hz: Double, scaleMode: Int, minHz: Double, nyquist: Double) -> Double {
+        let f = max(minHz, min(nyquist, hz))
+        switch scaleMode {
+        case 1: // Logarithmic
+            let lo = max(10.0, minHz)
+            let hi = max(lo + 1.0, nyquist)
+            return log(max(lo, f) / lo) / log(hi / lo)
+        case 2: // Mel
+            func hzToMel(_ x: Double) -> Double { 2595.0 * log10(1.0 + x / 700.0) }
+            let m0 = hzToMel(minHz)
+            let m1 = hzToMel(nyquist)
+            return (hzToMel(f) - m0) / max(1e-6, m1 - m0)
+        default: // Linear
+            return (f - minHz) / max(1e-6, nyquist - minHz)
+        }
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Subtle Contextual Action Strip
-            HStack(spacing: 10) {
+        let hasClips = !(activeTrack?.clips ?? []).isEmpty
+        return VStack(spacing: 0) {
+            // Contextual Waveform & Spectral Strip (collision-safe down to 1180px with Sidebar open!)
+            HStack(spacing: 8) {
                 if let tr = activeTrack {
                     Circle()
                         .fill(StudioTheme.trackColor(tr.colorIndex))
@@ -21,303 +90,641 @@ struct WaveformEditorView: View {
                     Text(tr.name)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(StudioTheme.textPrimary)
-                    Text("\(Int(tr.sampleRate ?? store.snapshot.sampleRate)) Hz  •  \((tr.channels ?? 2) == 1 ? "Mono" : "Stereo")")
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Text("\(Int(tr.sampleRate ?? store.snapshot.sampleRate))Hz · \((tr.channels ?? 2) == 1 ? "M" : "ST") · \((tr.clips ?? []).count)c")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(StudioTheme.textMuted)
+                        .lineLimit(1)
+                        .layoutPriority(-1)
                 } else {
                     Text("No Audio Track Selected")
                         .font(.system(size: 12))
                         .foregroundStyle(StudioTheme.textMuted)
+                        .lineLimit(1)
                 }
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                Group {
-                    Picker("FFT", selection: $store.spectrogramFftSize) {
-                        Text("FFT 512").tag(512)
-                        Text("FFT 1024").tag(1024)
-                        Text("FFT 2048").tag(2048)
-                        Text("FFT 4096").tag(4096)
+                HStack(spacing: 6) {
+                    // Waveform Zoom controls (playhead-anchored!)
+                    HStack(spacing: 2) {
+                        ProIconButton(systemName: "minus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom Out Waveform (-)") {
+                            store.zoom(by: 0.65)
+                        }
+                        Button("Fit") {
+                            store.waveformViewStartFrac = 0.0
+                            store.waveformViewEndFrac = 1.0
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(StudioTheme.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                        ProIconButton(systemName: "plus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom In Waveform (+)") {
+                            store.zoom(by: 1.55)
+                        }
                     }
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 96)
+                    .disabled(!hasClips)
+                    .opacity(hasClips ? 1 : 0.4)
 
-                    Picker("Palette", selection: $store.spectrogramColormap) {
-                        Text("Magma Thermal").tag(0)
-                        Text("Glacier Cyan").tag(1)
-                        Text("Monochrome").tag(2)
+                    Rectangle().fill(StudioTheme.borderSubtle).frame(width: 1, height: 15)
+
+                    ProIconButton(
+                        systemName: "waveform.path.ecg.rectangle",
+                        isActive: store.showSpectralDisplay,
+                        activeColor: StudioTheme.muteOrange,
+                        size: 22,
+                        iconSize: 10.5,
+                        helpText: "Toggle Spectral Frequency Display (⌘⇧D)"
+                    ) {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            store.showSpectralDisplay.toggle()
+                        }
                     }
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 120)
+
+                    if store.showSpectralDisplay {
+                        Picker("", selection: $store.spectrogramScaleMode) {
+                            Text("Log").tag(1)
+                            Text("Lin").tag(0)
+                            Text("Mel").tag(2)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        .frame(width: 60)
+                        .help("Spectrogram Frequency Scale")
+
+                        Picker("", selection: $store.spectrogramFftSize) {
+                            Text("512").tag(512)
+                            Text("1024").tag(1024)
+                            Text("2048").tag(2048)
+                            Text("4096").tag(4096)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        .frame(width: 66)
+                        .help("Spectrogram FFT Window Size")
+
+                        Picker("", selection: $store.spectrogramColormap) {
+                            Text("Magma").tag(0)
+                            Text("Glacier").tag(1)
+                            Text("Mono").tag(2)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .controlSize(.small)
+                        .frame(width: 72)
+                    }
 
                     Button {
                         store.captureNoisePrint()
                     } label: {
                         Label("Noise Print", systemImage: "waveform.badge.magnifyingglass")
                             .font(.system(size: 10.5, weight: .medium))
-                            .padding(.horizontal, 8)
-                            .frame(height: 22)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.horizontal, 7)
+                            .frame(height: 23)
                             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
                     }
                     .buttonStyle(.plain)
+                    .disabled(!hasClips)
+                    .opacity(hasClips ? 1 : 0.4)
 
                     if store.snapshot.selection.hasSpectralRange {
                         Button {
-                            _ = store.applyEffect(pluginId: "nyquist:spectral-delete")
+                            _ = store.applyEffectTargeted(
+                                pluginId: "nyquist:spectral-delete",
+                                trackId: activeTrack?.id ?? -1,
+                                t0: store.snapshot.selection.t0,
+                                t1: store.snapshot.selection.t1,
+                                f0: store.snapshot.selection.f0,
+                                f1: store.snapshot.selection.f1
+                            )
                         } label: {
-                            Label("Spectral Delete", systemImage: "wand.and.stars")
+                            Label("Spectral Del", systemImage: "wand.and.stars")
                                 .font(.system(size: 10.5, weight: .semibold))
+                                .lineLimit(1)
+                                .fixedSize()
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 9)
-                                .frame(height: 22)
-                                .background(StudioTheme.muteOrange, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-
-                        Button {
-                            store.openEffectEditor("nyquist:SpectralEditParametricEQ")
-                        } label: {
-                            Text("Spectral EQ…")
-                                .font(.system(size: 10.5, weight: .medium))
                                 .padding(.horizontal, 8)
-                                .frame(height: 22)
-                                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
+                                .frame(height: 23)
+                                .background(StudioTheme.muteOrange, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .frame(height: 34)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
             .background(StudioTheme.bgPanel)
             .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
 
-            // Split Waveform (Top) + Metal Spectral Frequency Display (Bottom)
-            if let track = activeTrack, let clip = activeClip {
+            if let track = activeTrack, !(track.clips ?? []).isEmpty {
                 GeometryReader { geo in
                     let specEnabled = store.showSpectralDisplay
-                    let waveH = specEnabled ? geo.size.height * (1.0 - store.spectralSplitRatio) : geo.size.height
-                    let specH = specEnabled ? max(80, geo.size.height * store.spectralSplitRatio - 6) : 0
-                    let axisW: CGFloat = 44
+                    let navH: CGFloat = 34
+                    let rulerH: CGFloat = 26
+                    let usableH = max(140, geo.size.height - navH - rulerH)
+                    let specH: CGFloat = specEnabled ? max(64, min(usableH - 72, usableH * store.spectralSplitRatio - 6)) : 0
+                    let waveH: CGFloat = specEnabled ? max(64, usableH - specH - 6) : usableH
+                    let axisW: CGFloat = 46
                     let canvasW = max(200, geo.size.width - axisW)
                     let accent = StudioTheme.trackColor(track.colorIndex)
+                    let isStereo = (track.channels ?? 2) >= 2
+                    let fullDur = trackDuration(for: track)
+                    let (viewT0, viewT1) = viewRange(for: track)
+                    let viewDur = max(0.001, viewT1 - viewT0)
+                    let nyquist = (track.sampleRate ?? store.snapshot.sampleRate) * 0.5
+                    let defaultHudOffset = CGSize(width: max(12, canvasW - 238), height: 10)
+                    let curHudOffset = hudOffset ?? defaultHudOffset
 
                     VStack(spacing: 0) {
+                        // 1. Overview Navigator Strip (Full Track Minimap across ALL clips + Locked Drag Modes!)
                         HStack(spacing: 0) {
                             ZStack(alignment: .topLeading) {
-                                let cols = max(128, min(2048, Int(canvasW)))
-                                let peaksL = store.fetchWaveformPeaks(trackId: track.id, clip: clip, channel: 0, columns: cols)
+                                let navSlice = store.fetchTrackWaveformSlice(
+                                    track: track, channel: 0,
+                                    t0: 0.0, t1: fullDur, columns: max(128, min(1024, Int(canvasW)))
+                                )
+                                MetalWaveformView(
+                                    peaks: navSlice.peaks,
+                                    revision: navSlice.revision,
+                                    accentColor: accent.opacity(0.65),
+                                    backgroundColor: StudioTheme.bgVoid
+                                )
+                                .allowsHitTesting(false)
+
+                                // Dimmed regions outside zoomed viewport
+                                let winX0 = CGFloat(store.waveformViewStartFrac) * canvasW
+                                let winX1 = CGFloat(store.waveformViewEndFrac) * canvasW
+                                if winX0 > 1 {
+                                    Rectangle().fill(Color.black.opacity(0.55))
+                                        .frame(width: winX0, height: navH)
+                                        .allowsHitTesting(false)
+                                }
+                                if canvasW - winX1 > 1 {
+                                    Rectangle().fill(Color.black.opacity(0.55))
+                                        .frame(width: canvasW - winX1, height: navH)
+                                        .offset(x: winX1)
+                                        .allowsHitTesting(false)
+                                }
+                                // Active viewport window bracket + left/right resize grips
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .strokeBorder(StudioTheme.auditionBlue.opacity(0.9), lineWidth: 1.5)
+                                    .frame(width: max(8, winX1 - winX0), height: navH - 2)
+                                    .offset(x: winX0, y: 1)
+                                    .allowsHitTesting(false)
+
+                                WaveformPlayheadLine(telemetry: store.telemetry, viewT0: 0.0, viewDur: fullDur, canvasW: canvasW, height: navH)
+                            }
+                            .frame(width: canvasW, height: navH)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { val in
+                                        let w = max(1, canvasW)
+                                        if navDragMode == nil {
+                                            let lo = store.waveformViewStartFrac
+                                            let hi = store.waveformViewEndFrac
+                                            let span = hi - lo
+                                            let startX = val.startLocation.x
+                                            let winX0 = CGFloat(lo) * w
+                                            let winX1 = CGFloat(hi) * w
+                                            let boxW = winX1 - winX0
+                                            let startFrac = max(0, min(1, Double(startX / w)))
+                                            if span >= 0.995 {
+                                                navDragMode = .zoomBox(anchorFrac: startFrac)
+                                            } else if boxW >= 24 && abs(startX - winX0) <= 7 {
+                                                navDragMode = .resizeLeft(startLo: lo, fixedHi: hi)
+                                            } else if boxW >= 24 && abs(startX - winX1) <= 7 {
+                                                navDragMode = .resizeRight(fixedLo: lo, startHi: hi)
+                                            } else if startX >= winX0 - 4 && startX <= winX1 + 4 {
+                                                navDragMode = .pan(startLo: lo, startHi: hi)
+                                            } else {
+                                                // Click outside window: center viewport here and allow panning!
+                                                let nextLo = max(0, min(1.0 - span, startFrac - span * 0.5))
+                                                store.waveformViewStartFrac = nextLo
+                                                store.waveformViewEndFrac = nextLo + span
+                                                navDragMode = .pan(startLo: nextLo, startHi: nextLo + span)
+                                            }
+                                        }
+
+                                        let curFrac = max(0, min(1, Double(val.location.x / w)))
+                                        let deltaFrac = Double(val.translation.width / w)
+                                        switch navDragMode {
+                                        case .zoomBox(let anchor):
+                                            if abs(curFrac - anchor) > 0.012 {
+                                                store.waveformViewStartFrac = min(anchor, curFrac)
+                                                store.waveformViewEndFrac = max(anchor, curFrac)
+                                            }
+                                        case .pan(let startLo, let startHi):
+                                            let span = startHi - startLo
+                                            let nextLo = max(0, min(1.0 - span, startLo + deltaFrac))
+                                            store.waveformViewStartFrac = nextLo
+                                            store.waveformViewEndFrac = nextLo + span
+                                        case .resizeLeft(let startLo, let fixedHi):
+                                            let nextLo = max(0, min(fixedHi - 0.002, startLo + deltaFrac))
+                                            store.waveformViewStartFrac = nextLo
+                                        case .resizeRight(let fixedLo, let startHi):
+                                            let nextHi = max(fixedLo + 0.002, min(1.0, startHi + deltaFrac))
+                                            store.waveformViewEndFrac = nextHi
+                                        case .none:
+                                            break
+                                        }
+                                    }
+                                    .onEnded { val in
+                                        navDragMode = nil
+                                        if (NSApp.currentEvent?.clickCount ?? 1) >= 2 && abs(val.translation.width) < 4 {
+                                            store.waveformViewStartFrac = 0.0
+                                            store.waveformViewEndFrac = 1.0
+                                        }
+                                    }
+                            )
+
+                            Text("NAV")
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(StudioTheme.textMuted)
+                                .frame(width: axisW, height: navH)
+                                .background(StudioTheme.bgPanel)
+                                .overlay(alignment: .leading) { Rectangle().fill(StudioTheme.border).frame(width: 1) }
+                        }
+                        .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
+
+                        // 2. Interactive Scrubbable Time Ruler (Preserves selection while scrubbing!)
+                        HStack(spacing: 0) {
+                            ZStack(alignment: .topLeading) {
+                                Canvas { ctx, size in
+                                    let pps = size.width / CGFloat(viewDur)
+                                    let stepCandidates: [Double] = [0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]
+                                    let majorSec = stepCandidates.first(where: { CGFloat($0) * pps >= 86 }) ?? 300
+
+                                    // Draw active loop region bar on Waveform ruler too!
+                                    if store.telemetry.loopEnabled && store.telemetry.loopEnd > store.telemetry.loopStart + 0.01 {
+                                        let u0 = max(0, min(1, (store.telemetry.loopStart - viewT0) / viewDur))
+                                        let u1 = max(0, min(1, (store.telemetry.loopEnd - viewT0) / viewDur))
+                                        if u1 > u0 {
+                                            let rect = CGRect(x: CGFloat(u0) * size.width, y: 0, width: CGFloat(u1 - u0) * size.width, height: 5)
+                                            ctx.fill(Path(roundedRect: rect, cornerRadius: 2), with: .color(StudioTheme.soloYellow.opacity(0.9)))
+                                        }
+                                    }
+
+                                    let firstTick = ceil(viewT0 / majorSec) * majorSec
+                                    var t = firstTick
+                                    while t <= viewT1 {
+                                        let x = CGFloat((t - viewT0) / viewDur) * size.width
+                                        var p = Path()
+                                        p.move(to: CGPoint(x: x, y: size.height - 9))
+                                        p.addLine(to: CGPoint(x: x, y: size.height))
+                                        ctx.stroke(p, with: .color(Color.white.opacity(0.24)), lineWidth: 0.75)
+                                        let lbl = store.formatTime(t)
+                                        ctx.draw(
+                                            Text(lbl).font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundStyle(StudioTheme.textSecondary),
+                                            at: CGPoint(x: x + 4, y: 6),
+                                            anchor: .topLeading
+                                        )
+                                        t += majorSec
+                                    }
+                                }
+
+                                WaveformRulerPlayheadCap(telemetry: store.telemetry, viewT0: viewT0, viewDur: viewDur, canvasW: canvasW)
+                            }
+                            .frame(width: canvasW, height: rulerH)
+                            .background(StudioTheme.bgVoid)
+                            .contentShape(Rectangle())
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { val in
+                                        let u = max(0, min(1, Double(val.location.x / max(1, canvasW))))
+                                        store.seek(to: viewT0 + u * viewDur, coalesced: true)
+                                    }
+                                    .onEnded { val in
+                                        let u = max(0, min(1, Double(val.location.x / max(1, canvasW))))
+                                        store.seek(to: viewT0 + u * viewDur, coalesced: false)
+                                    }
+                            )
+
+                            Rectangle()
+                                .fill(StudioTheme.bgPanel)
+                                .frame(width: axisW, height: rulerH)
+                                .overlay(alignment: .leading) { Rectangle().fill(StudioTheme.border).frame(width: 1) }
+                        }
+                        .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
+
+                        // 3. Full-Track Stereo/Mono Waveform Stage + Calibrated Per-Channel dB Amplitude Ruler
+                        HStack(spacing: 0) {
+                            ZStack(alignment: .topLeading) {
+                                let cols = max(128, min(2048, Int(canvasW * 1.5)))
+                                let sliceL = store.fetchTrackWaveformSlice(track: track, channel: 0, t0: viewT0, t1: viewT1, columns: cols)
                                 VStack(spacing: 1) {
                                     MetalWaveformView(
-                                        peaks: peaksL,
+                                        peaks: sliceL.peaks,
+                                        revision: sliceL.revision,
                                         accentColor: accent,
-                                        backgroundColor: StudioTheme.bgVoid
+                                        backgroundColor: StudioTheme.bgVoid,
+                                        gainScale: Float(pow(10.0, hudGainDb / 20.0))
                                     )
-                                    if (track.channels ?? 2) >= 2 {
-                                        let peaksR = store.fetchWaveformPeaks(trackId: track.id, clip: clip, channel: 1, columns: cols)
+                                    if isStereo {
+                                        let sliceR = store.fetchTrackWaveformSlice(track: track, channel: 1, t0: viewT0, t1: viewT1, columns: cols)
                                         MetalWaveformView(
-                                            peaks: peaksR,
+                                            peaks: sliceR.peaks,
+                                            revision: sliceR.revision,
                                             accentColor: accent,
-                                            backgroundColor: StudioTheme.bgVoid
+                                            backgroundColor: StudioTheme.bgVoid,
+                                            gainScale: Float(pow(10.0, hudGainDb / 20.0))
                                         )
                                     }
                                 }
                                 .allowsHitTesting(false)
 
-                                if store.snapshot.selection.hasTimeRange {
-                                    let u0 = (store.snapshot.selection.t0 - clip.start) / max(0.001, clip.duration)
-                                    let u1 = (store.snapshot.selection.t1 - clip.start) / max(0.001, clip.duration)
-                                    let x0 = CGFloat(max(0, min(1, u0))) * canvasW
-                                    let x1 = CGFloat(max(0, min(1, u1))) * canvasW
-                                    Rectangle()
-                                        .fill(StudioTheme.auditionBlue.opacity(0.18))
-                                        .frame(width: max(2, x1 - x0), height: waveH)
-                                        .offset(x: x0)
-                                        .allowsHitTesting(false)
-                                }
-
-                                let pu = (store.transport.playhead - clip.start) / max(0.001, clip.duration)
-                                if pu >= 0 && pu <= 1 {
-                                    Rectangle()
-                                        .fill(StudioTheme.recordRed)
-                                        .frame(width: 1.25, height: waveH)
-                                        .offset(x: CGFloat(pu) * canvasW)
-                                        .allowsHitTesting(false)
-                                }
-
-                                // Double-Bezel Floating Apple Pro Glass Adjust Amplitude HUD
-                                HStack(spacing: 9) {
-                                    Image(systemName: "speaker.wave.2")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(StudioTheme.textSecondary)
-                                    Text("Gain")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(StudioTheme.textPrimary)
-                                    StudioRotaryKnob(
-                                        value: $hudGainDb,
-                                        range: -24...24,
-                                        defaultValue: 0,
-                                        accent: StudioTheme.auditionBlue,
-                                        size: 26
-                                    )
-                                    Text(String(format: "%+.1f dB", hudGainDb))
-                                        .font(.system(size: 11, weight: .medium, design: .monospaced))
-                                        .monospacedDigit()
-                                        .foregroundStyle(StudioTheme.timecodeGreen)
-                                        .frame(width: 56, alignment: .trailing)
-                                    if abs(hudGainDb) > 0.05 {
-                                        Button("Apply") {
-                                            let ok = store.applyEffect(
-                                                pluginId: "builtin:Amplify",
-                                                paramsJson: String(format: "{\"Ratio\":%.5f,\"AllowClipping\":true}", pow(10.0, hudGainDb / 20.0))
-                                            )
-                                            if ok { hudGainDb = 0 }
+                                // Subtle Clip Seam Indicators when track has multiple clips
+                                if let clips = track.clips, clips.count > 1 {
+                                    Canvas { ctx, size in
+                                        for c in clips {
+                                            for edge in [c.start, c.end] where edge > viewT0 && edge < viewT1 {
+                                                let x = CGFloat((edge - viewT0) / viewDur) * size.width
+                                                var p = Path()
+                                                p.move(to: CGPoint(x: x, y: 0))
+                                                p.addLine(to: CGPoint(x: x, y: size.height))
+                                                ctx.stroke(p, with: .color(Color.white.opacity(0.24)), style: StrokeStyle(lineWidth: 0.75, dash: [4, 3]))
+                                            }
                                         }
-                                        .buttonStyle(.plain)
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 4)
-                                        .background(StudioTheme.auditionBlue, in: Capsule())
+                                    }
+                                    .allowsHitTesting(false)
+                                }
+
+                                // Selection/Seek hit-test surface sits UNDERNEATH draggable selection edges & Floating Gain HUD!
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .onContinuousHover { phase in
+                                        switch phase {
+                                        case .active(let loc):
+                                            hoverTimeSec = viewT0 + Double(max(0, min(1, loc.x / max(1, canvasW)))) * viewDur
+                                            hoverFreqHz = nil
+                                        case .ended:
+                                            hoverTimeSec = nil
+                                        }
+                                    }
+                                    .gesture(
+                                        DragGesture(minimumDistance: 0)
+                                            .onChanged { val in
+                                                if pressPlayheadSnapshot == nil {
+                                                    pressPlayheadSnapshot = store.telemetry.playhead
+                                                }
+                                                let tA = viewT0 + Double(max(0, min(1, val.startLocation.x / canvasW))) * viewDur
+                                                let tB = viewT0 + Double(max(0, min(1, val.location.x / canvasW))) * viewDur
+                                                if abs(val.translation.width) >= 6 {
+                                                    store.setSelection(t0: min(tA, tB), t1: max(tA, tB))
+                                                } else if !NSEvent.modifierFlags.contains(.shift) {
+                                                    store.seek(to: tB, coalesced: true)
+                                                }
+                                            }
+                                            .onEnded { val in
+                                                if abs(val.translation.width) < 6 {
+                                                    let tB = viewT0 + Double(max(0, min(1, val.location.x / canvasW))) * viewDur
+                                                    if NSEvent.modifierFlags.contains(.shift) {
+                                                        let sel = store.snapshot.selection
+                                                        let prevPh = pressPlayheadSnapshot ?? store.telemetry.playhead
+                                                        let anchor = sel.hasTimeRange ? (abs(tB - sel.t0) < abs(tB - sel.t1) ? sel.t1 : sel.t0) : prevPh
+                                                        store.setSelection(t0: anchor, t1: tB)
+                                                    } else {
+                                                        store.setSelection(t0: tB, t1: tB)
+                                                    }
+                                                    store.seek(to: tB, coalesced: false)
+                                                }
+                                                pressPlayheadSnapshot = nil
+                                            }
+                                    )
+
+                                // Selection Overlay + Draggable Left/Right Boundary Handles
+                                if store.snapshot.selection.hasTimeRange {
+                                    let sel = store.snapshot.selection
+                                    let u0 = (sel.t0 - viewT0) / viewDur
+                                    let u1 = (sel.t1 - viewT0) / viewDur
+                                    if u1 > 0 && u0 < 1 {
+                                        let x0 = CGFloat(max(0, min(1, u0))) * canvasW
+                                        let x1 = CGFloat(max(0, min(1, u1))) * canvasW
+                                        Rectangle()
+                                            .fill(StudioTheme.auditionBlue.opacity(0.18))
+                                            .overlay(alignment: .leading) { Rectangle().fill(StudioTheme.auditionBlue.opacity(0.85)).frame(width: 1.5) }
+                                            .overlay(alignment: .trailing) { Rectangle().fill(StudioTheme.auditionBlue.opacity(0.85)).frame(width: 1.5) }
+                                            .frame(width: max(2, x1 - x0), height: waveH)
+                                            .offset(x: x0)
+                                            .allowsHitTesting(false)
+
+                                        if u0 >= 0 && u0 <= 1 {
+                                            Rectangle()
+                                                .fill(Color.white.opacity(0.001))
+                                                .frame(width: 9, height: waveH)
+                                                .studioCursor(.resizeLeftRight)
+                                                .offset(x: x0 - 4.5)
+                                                .gesture(
+                                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                                        .onChanged { val in
+                                                            if selEdgeStartT0 == nil { selEdgeStartT0 = sel.t0; selEdgeStartT1 = sel.t1 }
+                                                            let dt = Double(val.translation.width / max(1, canvasW)) * viewDur
+                                                            let nextT = max(0, (selEdgeStartT0 ?? sel.t0) + dt)
+                                                            let fixedT1 = selEdgeStartT1 ?? sel.t1
+                                                            let lo = min(nextT, fixedT1)
+                                                            var hi = max(nextT, fixedT1)
+                                                            if hi - lo < 0.002 { hi = lo + 0.002 }
+                                                            store.setSelection(t0: lo, t1: hi, f0: sel.f0, f1: sel.f1)
+                                                        }
+                                                        .onEnded { _ in selEdgeStartT0 = nil; selEdgeStartT1 = nil }
+                                                )
+                                                .onDisappear { selEdgeStartT0 = nil; selEdgeStartT1 = nil }
+                                        }
+                                        if u1 >= 0 && u1 <= 1 {
+                                            Rectangle()
+                                                .fill(Color.white.opacity(0.001))
+                                                .frame(width: 9, height: waveH)
+                                                .studioCursor(.resizeLeftRight)
+                                                .offset(x: x1 - 4.5)
+                                                .gesture(
+                                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                                        .onChanged { val in
+                                                            if selEdgeStartT0 == nil { selEdgeStartT0 = sel.t0; selEdgeStartT1 = sel.t1 }
+                                                            let dt = Double(val.translation.width / max(1, canvasW)) * viewDur
+                                                            let fixedT0 = selEdgeStartT0 ?? sel.t0
+                                                            let nextT = max(0, (selEdgeStartT1 ?? sel.t1) + dt)
+                                                            let lo = min(fixedT0, nextT)
+                                                            var hi = max(fixedT0, nextT)
+                                                            if hi - lo < 0.002 { hi = lo + 0.002 }
+                                                            store.setSelection(t0: lo, t1: hi, f0: sel.f0, f1: sel.f1)
+                                                        }
+                                                        .onEnded { _ in selEdgeStartT0 = nil; selEdgeStartT1 = nil }
+                                                )
+                                                .onDisappear { selEdgeStartT0 = nil; selEdgeStartT1 = nil }
+                                        }
                                     }
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(.ultraThinMaterial, in: Capsule())
-                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.75))
-                                .shadow(color: .black.opacity(0.55), radius: 12, y: 4)
-                                .padding(14)
+
+                                WaveformPlayheadLine(telemetry: store.telemetry, viewT0: viewT0, viewDur: viewDur, canvasW: canvasW, height: waveH)
+
+                                // Non-shifting Floating Cursor Readout (Time + Hz)
+                                if let ht = hoverTimeSec {
+                                    HStack(spacing: 8) {
+                                        Text(store.formatTime(ht))
+                                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                            .monospacedDigit()
+                                            .foregroundStyle(StudioTheme.timecodeGreen)
+                                        if let hz = hoverFreqHz {
+                                            Text(hz >= 1000 ? String(format: "%.2f kHz", hz / 1000.0) : String(format: "%.0f Hz", hz))
+                                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                                .monospacedDigit()
+                                                .foregroundStyle(StudioTheme.auditionCyan)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(StudioTheme.bgVoid.opacity(0.88), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                                    .offset(x: 10, y: max(8, waveH - 28))
+                                    .allowsHitTesting(false)
+                                }
+
+                                // Contextual Draggable Floating Gain HUD (.global coordinate space = ZERO oscillation!)
+                                let hudW: CGFloat = abs(hudGainDb) > 0.05 ? 290 : 210
+                                floatingGainHud(track: track, fullDur: fullDur, defaultOffset: defaultHudOffset, maxW: canvasW, maxH: waveH)
+                                    .offset(x: max(8, min(max(8, canvasW - hudW), curHudOffset.width)),
+                                            y: max(8, min(max(8, waveH - 44), curHudOffset.height)))
                             }
                             .frame(width: canvasW, height: waveH)
-                            .contentShape(Rectangle())
-                            .gesture(
-                                DragGesture(minimumDistance: 0)
-                                    .onChanged { val in
-                                        let tA = clip.start + Double(max(0, min(1, val.startLocation.x / canvasW))) * clip.duration
-                                        let tB = clip.start + Double(max(0, min(1, val.location.x / canvasW))) * clip.duration
-                                        if abs(tB - tA) > 0.01 {
-                                            store.setSelection(t0: min(tA, tB), t1: max(tA, tB))
-                                        } else {
-                                            store.seek(to: tB)
-                                        }
-                                    }
-                            )
 
-                            let dbTicks = ["0", "-6", "-12", "-∞", "-12", "-6", "0"]
-                            VStack {
-                                ForEach(Array(dbTicks.enumerated()), id: \.offset) { idx, lbl in
-                                    Text(lbl)
-                                        .font(.system(size: 8.5, design: .monospaced))
-                                        .foregroundStyle(StudioTheme.textMuted)
-                                    if idx < dbTicks.count - 1 { Spacer(minLength: 0) }
+                            // Calibrated Per-Channel dB Amplitude Axis (0, -6, -12, -∞, -12, -6, 0 for EACH channel!)
+                            VStack(spacing: 1) {
+                                channelAmplitudeAxis(label: isStereo ? "L" : "M")
+                                if isStereo {
+                                    channelAmplitudeAxis(label: "R")
                                 }
                             }
-                            .padding(.vertical, 6)
                             .frame(width: axisW, height: waveH)
                             .background(StudioTheme.bgPanel)
                             .overlay(alignment: .leading) { Rectangle().fill(StudioTheme.border).frame(width: 1) }
                         }
 
+                        // 4. Fixed Non-Oscillating Split Divider (.global coordinate space + CursorRectView!)
                         if specEnabled {
                             Rectangle()
                                 .fill(StudioTheme.bgHeader)
                                 .frame(height: 6)
-                                .overlay(alignment: .top) { Rectangle().fill(StudioTheme.border).frame(height: 0.75) }
-                                .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 0.75) }
+                                .overlay(alignment: .top) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
+                                .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
                                 .overlay {
                                     Capsule()
                                         .fill(Color.white.opacity(0.22))
                                         .frame(width: 36, height: 2)
                                 }
-                                .onHover { inside in
-                                    if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
-                                }
+                                .studioCursor(.resizeUpDown)
                                 .gesture(
-                                    DragGesture(minimumDistance: 1)
+                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
                                         .onChanged { val in
-                                            let next = store.spectralSplitRatio - val.translation.height / max(200, geo.size.height)
-                                            store.spectralSplitRatio = max(0.2, min(0.8, next))
+                                            if dragStartSplitRatio == nil {
+                                                dragStartSplitRatio = store.spectralSplitRatio
+                                            }
+                                            let base = dragStartSplitRatio ?? store.spectralSplitRatio
+                                            let next = base - val.translation.height / max(200, usableH)
+                                            store.spectralSplitRatio = max(0.20, min(0.80, next))
+                                        }
+                                        .onEnded { _ in
+                                            dragStartSplitRatio = nil
                                         }
                                 )
 
                             HStack(spacing: 0) {
                                 ZStack(alignment: .topLeading) {
-                                    let sw = max(128, min(768, Int(canvasW * 0.8)))
+                                    let sw = max(128, min(1024, Int(canvasW)))
                                     let sh = max(96, min(384, Int(specH)))
-                                    let matrix = store.fetchSpectrogramMatrix(
-                                        trackId: track.id, clip: clip, t0: clip.start, t1: clip.end, width: sw, height: sh
+                                    // clip: nil -> full multi-clip track spectrogram!
+                                    let spec = store.fetchSpectrogramSlice(
+                                        trackId: track.id, clip: nil, channel: -1,
+                                        t0: viewT0, t1: viewT1, width: sw, height: sh
                                     )
                                     MetalSpectrogramView(
-                                        pixels: matrix,
-                                        texWidth: sw,
-                                        texHeight: sh,
+                                        pixels: spec.pixels,
+                                        texWidth: spec.width,
+                                        texHeight: spec.height,
+                                        revision: spec.revision,
                                         colormap: store.spectrogramColormap,
-                                        selectionNormalized: normalizedSpectralRect(clip: clip, nyquist: store.snapshot.sampleRate * 0.5)
+                                        selectionNormalized: normalizedSpectralRect(viewT0: viewT0, viewT1: viewT1, nyquist: nyquist)
                                     )
                                     .allowsHitTesting(false)
 
-                                    let spu = (store.transport.playhead - clip.start) / max(0.001, clip.duration)
-                                    if spu >= 0 && spu <= 1 {
-                                        Rectangle()
-                                            .fill(StudioTheme.recordRed)
-                                            .frame(width: 1.25, height: specH)
-                                            .offset(x: CGFloat(spu) * canvasW)
-                                            .allowsHitTesting(false)
-                                    }
+                                    WaveformPlayheadLine(telemetry: store.telemetry, viewT0: viewT0, viewDur: viewDur, canvasW: canvasW, height: specH)
 
                                     if store.snapshot.selection.hasSpectralRange {
-                                        Text(String(format: "%.0f Hz – %.0f Hz   •   %.2fs – %.2fs",
+                                        Text(String(format: "%.0f Hz – %.0f Hz · %.2fs – %.2fs",
                                                     store.snapshot.selection.f0, store.snapshot.selection.f1,
                                                     store.snapshot.selection.t0, store.snapshot.selection.t1))
-                                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                             .foregroundStyle(.white.opacity(0.92))
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 4)
-                                            .background(.ultraThinMaterial, in: Capsule())
-                                            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
+                                            .background(StudioTheme.bgVoid.opacity(0.85), in: Capsule())
+                                            .overlay(Capsule().strokeBorder(StudioTheme.borderLight, lineWidth: 0.6))
                                             .padding(10)
+                                            .allowsHitTesting(false)
                                     }
                                 }
                                 .frame(width: canvasW, height: specH)
                                 .contentShape(Rectangle())
+                                .onContinuousHover { phase in
+                                    switch phase {
+                                    case .active(let loc):
+                                        hoverTimeSec = viewT0 + Double(max(0, min(1, loc.x / max(1, canvasW)))) * viewDur
+                                        let v = 1.0 - max(0.0, min(1.0, Double(loc.y / max(1, specH))))
+                                        hoverFreqHz = freqForNormY(v, scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)
+                                    case .ended:
+                                        hoverTimeSec = nil
+                                        hoverFreqHz = nil
+                                    }
+                                }
                                 .gesture(
-                                    DragGesture(minimumDistance: 2)
+                                    DragGesture(minimumDistance: 0)
                                         .onChanged { val in
-                                            let nyq = store.snapshot.sampleRate * 0.5
-                                            let u0 = max(0, min(1, Double(val.startLocation.x / canvasW)))
-                                            let u1 = max(0, min(1, Double(val.location.x / canvasW)))
-                                            let v0 = 1.0 - max(0, min(1, Double(val.startLocation.y / max(1, specH))))
-                                            let v1 = 1.0 - max(0, min(1, Double(val.location.y / max(1, specH))))
-                                            let f0 = 20.0 * pow(nyq / 20.0, min(v0, v1))
-                                            let f1 = 20.0 * pow(nyq / 20.0, max(v0, v1))
-                                            store.setSelection(
-                                                t0: clip.start + min(u0, u1) * clip.duration,
-                                                t1: clip.start + max(u0, u1) * clip.duration,
-                                                f0: f0,
-                                                f1: f1
-                                            )
+                                            let dx = abs(val.translation.width)
+                                            let dy = abs(val.translation.height)
+                                            if dx >= 4 || dy >= 4 {
+                                                let u0 = max(0, min(1, Double(val.startLocation.x / canvasW)))
+                                                let u1 = max(0, min(1, Double(val.location.x / canvasW)))
+                                                let v0 = 1.0 - max(0, min(1, Double(val.startLocation.y / max(1, specH))))
+                                                let v1 = 1.0 - max(0, min(1, Double(val.location.y / max(1, specH))))
+                                                let f0 = freqForNormY(min(v0, v1), scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)
+                                                let f1 = freqForNormY(max(v0, v1), scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)
+                                                store.setSelection(
+                                                    t0: viewT0 + min(u0, u1) * viewDur,
+                                                    t1: viewT0 + max(u0, u1) * viewDur,
+                                                    f0: f0,
+                                                    f1: f1
+                                                )
+                                            }
+                                        }
+                                        .onEnded { val in
+                                            // Single-click in spectrogram seeks playhead cleanly!
+                                            if abs(val.translation.width) < 4 && abs(val.translation.height) < 4 {
+                                                let u = max(0, min(1, Double(val.location.x / max(1, canvasW))))
+                                                let clickT = viewT0 + u * viewDur
+                                                store.setSelection(t0: clickT, t1: clickT)
+                                                store.seek(to: clickT, coalesced: false)
+                                            }
                                         }
                                 )
 
-                                let hzTicks = ["20k", "8k", "3k", "1k", "300", "80", "20Hz"]
-                                VStack(alignment: .leading) {
-                                    ForEach(Array(hzTicks.enumerated()), id: \.offset) { idx, hz in
-                                        Text(hz)
-                                            .font(.system(size: 8.5, design: .monospaced))
-                                            .foregroundStyle(StudioTheme.textMuted)
-                                        if idx < hzTicks.count - 1 { Spacer(minLength: 0) }
-                                    }
-                                }
-                                .padding(.vertical, 6)
-                                .padding(.horizontal, 5)
-                                .frame(width: axisW, height: specH)
-                                .background(StudioTheme.bgPanel)
-                                .overlay(alignment: .leading) { Rectangle().fill(StudioTheme.border).frame(width: 1) }
+                                // Calibrated Frequency Axis matching actual scaleMode & sampleRate Nyquist!
+                                calibratedFrequencyAxis(nyquist: nyquist, scaleMode: store.spectrogramScaleMode, height: specH)
+                                    .frame(width: axisW, height: specH)
+                                    .background(StudioTheme.bgPanel)
+                                    .overlay(alignment: .leading) { Rectangle().fill(StudioTheme.border).frame(width: 1) }
                             }
+                        }
+                    }
+                    .onChange(of: geo.frame(in: .global), initial: true) { _, rect in
+                        let canvasRect = CGRect(x: rect.minX, y: rect.minY, width: max(1, rect.width - axisW), height: rect.height)
+                        if canvasRect.width > 100 {
+                            store.canvasWindowRect = canvasRect
                         }
                     }
                 }
@@ -335,16 +742,205 @@ struct WaveformEditorView: View {
             }
         }
         .background(StudioTheme.bgVoid)
+        .onChange(of: store.selectedTrackId) { _, _ in
+            hudGainDb = 0.0
+            store.waveformViewStartFrac = 0.0
+            store.waveformViewEndFrac = 1.0
+        }
     }
 
-    private func normalizedSpectralRect(clip: ClipModel, nyquist: Double) -> CGRect? {
+    // MARK: - Targeted Draggable Floating Gain HUD
+
+    private func floatingGainHud(track: TrackModel, fullDur: Double, defaultOffset: CGSize, maxW: CGFloat, maxH: CGFloat) -> some View {
+        let hudW: CGFloat = abs(hudGainDb) > 0.05 ? 290 : 210
+        return HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 10))
+                .foregroundStyle(StudioTheme.textMuted)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 4)
+                .contentShape(Rectangle())
+                .studioCursor(.openHand)
+                .gesture(
+                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { val in
+                            if hudDragStartOffset == nil { hudDragStartOffset = hudOffset ?? defaultOffset }
+                            let base = hudDragStartOffset ?? defaultOffset
+                            hudOffset = CGSize(
+                                width: max(8, min(max(8, maxW - hudW), base.width + val.translation.width)),
+                                height: max(8, min(max(8, maxH - 44), base.height + val.translation.height))
+                            )
+                        }
+                        .onEnded { _ in hudDragStartOffset = nil }
+                )
+
+            Text("Gain")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(StudioTheme.textPrimary)
+
+            StudioRotaryKnob(
+                value: $hudGainDb,
+                range: -24...24,
+                defaultValue: 0,
+                accent: StudioTheme.auditionBlue,
+                size: 24
+            )
+
+            Text(String(format: "%+.1f dB", hudGainDb))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(hudGainDb > 6.0 ? StudioTheme.muteOrange : StudioTheme.timecodeGreen)
+                .frame(width: 56, alignment: .trailing)
+
+            if abs(hudGainDb) > 0.05 {
+                Button("Apply") {
+                    let sel = store.snapshot.selection
+                    let t0 = sel.hasTimeRange ? sel.t0 : 0.0
+                    let t1 = sel.hasTimeRange ? sel.t1 : fullDur
+                    let ok = store.applyEffectTargeted(
+                        pluginId: "builtin:Amplify",
+                        trackId: track.id,
+                        t0: t0,
+                        t1: t1,
+                        paramsJson: String(format: "{\"Ratio\":%.5f,\"AllowClipping\":true}", pow(10.0, hudGainDb / 20.0))
+                    )
+                    if ok { hudGainDb = 0 }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3.5)
+                .background(StudioTheme.auditionBlue, in: Capsule())
+
+                Button { hudGainDb = 0 } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(StudioTheme.textMuted)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 5)
+        .background(StudioTheme.bgHeader.opacity(0.94), in: Capsule())
+        .overlay(Capsule().strokeBorder(StudioTheme.borderLight, lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
+    }
+
+    // MARK: - Calibrated Per-Channel dB & Scale-Matched Hz Rulers
+
+    private func channelAmplitudeAxis(label: String) -> some View {
+        GeometryReader { geo in
+            let h = geo.size.height
+            let ticks: [(amp: CGFloat, text: String)] = [
+                ( 1.0, "0"), ( 0.5, "-6"), (0.0, "-∞"), (-0.5, "-6"), (-1.0, "0")
+            ]
+            ZStack(alignment: .topLeading) {
+                Text(label)
+                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(StudioTheme.auditionCyan)
+                    .position(x: 10, y: 10)
+                ForEach(Array(ticks.enumerated()), id: \.offset) { _, t in
+                    let y = max(7, min(h - 7, h * (1.0 - t.amp) * 0.5))
+                    Text(t.text)
+                        .font(.system(size: 8.5, design: .monospaced))
+                        .foregroundStyle(StudioTheme.textMuted)
+                        .position(x: 28, y: y)
+                }
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func calibratedFrequencyAxis(nyquist: Double, scaleMode: Int, height: CGFloat) -> some View {
+        let candidates: [Double] = {
+            switch scaleMode {
+            case 0: return [nyquist, nyquist * 0.75, nyquist * 0.5, nyquist * 0.25, 20]
+            case 2: return [20000, 10000, 4000, 2000, 1000, 500, 200, 80]
+            default: return [20000, 10000, 5000, 2000, 1000, 500, 200, 100, 40]
+            }
+        }()
+        // Enforce >= 14px vertical clearance so Mel & compact Log ticks never collide!
+        var placed: [(hz: Double, y: CGFloat)] = []
+        for hz in candidates where hz <= nyquist + 1 {
+            let norm = normYForFreq(hz, scaleMode: scaleMode, minHz: 20.0, nyquist: nyquist)
+            let y = max(8, min(height - 8, height * CGFloat(1.0 - norm)))
+            if placed.allSatisfy({ abs($0.y - y) >= 14 }) {
+                placed.append((hz, y))
+            }
+        }
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(placed.enumerated()), id: \.offset) { _, item in
+                let hz = item.hz
+                let lbl: String = {
+                    if hz >= 1000 {
+                        let k = hz / 1000.0
+                        return abs(k - k.rounded()) < 0.08 ? String(format: "%.0fk", k) : String(format: "%.1fk", k)
+                    }
+                    return String(format: "%.0f", hz)
+                }()
+                Text(lbl)
+                    .font(.system(size: 8.5, design: .monospaced))
+                    .foregroundStyle(StudioTheme.textMuted)
+                    .position(x: 23, y: item.y)
+            }
+        }
+    }
+
+    private func normalizedSpectralRect(viewT0: Double, viewT1: Double, nyquist: Double) -> CGRect? {
         let sel = store.snapshot.selection
         guard sel.hasTimeRange && sel.hasSpectralRange else { return nil }
-        let x0 = max(0, min(1, (sel.t0 - clip.start) / max(0.001, clip.duration)))
-        let x1 = max(0, min(1, (sel.t1 - clip.start) / max(0.001, clip.duration)))
-        let logSpan = log(max(21.0, nyquist) / 20.0)
-        let y0 = max(0, min(1, log(max(20.0, sel.f0) / 20.0) / logSpan))
-        let y1 = max(0, min(1, log(max(20.0, sel.f1) / 20.0) / logSpan))
-        return CGRect(x: x0, y: y0, width: max(0.005, x1 - x0), height: max(0.01, y1 - y0))
+        let dur = max(0.001, viewT1 - viewT0)
+        let x0 = max(0, min(1, (sel.t0 - viewT0) / dur))
+        let x1 = max(0, min(1, (sel.t1 - viewT0) / dur))
+        guard x1 > x0 else { return nil }
+        let y0 = max(0, min(1, normYForFreq(sel.f0, scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)))
+        let y1 = max(0, min(1, normYForFreq(sel.f1, scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)))
+        return CGRect(x: x0, y: min(y0, y1), width: max(0.004, x1 - x0), height: max(0.008, abs(y1 - y0)))
+    }
+}
+
+// Isolated 60Hz Playhead Leaf Views for Waveform Editor
+private struct WaveformPlayheadLine: View {
+    let telemetry: PlaybackTelemetryStore
+    let viewT0: Double
+    let viewDur: Double
+    let canvasW: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        let u = (telemetry.playhead - viewT0) / max(0.001, viewDur)
+        if u >= 0 && u <= 1 {
+            Rectangle()
+                .fill(StudioTheme.recordRed)
+                .frame(width: 1.5, height: height)
+                .offset(x: CGFloat(u) * canvasW)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+private struct WaveformRulerPlayheadCap: View {
+    let telemetry: PlaybackTelemetryStore
+    let viewT0: Double
+    let viewDur: Double
+    let canvasW: CGFloat
+
+    var body: some View {
+        let u = (telemetry.playhead - viewT0) / max(0.001, viewDur)
+        if u >= 0 && u <= 1 {
+            let rx = CGFloat(u) * canvasW
+            Path { p in
+                p.move(to: CGPoint(x: rx - 5, y: 1))
+                p.addLine(to: CGPoint(x: rx + 5, y: 1))
+                p.addLine(to: CGPoint(x: rx + 5, y: 8))
+                p.addLine(to: CGPoint(x: rx, y: 14))
+                p.addLine(to: CGPoint(x: rx - 5, y: 8))
+                p.closeSubpath()
+            }
+            .fill(StudioTheme.recordRed)
+            .allowsHitTesting(false)
+        }
     }
 }

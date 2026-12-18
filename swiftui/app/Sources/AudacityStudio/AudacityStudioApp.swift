@@ -1,22 +1,46 @@
 import SwiftUI
 import AppKit
 
-final class StudioAppDelegate: NSObject, NSApplicationDelegate {
+final class StudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    var onShouldTerminate: (() -> Bool)?
     var onTerminate: (() -> Void)?
     var keyMonitor: Any?
+    var gestureMonitor: Any?
+    private var alreadyConfirmedClose: Bool = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.appearance = NSAppearance(named: .darkAqua)
-        DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
             for win in NSApp.windows {
                 win.titlebarAppearsTransparent = true
                 win.titleVisibility = .hidden
                 win.styleMask.insert(.fullSizeContentView)
-                win.backgroundColor = NSColor(white: 0.082, alpha: 1.0)
+                win.backgroundColor = NSColor(red: 0.082, green: 0.086, blue: 0.098, alpha: 1.0)
+                if win.delegate == nil {
+                    win.delegate = self
+                }
             }
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if let check = onShouldTerminate, !check() {
+            return false
+        }
+        alreadyConfirmedClose = true
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if alreadyConfirmedClose {
+            return .terminateNow
+        }
+        if let check = onShouldTerminate, !check() {
+            return .terminateCancel
+        }
+        return .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -28,8 +52,32 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
             NSEvent.removeMonitor(m)
             keyMonitor = nil
         }
+        if let g = gestureMonitor {
+            NSEvent.removeMonitor(g)
+            gestureMonitor = nil
+        }
         onTerminate?()
     }
+}
+
+@MainActor
+private func isEditingTextInKeyWindow() -> Bool {
+    guard let fr = NSApp.keyWindow?.firstResponder else { return false }
+    if fr is NSTextView || fr is NSTextField { return true }
+    if let view = fr as? NSView, view.superview is NSTextField { return true }
+    return false
+}
+
+@MainActor
+private func isModalOrSheetActive(_ store: StudioStore) -> Bool {
+    if store.hasOpenSheet { return true }
+    if NSApp.modalWindow != nil { return true }
+    if let kw = NSApp.keyWindow {
+        if kw.sheetParent != nil { return true }
+        let cls = String(describing: type(of: kw))
+        if cls.contains("Popover") || cls.contains("Panel") { return true }
+    }
+    return false
 }
 
 @main
@@ -43,6 +91,11 @@ struct AudacityStudioApp: App {
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 740)
                 .onAppear {
+                    appDelegate.onShouldTerminate = { [store] in
+                        MainActor.assumeIsolated {
+                            store.confirmDiscardUnsavedChangesIfNeeded(actionName: "quitting Audacity Studio")
+                        }
+                    }
                     appDelegate.onTerminate = { [store] in
                         MainActor.assumeIsolated {
                             store.shutdownEngine()
@@ -50,23 +103,101 @@ struct AudacityStudioApp: App {
                     }
                     if appDelegate.keyMonitor == nil {
                         appDelegate.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [store] ev in
-                            // Never steal single-key DAW shortcuts while typing in text fields or sheets
-                            if let fr = NSApp.keyWindow?.firstResponder,
-                               (fr is NSTextView || fr is NSTextField) {
-                                return ev
+                            // Never steal DAW shortcuts while a modal sheet is open or typing in text fields!
+                            let blocked: Bool = MainActor.assumeIsolated {
+                                isModalOrSheetActive(store) || isEditingTextInKeyWindow()
                             }
+                            if blocked { return ev }
+
                             let mods = ev.modifierFlags.intersection([.command, .control, .option])
-                            guard mods.isEmpty, let chars = ev.charactersIgnoringModifiers?.lowercased() else {
+                            let hasShift = ev.modifierFlags.contains(.shift)
+                            let keyCode = ev.keyCode
+
+                            // Command-modified Audacity shortcuts that complement menu shortcuts
+                            if mods == .command {
+                                let ch = ev.charactersIgnoringModifiers?.lowercased() ?? ""
+                                if ch == "i" && !hasShift {
+                                    // Audacity standard ⌘I = Split Clip at Playhead
+                                    MainActor.assumeIsolated {
+                                        if let tid = store.selectedTrackId {
+                                            store.razorSplit(trackId: tid, at: store.telemetry.playhead)
+                                        }
+                                    }
+                                    return nil
+                                }
                                 return ev
                             }
-                            let hasShift = ev.modifierFlags.contains(.shift)
+
+                            guard mods.isEmpty else { return ev }
+
+                            // Non-character special keys (Space, Delete/Backspace, Esc, Home/End, Left/Right)
+                            switch keyCode {
+                            case 49: // Space -> Play / Pause (only if not activating a focused button)
+                                if !hasShift {
+                                    MainActor.assumeIsolated { store.togglePlayPause() }
+                                    return nil
+                                }
+                            case 51, 117: // Backspace / Forward Delete -> Ripple Delete (Shift = Split Delete)
+                                MainActor.assumeIsolated {
+                                    store.deleteSelectionOrSelectedClip(ripple: !hasShift)
+                                }
+                                return nil
+                            case 53: // Escape -> Deselect selection
+                                MainActor.assumeIsolated { store.deselectAll() }
+                                return nil
+                            case 115: // Home -> Jump to start
+                                MainActor.assumeIsolated { store.jumpToStart() }
+                                return nil
+                            case 119: // End -> Jump to end
+                                MainActor.assumeIsolated { store.jumpToEnd() }
+                                return nil
+                            case 123: // Left Arrow -> Nudge left (Shift extends selection)
+                                MainActor.assumeIsolated {
+                                    let step: Double
+                                    if store.editorMode == .waveform {
+                                        let visibleDur = max(0.02, (store.waveformViewEndFrac - store.waveformViewStartFrac) * store.activeTrackDuration)
+                                        step = max(0.002, min(1.0, visibleDur * 0.015))
+                                    } else {
+                                        step = max(0.01, min(1.0, 12.0 / Double(max(1.0, store.pixelsPerSecond))))
+                                    }
+                                    store.nudgePlayhead(by: -step, extendSelection: hasShift)
+                                }
+                                return nil
+                            case 124: // Right Arrow -> Nudge right (Shift extends selection)
+                                MainActor.assumeIsolated {
+                                    let step: Double
+                                    if store.editorMode == .waveform {
+                                        let visibleDur = max(0.02, (store.waveformViewEndFrac - store.waveformViewStartFrac) * store.activeTrackDuration)
+                                        step = max(0.002, min(1.0, visibleDur * 0.015))
+                                    } else {
+                                        step = max(0.01, min(1.0, 12.0 / Double(max(1.0, store.pixelsPerSecond))))
+                                    }
+                                    store.nudgePlayhead(by: step, extendSelection: hasShift)
+                                }
+                                return nil
+                            default:
+                                break
+                            }
+
+                            guard let chars = ev.charactersIgnoringModifiers?.lowercased() else {
+                                return ev
+                            }
+                            if chars == "r" {
+                                MainActor.assumeIsolated { store.activeTool = hasShift ? .razorAll : .razor }
+                                return nil
+                            }
+                            if chars == "+" || chars == "=" {
+                                MainActor.assumeIsolated { store.zoom(by: 1.32) }; return nil
+                            }
+                            if chars == "-" && !hasShift {
+                                MainActor.assumeIsolated { store.zoom(by: 0.75) }; return nil
+                            }
+                            guard !hasShift else { return ev }
                             switch chars {
                             case "v":
                                 MainActor.assumeIsolated { store.activeTool = .move }; return nil
                             case "t":
                                 MainActor.assumeIsolated { store.activeTool = .timeSelect }; return nil
-                            case "r":
-                                MainActor.assumeIsolated { store.activeTool = hasShift ? .razorAll : .razor }; return nil
                             case "y":
                                 MainActor.assumeIsolated { store.activeTool = .slip }; return nil
                             case "e":
@@ -80,16 +211,67 @@ struct AudacityStudioApp: App {
                             case "s":
                                 MainActor.assumeIsolated { store.activeTool = .stretch }; return nil
                             case "l":
-                                MainActor.assumeIsolated { store.loopEnabled.toggle() }; return nil
+                                MainActor.assumeIsolated { store.setLoopEnabled(!store.loopEnabled) }; return nil
                             case "m":
                                 MainActor.assumeIsolated { store.addMarker() }; return nil
-                            case "=", "+":
-                                MainActor.assumeIsolated { store.pixelsPerSecond = min(400, store.pixelsPerSecond * 1.25) }; return nil
-                            case "-":
-                                MainActor.assumeIsolated { store.pixelsPerSecond = max(15, store.pixelsPerSecond * 0.8) }; return nil
+                            case "p":
+                                MainActor.assumeIsolated { store.pauseOrResume() }; return nil
+                            case "z":
+                                MainActor.assumeIsolated { store.findZeroCrossings() }; return nil
+                            case "j":
+                                MainActor.assumeIsolated { store.jumpToStart() }; return nil
+                            case "k":
+                                MainActor.assumeIsolated { store.jumpToEnd() }; return nil
                             default:
                                 return ev
                             }
+                        }
+                    }
+
+                    // Trackpad Pinch-to-Zoom (.magnify) & ⌘/⌥ + Scroll-Wheel cursor-anchored zoom (strictly within canvas!)
+                    if appDelegate.gestureMonitor == nil {
+                        appDelegate.gestureMonitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel]) { [store] ev in
+                            let (blocked, canvasRect): (Bool, CGRect) = MainActor.assumeIsolated {
+                                (isModalOrSheetActive(store), store.canvasWindowRect)
+                            }
+                            if blocked { return ev }
+
+                            // Convert AppKit bottom-left window coords to SwiftUI top-left window coords
+                            guard let win = ev.window else { return ev }
+                            let winH = win.contentLayoutRect.height > 0 ? win.frame.height : win.frame.height
+                            let ptTopLeft = CGPoint(x: ev.locationInWindow.x, y: winH - ev.locationInWindow.y)
+                            if !canvasRect.isEmpty && !canvasRect.contains(ptTopLeft) {
+                                return ev
+                            }
+
+                            let anchorFrac: CGFloat = {
+                                if !canvasRect.isEmpty && canvasRect.width > 50 {
+                                    return max(0.0, min(1.0, (ptTopLeft.x - canvasRect.minX) / canvasRect.width))
+                                }
+                                return 0.5
+                            }()
+
+                            if ev.type == .magnify {
+                                let factor = CGFloat(max(0.5, min(2.0, 1.0 + ev.magnification * 1.4)))
+                                MainActor.assumeIsolated {
+                                    store.zoom(by: factor, anchorViewportFrac: anchorFrac)
+                                }
+                                return nil
+                            } else if ev.type == .scrollWheel {
+                                let flags = ev.modifierFlags.intersection([.command, .option])
+                                if !flags.isEmpty {
+                                    let dy = ev.scrollingDeltaY
+                                    if abs(dy) > 0.01 {
+                                        let sensitivity: CGFloat = ev.hasPreciseScrollingDeltas ? 0.008 : 0.08
+                                        let factor = exp(max(-0.5, min(0.5, dy * sensitivity)))
+                                        MainActor.assumeIsolated {
+                                            store.zoom(by: factor, anchorViewportFrac: anchorFrac)
+                                        }
+                                        return nil
+                                    }
+                                }
+                            }
+                            return ev
                         }
                     }
                     store.bootEngine()
@@ -130,49 +312,124 @@ struct AudacityStudioApp: App {
             }
 
             // ================================================================
-            // EDIT MENU (Undo, Redo, Cut, Copy, Paste, Split, Join, Crossfade, Silence)
+            // EDIT MENU (Text-Field Aware Undo/Redo/Clipboard + Audacity/Audition Audio Ops)
             // ================================================================
             CommandGroup(replacing: .undoRedo) {
-                Button("Undo") { store.undo() }
-                    .keyboardShortcut("z", modifiers: .command)
-                    .disabled(!store.snapshot.canUndo)
-                Button("Redo") { store.redo() }
-                    .keyboardShortcut("z", modifiers: [.command, .shift])
-                    .disabled(!store.snapshot.canRedo)
+                Button("Undo") {
+                    if isEditingTextInKeyWindow() {
+                        NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
+                    } else if !isModalOrSheetActive(store) && store.snapshot.canUndo {
+                        store.undo()
+                    }
+                }
+                .keyboardShortcut("z", modifiers: .command)
+
+                Button("Redo") {
+                    if isEditingTextInKeyWindow() {
+                        NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
+                    } else if !isModalOrSheetActive(store) && store.snapshot.canRedo {
+                        store.redo()
+                    }
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
             }
             CommandGroup(replacing: .pasteboard) {
-                Button("Cut Selection") { store.cutSelection(splitCut: false) }
-                    .keyboardShortcut("x", modifiers: .command)
+                Button("Cut") {
+                    if isEditingTextInKeyWindow() {
+                        NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
+                    } else if !isModalOrSheetActive(store) {
+                        store.cutSelection(splitCut: false)
+                    }
+                }
+                .keyboardShortcut("x", modifiers: .command)
                 Button("Split Cut Selection") { store.cutSelection(splitCut: true) }
                     .keyboardShortcut("x", modifiers: [.command, .option])
-                Button("Copy Selection") { store.copySelection() }
-                    .keyboardShortcut("c", modifiers: .command)
-                Button("Paste at Playhead") { store.pasteAtPlayhead() }
-                    .keyboardShortcut("v", modifiers: .command)
+                Button("Copy") {
+                    if isEditingTextInKeyWindow() {
+                        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
+                    } else if !isModalOrSheetActive(store) {
+                        store.copySelection()
+                    }
+                }
+                .keyboardShortcut("c", modifiers: .command)
+                Button("Paste") {
+                    if isEditingTextInKeyWindow() {
+                        NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
+                    } else if !isModalOrSheetActive(store) {
+                        store.pasteAtPlayhead()
+                    }
+                }
+                .keyboardShortcut("v", modifiers: .command)
                 Divider()
-                Button("Delete (Ripple)") { store.deleteSelection(ripple: true) }
-                    .keyboardShortcut(.delete, modifiers: .command)
-                Button("Split Delete") { store.deleteSelection(ripple: false) }
-                Button("Silence Audio") { store.silenceSelection() }
-                    .keyboardShortcut("l", modifiers: .command)
-                Button("Trim to Selection") { store.trimToSelection() }
-                    .keyboardShortcut("t", modifiers: .command)
+                Button("Select All") {
+                    if isEditingTextInKeyWindow() {
+                        NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
+                    } else if !isModalOrSheetActive(store) {
+                        store.selectAll()
+                    }
+                }
+                .keyboardShortcut("a", modifiers: .command)
+                Button("Deselect") {
+                    guard !isModalOrSheetActive(store) else { return }
+                    store.deselectAll()
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(store.hasOpenSheet)
+                Button("Find Zero Crossings") {
+                    guard !isModalOrSheetActive(store) else { return }
+                    store.findZeroCrossings()
+                }
+                .disabled(store.hasOpenSheet)
+                Divider()
+                Button("Delete (Ripple)") {
+                    guard !isModalOrSheetActive(store) && !isEditingTextInKeyWindow() else { return }
+                    store.deleteSelectionOrSelectedClip(ripple: true)
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(store.hasOpenSheet)
+                Button("Split Delete") {
+                    guard !isModalOrSheetActive(store) else { return }
+                    store.deleteSelectionOrSelectedClip(ripple: false)
+                }
+                .disabled(store.hasOpenSheet)
+                Button("Silence Audio") {
+                    guard !isModalOrSheetActive(store) else { return }
+                    store.silenceSelection()
+                }
+                .keyboardShortcut("l", modifiers: .command)
+                .disabled(store.hasOpenSheet)
+                Button("Trim to Selection") {
+                    guard !isModalOrSheetActive(store) else { return }
+                    store.trimToSelection()
+                }
+                .keyboardShortcut("t", modifiers: .command)
+                .disabled(store.hasOpenSheet)
                 Divider()
                 Button("Split Clip at Playhead (Razor)") {
+                    guard !isModalOrSheetActive(store) else { return }
                     if let tid = store.selectedTrackId {
-                        store.razorSplit(trackId: tid, at: store.transport.playhead)
+                        store.razorSplit(trackId: tid, at: store.telemetry.playhead)
                     }
                 }
                 .keyboardShortcut("k", modifiers: .command)
+                .disabled(store.hasOpenSheet)
                 Button("Split All Tracks at Playhead") {
-                    store.razorSplitAll(at: store.transport.playhead)
+                    guard !isModalOrSheetActive(store) else { return }
+                    store.razorSplitAll(at: store.telemetry.playhead)
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(store.hasOpenSheet)
                 Button("Join Clips") {
+                    guard !isModalOrSheetActive(store) else { return }
                     if let tid = store.selectedTrackId { store.joinClips(trackId: tid) }
                 }
                 .keyboardShortcut("j", modifiers: .command)
-                Button("Equal-Power Crossfade Clips") { store.crossfadeSelection(equalPower: true) }
+                .disabled(store.hasOpenSheet)
+                Button("Equal-Power Crossfade Clips") {
+                    guard !isModalOrSheetActive(store) else { return }
+                    store.crossfadeSelection(equalPower: true)
+                }
+                .disabled(store.hasOpenSheet)
             }
 
             // ================================================================
@@ -181,20 +438,35 @@ struct AudacityStudioApp: App {
             CommandMenu("Multitrack") {
                 Button("Add Stereo Audio Track") { store.addWaveTrack(channels: 2) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(store.hasOpenSheet)
                 Button("Add Mono Audio Track") { store.addWaveTrack(channels: 1) }
+                    .disabled(store.hasOpenSheet)
                 Button("Add Marker / Label Track") { store.addLabelTrack() }
+                    .disabled(store.hasOpenSheet)
                 Button("Add Marker at Playhead / Selection") { store.addMarker() }
-                    .keyboardShortcut("m", modifiers: .command)
+                    .keyboardShortcut("b", modifiers: .command)
+                    .disabled(store.hasOpenSheet)
                 Divider()
                 Button("Mix and Render to New Track") { store.mixAndRender(replaceOriginals: false) }
+                    .disabled(store.hasOpenSheet)
                 Button("Mix and Render (Replace Originals)") { store.mixAndRender(replaceOriginals: true) }
+                    .disabled(store.hasOpenSheet)
                 Divider()
-                Button("Waveform View") { store.editorMode = .waveform; store.showSpectralDisplay = true }
+                Button("Waveform View") { store.switchEditorMode(.waveform) }
                     .keyboardShortcut("1", modifiers: .command)
-                Button("Multitrack View") { store.editorMode = .multitrack }
+                    .disabled(store.hasOpenSheet)
+                Button("Multitrack View") { store.switchEditorMode(.multitrack) }
                     .keyboardShortcut("2", modifiers: .command)
+                    .disabled(store.hasOpenSheet)
                 Button("Toggle Spectral Frequency Display") { store.showSpectralDisplay.toggle() }
-                    .keyboardShortcut("d", modifiers: .shift)
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                    .disabled(store.hasOpenSheet)
+                Button("Zoom to Selection") { store.zoomToSelection() }
+                    .keyboardShortcut("e", modifiers: .command)
+                    .disabled(store.hasOpenSheet)
+                Button("Zoom to Fit Session") { store.fitSessionToViewport() }
+                    .keyboardShortcut("0", modifiers: .command)
+                    .disabled(store.hasOpenSheet)
             }
 
             // ================================================================
@@ -265,6 +537,8 @@ struct AudacityStudioApp: App {
             }
 
             CommandMenu("Analyze") {
+                Button("Broadcast Loudness & True Peak (LUFS)…") { store.showLoudnessSheet = true }
+                    .keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Plot Spectrum (FFT Curve)…") { store.showPlotSpectrumSheet = true }
                 Button("Contrast (WCAG 2.0)…") { store.showContrastSheet = true }
                 Button("Find Clipping") { store.findClipping() }
@@ -275,15 +549,36 @@ struct AudacityStudioApp: App {
             }
 
             // ================================================================
+            // AI & MCP MENU (Inbound Audio Gen MCP Studio + Outbound Agent Hub)
+            // ================================================================
+            CommandMenu("AI & MCP") {
+                Button("AI & MCP Studio (Audio Generation)…") { store.showMCPStudioSheet = true }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+                Button("Agent Hub (Local MCP Server & Provenance)…") { store.showAgentHubSheet = true }
+                    .keyboardShortcut("m", modifiers: [.command, .option])
+                Divider()
+                Button(store.localMCPServer.isRunning ? "Stop Local MCP Server" : "Start Local MCP Server (127.0.0.1:\(store.localMCPServer.port))") {
+                    if store.localMCPServer.isRunning {
+                        store.localMCPServer.stop()
+                    } else {
+                        store.localMCPServer.start()
+                    }
+                }
+                Divider()
+                Button("Broadcast Loudness & True Peak (LUFS)…") { store.showLoudnessSheet = true }
+            }
+
+            // ================================================================
             // TRANSPORT MENU
             // ================================================================
             CommandMenu("Transport") {
-                Button(store.transport.playing ? "Pause" : "Play") { store.togglePlayPause() }
-                    .keyboardShortcut(.space, modifiers: [])
+                Button(store.telemetry.playing && !store.telemetry.paused ? "Pause (Space)" : "Play (Space)") { store.togglePlayPause() }
                 Button("Stop") { store.stopTransport() }
                 Button("Record") { store.toggleRecord() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
-                Button("Toggle Loop Playback") { store.loopEnabled.toggle() }
+                Button("Jump to Start") { store.jumpToStart() }
+                Button("Jump to End") { store.jumpToEnd() }
+                Button("Toggle Loop Playback") { store.setLoopEnabled(!store.loopEnabled) }
                 Button("Toggle Input Monitoring") { store.toggleMonitoring() }
                 Divider()
                 Button("Audio Hardware & Preferences…") { store.showPreferencesSheet = true }
@@ -329,6 +624,31 @@ struct StudioRootWorkspaceView: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.recordRed.opacity(0.6)).frame(height: 1) }
             }
 
+            // Info Banner for Analyzer / Nyquist text output
+            if let info = store.infoMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(StudioTheme.auditionBlue)
+                    Text(info)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(StudioTheme.textPrimary)
+                        .lineLimit(3)
+                        .textSelection(.enabled)
+                    Spacer()
+                    Button {
+                        store.infoMessage = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(StudioTheme.auditionBlue.opacity(0.18))
+                .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.auditionBlue.opacity(0.5)).frame(height: 1) }
+            }
+
             // Middle Split: Dockable Left Sidebar + Center Main Stage (Multitrack OR Waveform+Spectral)
             HSplitView {
                 if store.showSidebar {
@@ -352,32 +672,33 @@ struct StudioRootWorkspaceView: View {
             BottomDockView(store: store)
         }
         .background(StudioTheme.bgVoid)
-        .sheet(item: $store.activeEffectSheet) { sheet in
-            EffectStudioSheetView(store: store, sheet: sheet)
-        }
-        .sheet(isPresented: $store.showNyquistPromptSheet) {
-            NyquistPromptSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showPlotSpectrumSheet) {
-            PlotSpectrumSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showContrastSheet) {
-            ContrastAnalyzerSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showExportSheet) {
-            ExportStudioSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showImportRawSheet) {
-            ImportRawSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showMetadataSheet) {
-            MetadataEditorSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showMacrosSheet) {
-            MacrosBatchSheetView(store: store)
-        }
-        .sheet(isPresented: $store.showPreferencesSheet) {
-            PreferencesSheetView(store: store)
+        .sheet(item: $store.activeSheet) { sheet in
+            switch sheet {
+            case .effect(let fx):
+                EffectStudioSheetView(store: store, sheet: fx)
+            case .nyquistPrompt:
+                NyquistPromptSheetView(store: store)
+            case .plotSpectrum:
+                PlotSpectrumSheetView(store: store)
+            case .contrast:
+                ContrastAnalyzerSheetView(store: store)
+            case .loudness:
+                LoudnessAnalyzerSheetView(store: store)
+            case .mcpStudio:
+                MCPStudioSheetView(store: store, mcp: store.mcpClient)
+            case .agentHub:
+                AgentHubSheetView(store: store, server: store.localMCPServer)
+            case .exportAudio:
+                ExportStudioSheetView(store: store)
+            case .importRaw:
+                ImportRawSheetView(store: store)
+            case .metadata:
+                MetadataEditorSheetView(store: store)
+            case .macros:
+                MacrosBatchSheetView(store: store)
+            case .preferences:
+                PreferencesSheetView(store: store)
+            }
         }
     }
 }

@@ -238,6 +238,7 @@ add_library(AudacityEngine SHARED
     src/engine_effects.cpp
     src/engine_plugin_ui.mm
     src/muse_shims.cpp
+    ${AU4_ROOT}/src/au3audio/internal/defaultplaybackpolicy.cpp
     ${AU4_ROOT}/src/shared/types/decibel.cpp
     ${AU3_IMPORT_EXPORT_SRC}
     ${AU4_BUILTIN_EFFECTS_SRC}
@@ -251,6 +252,7 @@ target_include_directories(AudacityEngine
     PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/shims"
         "${AU4_ROOT}/src"
+        "${AU4_ROOT}/src/au3audio/internal"
         "${AU4_ROOT}/src/effects/builtin_collection"
         "${MUSE_FRAMEWORK_PATH}"
         "${MUSE_FRAMEWORK_SRC_PATH}"

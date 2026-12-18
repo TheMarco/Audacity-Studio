@@ -3,6 +3,8 @@
 #include "au3-audio-io/AudioIO.h"
 #include "au3-audio-unit/AudioUnitEffectBase.h"
 #include "au3-audio-unit/AudioUnitEffectsModule.h"
+#include "au3-audio-unit/AudioUnitInstance.h"
+#include "au3-audio-unit/AudioUnitWrapper.h"
 #include "au3-builtin-effects/AutoDuckBase.h"
 #include "au3-builtin-effects/ChangeSpeedBase.h"
 #include "au3-builtin-effects/ChangeTempoBase.h"
@@ -14,6 +16,7 @@
 #include "au3-builtin-effects/RepeatBase.h"
 #include "au3-builtin-effects/ScienFilterBase.h"
 #include "au3-builtin-effects/WahWahBase.h"
+#include "au3-components/EffectAutomationParameters.h"
 #include "au3-components/EffectInterface.h"
 #include "au3-components/SettingsVisitor.h"
 #include "au3-effects/Effect.h"
@@ -24,6 +27,8 @@
 #include "au3-module-manager/PluginManager.h"
 #include "au3-nyquist-effects/LoadNyquist.h"
 #include "au3-nyquist-effects/NyquistBase.h"
+#include "au3-project-file-io/ProjectFileIO.h"
+#include "au3-project-history/UndoManager.h"
 #include "au3-project-rate/ProjectRate.h"
 #include "au3-realtime-effects/RealtimeEffectList.h"
 #include "au3-realtime-effects/RealtimeEffectManager.h"
@@ -33,6 +38,7 @@
 #include "au3-vst3/VST3EffectsModule.h"
 #include "au3-vst3/VST3Instance.h"
 #include "au3-vst3/VST3ParameterExtraction.h"
+#include "au3-vst3/VST3Wrapper.h"
 
 // All AU4 builtin_collection pure-C++ DSP effects
 #include "amplify/amplifyeffect.h"
@@ -259,6 +265,11 @@ std::unique_ptr<NyquistBase::ShowDebugOutputHook::Scope> g_nyqDebugHook;
 void addEffectEntry(EngineState& st, const std::string& id, std::shared_ptr<EffectPlugin> plugin,
                     const std::string& family, const std::string& pluginPath = {}, bool hasNativeUI = false) {
     if (!plugin) return;
+    // P0.8 FIX: Preserve existing RegisteredEffectEntry/EffectPlugin pointer in place so live
+    // RealtimeEffectState factory references NEVER dangle across plugin rescans!
+    if (st.effects.find(id) != st.effects.end()) {
+        return;
+    }
     auto entry = std::make_shared<RegisteredEffectEntry>();
     entry->id = id;
     entry->name = plugin->GetName().translated().toStdString();
@@ -276,20 +287,38 @@ void addEffectEntry(EngineState& st, const std::string& id, std::shared_ptr<Effe
     entry->plugin = plugin;
     entry->settings = plugin->MakeSettings();
 
-    if (st.effects.find(id) == st.effects.end()) {
-        st.effectOrder.push_back(id);
-    }
+    // Seed FactoryDefaults so LoadFactoryDefaults always succeeds cleanly
+    plugin->SaveUserPreset(FactoryDefaultsGroup(), entry->settings);
+
+    st.effectOrder.push_back(id);
     st.effects[id] = std::move(entry);
 }
 
 } // namespace
 
+void appendNyquistMessage(const std::string& msg) {
+    if (msg.empty()) return;
+    if (!g_lastNyquistOutput.empty()) g_lastNyquistOutput += "\n";
+    g_lastNyquistOutput += msg;
+}
+
+const std::string& getLastEffectMessage() {
+    return g_lastNyquistOutput;
+}
+
+void clearLastEffectMessage() {
+    g_lastNyquistOutput.clear();
+}
+
 void initializePluginProviders(EngineState& st) {
-    // Initialize AU3 PluginManager with JSON-backed config factory
+    // Initialize AU3 PluginManager with JSON-backed config factory (strip directory prefix from fname!)
     std::string dataDir = st.dataDir;
     PluginManager::Get().Initialize(
         [dataDir](const FilePath& fname) -> std::unique_ptr<audacity::BasicSettings> {
-            return std::make_unique<EngineSettings>(dataDir + "/" + wxToUtf8(fname) + ".json");
+            wxFileName fn(fname);
+            std::string base = wxToUtf8(fn.GetName());
+            if (base.empty()) base = "pluginsettings";
+            return std::make_unique<EngineSettings>(dataDir + "/" + base + ".json");
         },
         std::make_unique<SimpleEffectIdResolver>()
     );
@@ -332,8 +361,8 @@ void shutdownPluginProviders() {
 }
 
 void registerAllBuiltinAndExternalEffects(EngineState& st) {
-    st.effects.clear();
-    st.effectOrder.clear();
+    // P0.8 FIX: Do NOT clear st.effects/st.effectOrder on rescan! Preserving existing entries keeps
+    // every live RealtimeEffectState's EffectInstanceFactory pointer valid and preserves user settings.
 
     // ========================================================================
     // 1. ALL AU4 Built-in Collection C++ DSP Effects & Generators
@@ -372,10 +401,12 @@ void registerAllBuiltinAndExternalEffects(EngineState& st) {
     regBuiltin(std::make_shared<ConcretePerTrack<DistortionBase>>());
 
     // Noise Reduction & Restoration
-    auto nrEff = std::make_shared<au::effects::NoiseReductionEffect>();
-    st.noiseReductionEffect = nrEff;
-    st.noiseReductionSettings = nrEff->MakeSettings();
-    regBuiltin(nrEff, "builtin:Noise Reduction");
+    if (!st.noiseReductionEffect) {
+        auto nrEff = std::make_shared<au::effects::NoiseReductionEffect>();
+        st.noiseReductionEffect = nrEff;
+        st.noiseReductionSettings = nrEff->MakeSettings();
+    }
+    regBuiltin(st.noiseReductionEffect, "builtin:Noise Reduction");
     regBuiltin(std::make_shared<au::effects::ClickRemovalEffect>());
     regBuiltin(std::make_shared<::Repair>());
 
@@ -446,21 +477,20 @@ void registerAllBuiltinAndExternalEffects(EngineState& st) {
                     tmpId = path;
                     if (auto* ep = dynamic_cast<EffectPlugin*>(ident)) {
                         std::string id = "au:" + wxToUtf8(path);
-                        auto entry = std::make_shared<RegisteredEffectEntry>();
-                        entry->id = id;
-                        entry->name = ep->GetName().translated().toStdString();
-                        entry->vendor = wxToUtf8(ep->GetVendor().StrippedTranslation());
-                        entry->family = "AudioUnit";
-                        entry->effectType = static_cast<int>(ep->GetType());
-                        entry->category = "AudioUnit (" + (entry->vendor.empty() ? "Apple" : entry->vendor) + ")";
-                        entry->realtime = (ep->RealtimeSupport() != EffectDefinitionInterface::RealtimeSince::Never);
-                        entry->hasNativeUI = true;
-                        entry->pluginPath = wxToUtf8(path);
-                        // Lazy-load actual AudioUnit instance on demand to keep startup <150ms!
                         if (st.effects.find(id) == st.effects.end()) {
+                            auto entry = std::make_shared<RegisteredEffectEntry>();
+                            entry->id = id;
+                            entry->name = ep->GetName().translated().toStdString();
+                            entry->vendor = wxToUtf8(ep->GetVendor().StrippedTranslation());
+                            entry->family = "AudioUnit";
+                            entry->effectType = static_cast<int>(ep->GetType());
+                            entry->category = "AudioUnit (" + (entry->vendor.empty() ? "Apple" : entry->vendor) + ")";
+                            entry->realtime = (ep->RealtimeSupport() != EffectDefinitionInterface::RealtimeSince::Never);
+                            entry->hasNativeUI = true;
+                            entry->pluginPath = wxToUtf8(path);
                             st.effectOrder.push_back(id);
+                            st.effects[id] = std::move(entry);
                         }
-                        st.effects[id] = std::move(entry);
                     }
                     return tmpId;
                 });
@@ -481,20 +511,20 @@ void registerAllBuiltinAndExternalEffects(EngineState& st) {
                     tmpId = path;
                     if (auto* ep = dynamic_cast<EffectPlugin*>(ident)) {
                         std::string id = "vst3:" + wxToUtf8(ep->GetPath());
-                        auto entry = std::make_shared<RegisteredEffectEntry>();
-                        entry->id = id;
-                        entry->name = ep->GetName().translated().toStdString();
-                        entry->vendor = wxToUtf8(ep->GetVendor().StrippedTranslation());
-                        entry->family = "VST3";
-                        entry->effectType = static_cast<int>(ep->GetType());
-                        entry->category = "VST3 (" + (entry->vendor.empty() ? "Plugin" : entry->vendor) + ")";
-                        entry->realtime = (ep->RealtimeSupport() != EffectDefinitionInterface::RealtimeSince::Never);
-                        entry->hasNativeUI = true;
-                        entry->pluginPath = wxToUtf8(ep->GetPath());
                         if (st.effects.find(id) == st.effects.end()) {
+                            auto entry = std::make_shared<RegisteredEffectEntry>();
+                            entry->id = id;
+                            entry->name = ep->GetName().translated().toStdString();
+                            entry->vendor = wxToUtf8(ep->GetVendor().StrippedTranslation());
+                            entry->family = "VST3";
+                            entry->effectType = static_cast<int>(ep->GetType());
+                            entry->category = "VST3 (" + (entry->vendor.empty() ? "Plugin" : entry->vendor) + ")";
+                            entry->realtime = (ep->RealtimeSupport() != EffectDefinitionInterface::RealtimeSince::Never);
+                            entry->hasNativeUI = true;
+                            entry->pluginPath = wxToUtf8(ep->GetPath());
                             st.effectOrder.push_back(id);
+                            st.effects[id] = std::move(entry);
                         }
-                        st.effects[id] = std::move(entry);
                     }
                     return tmpId;
                 });
@@ -519,6 +549,7 @@ EffectPlugin* resolveEffectById(EngineState& st, const std::string& id) {
             loaded.release();
             entry.plugin = std::shared_ptr<EffectPlugin>(ep);
             entry.settings = entry.plugin->MakeSettings();
+            entry.plugin->SaveUserPreset(FactoryDefaultsGroup(), entry.settings);
         }
     }
     return entry.plugin.get();
@@ -529,6 +560,32 @@ EffectSettings* resolveEffectSettings(EngineState& st, const std::string& id) {
     if (it == st.effects.end()) return nullptr;
     resolveEffectById(st, id);
     return &it->second->settings;
+}
+
+static std::string cfStringToStdString(CFStringRef ref) {
+    if (!ref) return {};
+    char buf[512];
+    if (CFStringGetCString(ref, buf, sizeof(buf), kCFStringEncodingUTF8)) {
+        return std::string(buf);
+    }
+    return {};
+}
+
+static std::string auUnitString(const AudioUnitParameterInfo& info) {
+    switch (info.unit) {
+        case kAudioUnitParameterUnit_Decibels: return "dB";
+        case kAudioUnitParameterUnit_Hertz: return "Hz";
+        case kAudioUnitParameterUnit_Percent: return "%";
+        case kAudioUnitParameterUnit_Seconds: return "s";
+        case kAudioUnitParameterUnit_Milliseconds: return "ms";
+        case kAudioUnitParameterUnit_Degrees: return "deg";
+        case kAudioUnitParameterUnit_Cents: return "cents";
+        case kAudioUnitParameterUnit_RelativeSemiTones: return "st";
+        case kAudioUnitParameterUnit_BPM: return "BPM";
+        case kAudioUnitParameterUnit_CustomUnit:
+            return cfStringToStdString(info.unitName);
+        default: return {};
+    }
 }
 
 std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings& settings, const std::string& family) {
@@ -591,6 +648,105 @@ std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings
             arr.PushBack(p, alloc);
         }
         doc.AddMember("params", arr, alloc);
+    } else if (auto* auEff = dynamic_cast<AudioUnitEffectBase*>(plugin)) {
+        rapidjson::Value arr(rapidjson::kArrayType);
+        const auto& auSettings = AudioUnitWrapper::GetSettings(settings);
+        auEff->ForEachParameter([&](const AudioUnitWrapper::ParameterInfo& pi, AudioUnitParameterID paramID) {
+            if ((pi.mInfo.flags & kAudioUnitParameterFlag_IsWritable) == 0) return true;
+            std::string label;
+            if ((pi.mInfo.flags & kAudioUnitParameterFlag_HasCFNameString) && pi.mInfo.cfNameString) {
+                label = cfStringToStdString(pi.mInfo.cfNameString);
+            } else if (pi.mInfo.name[0]) {
+                label = std::string(pi.mInfo.name);
+            }
+            if (label.empty()) label = "Param " + std::to_string(paramID);
+
+            double curVal = pi.mInfo.defaultValue;
+            auto it = auSettings.values.find(paramID);
+            if (it != auSettings.values.end() && it->second.has_value()) {
+                curVal = it->second->second;
+            }
+            double mn = std::isfinite(pi.mInfo.minValue) ? pi.mInfo.minValue : 0.0;
+            double mx = std::isfinite(pi.mInfo.maxValue) ? pi.mInfo.maxValue : 1.0;
+            if (mx <= mn) mx = mn + 1.0;
+            if (!std::isfinite(curVal)) curVal = mn;
+
+            rapidjson::Value p(rapidjson::kObjectType);
+            p.AddMember("key", jsonStr("au_" + std::to_string(paramID), alloc), alloc);
+            p.AddMember("label", jsonStr(label, alloc), alloc);
+            std::string unit = auUnitString(pi.mInfo);
+            if (!unit.empty()) p.AddMember("unit", jsonStr(unit, alloc), alloc);
+
+            if (pi.mInfo.unit == kAudioUnitParameterUnit_Boolean) {
+                p.AddMember("type", jsonStr("bool", alloc), alloc);
+                p.AddMember("value", curVal >= 0.5, alloc);
+                p.AddMember("default", pi.mInfo.defaultValue >= 0.5, alloc);
+            } else if (pi.mInfo.unit == kAudioUnitParameterUnit_Indexed) {
+                p.AddMember("type", jsonStr("int", alloc), alloc);
+                p.AddMember("value", static_cast<int>(std::round(curVal)), alloc);
+                p.AddMember("default", static_cast<int>(std::round(pi.mInfo.defaultValue)), alloc);
+                p.AddMember("min", static_cast<int>(std::round(mn)), alloc);
+                p.AddMember("max", static_cast<int>(std::round(mx)), alloc);
+                p.AddMember("step", 1, alloc);
+            } else {
+                p.AddMember("type", jsonStr("double", alloc), alloc);
+                p.AddMember("value", curVal, alloc);
+                p.AddMember("default", std::isfinite(pi.mInfo.defaultValue) ? double(pi.mInfo.defaultValue) : mn, alloc);
+                p.AddMember("min", mn, alloc);
+                p.AddMember("max", mx, alloc);
+                p.AddMember("step", (mx - mn) / 200.0, alloc);
+            }
+            arr.PushBack(p, alloc);
+            return true;
+        });
+        doc.AddMember("params", arr, alloc);
+    } else if (auto* vstEff = dynamic_cast<VST3EffectBase*>(plugin)) {
+        rapidjson::Value arr(rapidjson::kArrayType);
+        auto inst = vstEff->MakeInstance();
+        if (auto* vstInst = dynamic_cast<VST3Instance*>(inst.get())) {
+            EffectSettings copySettings = settings;
+            vstInst->GetWrapper().FetchSettings(copySettings, false);
+            auto vParams = VST3ParameterExtraction::extractParameters(vstInst, nullptr);
+            for (const auto& vp : vParams) {
+                if (vp.isHidden || vp.isReadOnly) continue;
+                rapidjson::Value p(rapidjson::kObjectType);
+                p.AddMember("key", jsonStr("vst3_" + std::to_string(vp.id), alloc), alloc);
+                p.AddMember("label", jsonStr(vp.name, alloc), alloc);
+                if (!vp.units.empty()) p.AddMember("unit", jsonStr(vp.units, alloc), alloc);
+                if (vp.type == VST3ParameterExtraction::ParamType::Toggle) {
+                    p.AddMember("type", jsonStr("bool", alloc), alloc);
+                    p.AddMember("value", vp.getNormalizedValue() >= 0.5, alloc);
+                    p.AddMember("default", vp.defaultValue >= 0.5, alloc);
+                } else if (vp.type == VST3ParameterExtraction::ParamType::Dropdown && !vp.enumValues.empty()) {
+                    p.AddMember("type", jsonStr("enum", alloc), alloc);
+                    int curIdx = static_cast<int>(std::round(vp.getNormalizedValue() * (vp.enumValues.size() - 1)));
+                    curIdx = std::clamp(curIdx, 0, static_cast<int>(vp.enumValues.size()) - 1);
+                    p.AddMember("value", curIdx, alloc);
+                    p.AddMember("default", 0, alloc);
+                    rapidjson::Value opts(rapidjson::kArrayType);
+                    for (const auto& ev : vp.enumValues) opts.PushBack(jsonStr(ev, alloc), alloc);
+                    p.AddMember("options", opts, alloc);
+                } else if (vp.isInteger) {
+                    p.AddMember("type", jsonStr("int", alloc), alloc);
+                    p.AddMember("value", static_cast<int>(std::round(vp.currentValue)), alloc);
+                    p.AddMember("default", static_cast<int>(std::round(vp.defaultValue)), alloc);
+                    p.AddMember("min", static_cast<int>(std::round(vp.minValue)), alloc);
+                    p.AddMember("max", static_cast<int>(std::round(vp.maxValue)), alloc);
+                    p.AddMember("step", 1, alloc);
+                } else {
+                    double mn = std::isfinite(vp.minValue) ? vp.minValue : 0.0;
+                    double mx = (std::isfinite(vp.maxValue) && vp.maxValue > mn) ? vp.maxValue : (mn + 1.0);
+                    p.AddMember("type", jsonStr("double", alloc), alloc);
+                    p.AddMember("value", std::isfinite(vp.currentValue) ? vp.currentValue : mn, alloc);
+                    p.AddMember("default", std::isfinite(vp.defaultValue) ? vp.defaultValue : mn, alloc);
+                    p.AddMember("min", mn, alloc);
+                    p.AddMember("max", mx, alloc);
+                    p.AddMember("step", (mx - mn) / 200.0, alloc);
+                }
+                arr.PushBack(p, alloc);
+            }
+        }
+        doc.AddMember("params", arr, alloc);
     } else {
         JsonSchemaVisitor visitor(alloc);
         plugin->VisitSettings(visitor, settings);
@@ -609,6 +765,14 @@ bool applyJsonParamsToEffect(EffectPlugin* plugin, EffectSettings& settings, con
     doc.Parse(json.c_str());
     if (doc.HasParseError() || !doc.IsObject()) return false;
 
+    // Optional generator duration override
+    if (doc.HasMember("__duration") && doc["__duration"].IsNumber()) {
+        double dur = doc["__duration"].GetDouble();
+        if (dur > 0.0 && std::isfinite(dur)) {
+            settings.extra.SetDuration(dur);
+        }
+    }
+
     if (auto* nyq = dynamic_cast<NyquistBase*>(plugin)) {
         auto& nyqSettings = NyquistBase::GetSettings(settings);
         for (auto& c : nyqSettings.controls) {
@@ -621,8 +785,71 @@ bool applyJsonParamsToEffect(EffectPlugin* plugin, EffectSettings& settings, con
         return true;
     }
 
+    if (auto* auEff = dynamic_cast<AudioUnitEffectBase*>(plugin)) {
+        auto& auSettings = AudioUnitWrapper::GetSettings(settings);
+        bool any = false;
+        auEff->ForEachParameter([&](const AudioUnitWrapper::ParameterInfo& pi, AudioUnitParameterID paramID) {
+            std::string k = "au_" + std::to_string(paramID);
+            if (!doc.HasMember(k.c_str())) return true;
+            const auto& v = doc[k.c_str()];
+            double val = pi.mInfo.defaultValue;
+            if (v.IsBool()) val = v.GetBool() ? 1.0 : 0.0;
+            else if (v.IsNumber()) val = v.GetDouble();
+            else return true;
+            if (std::isfinite(pi.mInfo.minValue) && std::isfinite(pi.mInfo.maxValue) && pi.mInfo.maxValue > pi.mInfo.minValue) {
+                val = std::clamp(val, double(pi.mInfo.minValue), double(pi.mInfo.maxValue));
+            }
+            wxString pname = pi.mName.value_or(wxString::Format(wxT("<%x>"), paramID));
+            auSettings.values[paramID].emplace(auSettings.Intern(pname), static_cast<AudioUnitParameterValue>(val));
+            any = true;
+            return true;
+        });
+        if (any) auSettings.mPresetNumber.reset();
+        return true;
+    }
+
+    if (auto* vstEff = dynamic_cast<VST3EffectBase*>(plugin)) {
+        auto inst = vstEff->MakeInstance();
+        if (auto* vstInst = dynamic_cast<VST3Instance*>(inst.get())) {
+            vstInst->GetWrapper().FetchSettings(settings, false);
+            auto vParams = VST3ParameterExtraction::extractParameters(vstInst, nullptr);
+            bool any = false;
+            for (const auto& vp : vParams) {
+                std::string k = "vst3_" + std::to_string(vp.id);
+                if (!doc.HasMember(k.c_str())) continue;
+                const auto& v = doc[k.c_str()];
+                double norm = vp.getNormalizedValue();
+                if (v.IsBool()) {
+                    norm = v.GetBool() ? 1.0 : 0.0;
+                } else if (v.IsNumber()) {
+                    if (vp.type == VST3ParameterExtraction::ParamType::Dropdown && vp.enumValues.size() > 1) {
+                        int idx = std::clamp(v.GetInt(), 0, static_cast<int>(vp.enumValues.size()) - 1);
+                        norm = static_cast<double>(idx) / static_cast<double>(vp.enumValues.size() - 1);
+                    } else {
+                        norm = std::clamp(vp.toNormalized(v.GetDouble()), 0.0, 1.0);
+                    }
+                } else {
+                    continue;
+                }
+                VST3ParameterExtraction::setParameterValue(vstInst, vp.id, norm, nullptr);
+                any = true;
+            }
+            if (any) vstInst->GetWrapper().StoreSettings(settings);
+            return true;
+        }
+        return false;
+    }
+
     JsonApplyVisitor visitor(doc);
-    return plugin->VisitSettings(visitor, settings);
+    bool ok = plugin->VisitSettings(visitor, settings);
+    if (ok) {
+        // Trigger AU3 CapturedParameters::PostSet hooks (e.g., ToneGenBase::PostSet syncing freq1/amp1)
+        CommandParameters parms;
+        if (plugin->SaveSettings(settings, parms)) {
+            plugin->LoadSettings(parms, settings);
+        }
+    }
+    return ok;
 }
 
 } // namespace au_studio
@@ -632,103 +859,153 @@ using namespace au_studio;
 extern "C" {
 
 char* au_effects_list_json(void) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
 
-    rapidjson::Document doc;
-    doc.SetArray();
-    auto& alloc = doc.GetAllocator();
+        rapidjson::Document doc;
+        doc.SetArray();
+        auto& alloc = doc.GetAllocator();
 
-    for (const auto& id : st.effectOrder) {
-        auto it = st.effects.find(id);
-        if (it == st.effects.end()) continue;
-        const auto& e = *it->second;
-        rapidjson::Value obj(rapidjson::kObjectType);
-        obj.AddMember("id", jsonStr(e.id, alloc), alloc);
-        obj.AddMember("name", jsonStr(e.name, alloc), alloc);
-        obj.AddMember("vendor", jsonStr(e.vendor, alloc), alloc);
-        obj.AddMember("family", jsonStr(e.family, alloc), alloc);
-        obj.AddMember("category", jsonStr(e.category, alloc), alloc);
-        obj.AddMember("effectType", e.effectType, alloc);
-        obj.AddMember("realtime", e.realtime, alloc);
-        obj.AddMember("supportsSpectral", e.supportsSpectral, alloc);
-        obj.AddMember("hasNativeUI", e.hasNativeUI, alloc);
-        doc.PushBack(obj, alloc);
-    }
-    return jsonToCString(doc);
+        for (const auto& id : st.effectOrder) {
+            auto it = st.effects.find(id);
+            if (it == st.effects.end()) continue;
+            const auto& e = *it->second;
+            rapidjson::Value obj(rapidjson::kObjectType);
+            obj.AddMember("id", jsonStr(e.id, alloc), alloc);
+            obj.AddMember("name", jsonStr(e.name, alloc), alloc);
+            obj.AddMember("vendor", jsonStr(e.vendor, alloc), alloc);
+            obj.AddMember("family", jsonStr(e.family, alloc), alloc);
+            obj.AddMember("category", jsonStr(e.category, alloc), alloc);
+            obj.AddMember("effectType", e.effectType, alloc);
+            obj.AddMember("realtime", e.realtime, alloc);
+            obj.AddMember("supportsSpectral", e.supportsSpectral, alloc);
+            obj.AddMember("hasNativeUI", e.hasNativeUI, alloc);
+            doc.PushBack(obj, alloc);
+        }
+        return jsonToCString(doc);
+    } AU_CATCH_ALL_RET(dupCString("[]"))
 }
 
 bool au_effects_rescan_plugins(void) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    registerAllBuiltinAndExternalEffects(st);
-    return true;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        registerAllBuiltinAndExternalEffects(st);
+        return true;
+    } AU_CATCH_ALL_RET(false)
 }
 
 char* au_effect_get_params_json(const char* plugin_id) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!plugin_id) return dupCString("{}");
-    std::string id(plugin_id);
-    auto it = st.effects.find(id);
-    if (it == st.effects.end()) return dupCString("{}");
-    auto* plugin = resolveEffectById(st, id);
-    if (!plugin) return dupCString("{}");
-    return dupCString(serializeEffectParamsJson(plugin, it->second->settings, it->second->family));
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!plugin_id) return dupCString("{}");
+        std::string id(plugin_id);
+        auto it = st.effects.find(id);
+        if (it == st.effects.end()) return dupCString("{}");
+        auto* plugin = resolveEffectById(st, id);
+        if (!plugin) return dupCString("{}");
+        return dupCString(serializeEffectParamsJson(plugin, it->second->settings, it->second->family));
+    } AU_CATCH_ALL_RET(dupCString("{}"))
 }
 
 bool au_effect_set_params_json(const char* plugin_id, const char* params_json) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!plugin_id || !params_json) return false;
-    std::string id(plugin_id);
-    auto it = st.effects.find(id);
-    if (it == st.effects.end()) return false;
-    auto* plugin = resolveEffectById(st, id);
-    if (!plugin) return false;
-    return applyJsonParamsToEffect(plugin, it->second->settings, it->second->family, params_json);
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!plugin_id || !params_json) return false;
+        std::string id(plugin_id);
+        auto it = st.effects.find(id);
+        if (it == st.effects.end()) return false;
+        auto* plugin = resolveEffectById(st, id);
+        if (!plugin) return false;
+        return applyJsonParamsToEffect(plugin, it->second->settings, it->second->family, params_json);
+    } AU_CATCH_ALL_RET(false)
 }
 
 bool au_effect_load_preset(const char* plugin_id, const char* preset_name) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!plugin_id || !preset_name) return false;
-    std::string id(plugin_id);
-    auto it = st.effects.find(id);
-    if (it == st.effects.end()) return false;
-    auto* plugin = resolveEffectById(st, id);
-    if (!plugin) return false;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!plugin_id || !preset_name) return false;
+        std::string id(plugin_id);
+        auto it = st.effects.find(id);
+        if (it == st.effects.end()) return false;
+        auto* plugin = resolveEffectById(st, id);
+        if (!plugin) return false;
 
-    wxString target = utf8ToWx(preset_name);
-    if (target == wxT("Factory Defaults")) {
-        return plugin->LoadFactoryDefaults(it->second->settings).has_value();
-    }
-    auto presets = plugin->GetFactoryPresets();
-    for (size_t i = 0; i < presets.size(); ++i) {
-        if (presets[i] == target) {
-            return plugin->LoadFactoryPreset(static_cast<int>(i), it->second->settings).has_value();
+        wxString target = utf8ToWx(preset_name);
+        if (target == wxT("Factory Defaults")) {
+            return plugin->LoadFactoryDefaults(it->second->settings).has_value();
         }
-    }
-    return plugin->LoadUserPreset(target, it->second->settings).has_value();
+        auto presets = plugin->GetFactoryPresets();
+        for (size_t i = 0; i < presets.size(); ++i) {
+            if (presets[i] == target) {
+                return plugin->LoadFactoryPreset(static_cast<int>(i), it->second->settings).has_value();
+            }
+        }
+        return plugin->LoadUserPreset(UserPresetsGroup(target), it->second->settings).has_value();
+    } AU_CATCH_ALL_RET(false)
 }
 
 bool au_effect_save_preset(const char* plugin_id, const char* preset_name) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!plugin_id || !preset_name) return false;
-    std::string id(plugin_id);
-    auto it = st.effects.find(id);
-    if (it == st.effects.end()) return false;
-    auto* plugin = resolveEffectById(st, id);
-    if (!plugin) return false;
-    return plugin->SaveUserPreset(utf8ToWx(preset_name), it->second->settings);
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!plugin_id || !preset_name) return false;
+        std::string id(plugin_id);
+        auto it = st.effects.find(id);
+        if (it == st.effects.end()) return false;
+        auto* plugin = resolveEffectById(st, id);
+        if (!plugin) return false;
+        return plugin->SaveUserPreset(UserPresetsGroup(utf8ToWx(preset_name)), it->second->settings);
+    } AU_CATCH_ALL_RET(false)
 }
 
 static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, EffectSettings& settings,
-                                   double t0, double t1, double f0, double f1, bool isNoiseProfile) {
+                                   int64_t targetTrackId, double t0, double t1, double f0, double f1, bool isNoiseProfile) {
     if (!st.project || !plugin) return false;
+    // P0.5 FIX: Stop playback before destructive track mutation so AudioIO can never read freed blocks!
+    if (!isNoiseProfile && plugin->GetType() != EffectTypeAnalyze) {
+        stopStreamAndReset(st);
+    }
+
     auto& list = TrackList::Get(*st.project);
     double rate = ProjectRate::Get(*st.project).GetRate();
+
+    // P0.7 FIX: When targetTrackId >= 0, isolate track selection ONLY to that track.
+    // Save by TrackId (NEVER raw Track*!) because AU3 DoEffect replaces Track objects in TrackList!
+    struct TrackSelectionGuard {
+        EngineState& state;
+        std::vector<std::pair<int64_t, bool>> saved;
+        bool active = false;
+        explicit TrackSelectionGuard(EngineState& s) : state(s) {}
+        void isolate(TrackList& tl, int64_t tid) {
+            if (tid < 0) return;
+            active = true;
+            for (Track* t : tl) {
+                int64_t id = static_cast<int64_t>(t->GetId());
+                saved.emplace_back(id, t->GetSelected());
+                t->SetSelected(id == tid);
+            }
+        }
+        ~TrackSelectionGuard() {
+            if (active) {
+                for (auto& [id, wasSel] : saved) {
+                    if (Track* t = state.findTrack(id)) t->SetSelected(wasSel);
+                }
+            }
+        }
+    };
+    TrackSelectionGuard selGuard(st);
+    if (targetTrackId >= 0) {
+        if (!st.findWaveTrack(targetTrackId)) {
+            st.setError("Target track not found");
+            return false;
+        }
+        selGuard.isolate(list, targetTrackId);
+    }
 
     // Ensure at least one WaveTrack exists for generators
     if (plugin->GetType() == EffectTypeGenerate) {
@@ -756,8 +1033,15 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
             for (WaveTrack* wt : list.Any<WaveTrack>()) wt->SetSelected(true);
         }
         if (t1 <= t0) {
-            t0 = 0.0;
-            t1 = list.GetEndTime();
+            if (targetTrackId >= 0) {
+                if (auto* wt = st.findWaveTrack(targetTrackId)) {
+                    t0 = wt->GetStartTime();
+                    t1 = wt->GetEndTime();
+                }
+            } else {
+                t0 = 0.0;
+                t1 = list.GetEndTime();
+            }
         }
         if (t1 <= t0) {
             st.setError("No audio selected or present on tracks");
@@ -782,59 +1066,68 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
     return ok;
 }
 
-bool au_effect_apply(const char* plugin_id, double t0, double t1, double f0, double f1, const char* params_json) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!st.project || !plugin_id) return false;
+bool au_effect_apply_targeted(const char* plugin_id, int64_t track_id, double t0, double t1, double f0, double f1, const char* params_json) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || !plugin_id) return false;
 
-    std::string id(plugin_id);
-    auto it = st.effects.find(id);
-    if (it == st.effects.end()) {
-        st.setError("Effect not found: " + id);
-        return false;
-    }
-    auto* plugin = resolveEffectById(st, id);
-    if (!plugin) {
-        st.setError("Failed to instantiate plugin: " + id);
-        return false;
-    }
-    if (params_json && params_json[0]) {
-        applyJsonParamsToEffect(plugin, it->second->settings, it->second->family, params_json);
-    }
-
-    // Special case: Noise Reduction apply step uses captured profile
-    if (auto* nr = dynamic_cast<au::effects::NoiseReductionEffect*>(plugin)) {
-        if (!st.hasNoiseProfile || !nr->mStatistics) {
-            st.setError("Capture a Noise Print selection first before applying Noise Reduction");
+        clearLastEffectMessage();
+        std::string id(plugin_id);
+        auto it = st.effects.find(id);
+        if (it == st.effects.end()) {
+            st.setError("Effect not found: " + id);
             return false;
         }
-        au::effects::NoiseReductionEffect::GetSettings(it->second->settings).mDoProfile = false;
-    }
+        auto* plugin = resolveEffectById(st, id);
+        if (!plugin) {
+            st.setError("Failed to instantiate plugin: " + id);
+            return false;
+        }
+        if (params_json && params_json[0]) {
+            if (!applyJsonParamsToEffect(plugin, it->second->settings, it->second->family, params_json)) {
+                st.setError("Invalid effect parameter JSON");
+                return false;
+            }
+        }
 
-    try {
-        return executeEffectOnProject(st, plugin, it->second->settings, t0, t1, f0, f1, false);
-    } catch (const std::exception& e) {
-        st.setError(e.what());
-        return false;
-    }
+        // Special case: Noise Reduction apply step uses captured profile
+        if (auto* nr = dynamic_cast<au::effects::NoiseReductionEffect*>(plugin)) {
+            if (!st.hasNoiseProfile || !nr->mStatistics) {
+                st.setError("Capture a Noise Print selection first before applying Noise Reduction");
+                return false;
+            }
+            au::effects::NoiseReductionEffect::GetSettings(it->second->settings).mDoProfile = false;
+        }
+
+        return executeEffectOnProject(st, plugin, it->second->settings, track_id, t0, t1, f0, f1, false);
+    } AU_CATCH_ALL_RET(false)
+}
+
+bool au_effect_apply(const char* plugin_id, double t0, double t1, double f0, double f1, const char* params_json) {
+    return au_effect_apply_targeted(plugin_id, -1, t0, t1, f0, f1, params_json);
+}
+
+const char* au_effect_last_message(void) {
+    return getLastEffectMessage().c_str();
 }
 
 bool au_noise_reduction_capture_profile(double t0, double t1) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!st.project || !st.noiseReductionEffect || t1 <= t0) return false;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || !st.noiseReductionEffect || t1 <= t0) return false;
 
-    auto* nr = dynamic_cast<au::effects::NoiseReductionEffect*>(st.noiseReductionEffect.get());
-    if (!nr) return false;
-    auto it = st.effects.find("builtin:Noise Reduction");
-    EffectSettings& settings = (it != st.effects.end()) ? it->second->settings : st.noiseReductionSettings;
-    au::effects::NoiseReductionEffect::GetSettings(settings).mDoProfile = true;
-    bool ok = executeEffectOnProject(st, nr, settings, t0, t1, -1.0, -1.0, true);
-    au::effects::NoiseReductionEffect::GetSettings(settings).mDoProfile = false;
-    if (ok && nr->mStatistics) {
-        st.hasNoiseProfile = true;
-    }
-    return ok && st.hasNoiseProfile;
+        auto* nr = dynamic_cast<au::effects::NoiseReductionEffect*>(st.noiseReductionEffect.get());
+        if (!nr) return false;
+        auto it = st.effects.find("builtin:Noise Reduction");
+        EffectSettings& settings = (it != st.effects.end()) ? it->second->settings : st.noiseReductionSettings;
+        au::effects::NoiseReductionEffect::GetSettings(settings).mDoProfile = true;
+        bool ok = executeEffectOnProject(st, nr, settings, -1, t0, t1, -1.0, -1.0, true);
+        au::effects::NoiseReductionEffect::GetSettings(settings).mDoProfile = false;
+        st.hasNoiseProfile = (ok && nr->mStatistics != nullptr);
+        return st.hasNoiseProfile;
+    } AU_CATCH_ALL_RET(false)
 }
 
 bool au_noise_reduction_has_profile(void) {
@@ -860,7 +1153,7 @@ char* au_nyquist_run_prompt(const char* code, double t0, double t1, double f0, d
         NyquistBase prompt(NYQUIST_WORKER_ID);
         prompt.SetCommand(utf8ToWx(code));
         auto settings = prompt.MakeSettings();
-        bool ok = executeEffectOnProject(st, &prompt, settings, t0, t1, f0, f1, false);
+        bool ok = executeEffectOnProject(st, &prompt, settings, -1, t0, t1, f0, f1, false);
         doc.AddMember("ok", ok, alloc);
         doc.AddMember("output", jsonStr(g_lastNyquistOutput, alloc), alloc);
         doc.AddMember("error", jsonStr(ok ? "" : st.lastError, alloc), alloc);
@@ -889,127 +1182,230 @@ static RealtimeEffectList* rackForTrackId(EngineState& st, int64_t trackId) {
 }
 
 int64_t au_rtfx_add(int64_t track_id, const char* plugin_id) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!st.project || !plugin_id) return -1;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || !plugin_id) return -1;
 
-    std::string pid(plugin_id);
-    if (!resolveEffectById(st, pid)) {
-        st.setError("Realtime effect not found: " + pid);
-        return -1;
-    }
+        std::string pid(plugin_id);
+        if (!resolveEffectById(st, pid)) {
+            st.setError("Realtime effect not found: " + pid);
+            return -1;
+        }
 
-    auto* group = groupForTrackId(st, track_id);
-    if (track_id >= 0 && !group) return -1;
+        auto* group = groupForTrackId(st, track_id);
+        if (track_id >= 0 && !group) return -1;
 
-    auto* aio = AudioIO::Get();
-    std::shared_ptr<RealtimeEffectState> state;
-    if (aio) {
-        state = aio->AddState(*st.project, group, utf8ToWx(pid));
-    } else {
-        state = RealtimeEffectManager::Get(*st.project).AddState(nullptr, group, utf8ToWx(pid));
-    }
-    if (!state) {
-        st.setError("Failed to add realtime effect to rack");
-        return -1;
-    }
-    auto* list = rackForTrackId(st, track_id);
-    auto idx = list ? list->FindState(state) : std::nullopt;
-    st.pushUndo("Added Realtime Effect", "Add FX");
-    return idx ? static_cast<int64_t>(*idx) : 0;
+        auto* aio = AudioIO::Get();
+        std::shared_ptr<RealtimeEffectState> state;
+        if (aio) {
+            state = aio->AddState(*st.project, group, utf8ToWx(pid));
+        } else {
+            state = RealtimeEffectManager::Get(*st.project).AddState(nullptr, group, utf8ToWx(pid));
+        }
+        if (!state) {
+            st.setError("Failed to add realtime effect to rack");
+            return -1;
+        }
+        auto* list = rackForTrackId(st, track_id);
+        auto idx = list ? list->FindState(state) : std::nullopt;
+        st.pushUndo("Added Realtime Effect", "Add FX");
+        return idx ? static_cast<int64_t>(*idx) : 0;
+    } AU_CATCH_ALL_RET(-1)
 }
 
 bool au_rtfx_remove(int64_t track_id, int slot_index) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    auto* list = rackForTrackId(st, track_id);
-    if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
 
-    auto state = list->GetStateAt(static_cast<size_t>(slot_index));
-    auto* group = groupForTrackId(st, track_id);
-    if (auto* aio = AudioIO::Get()) {
-        aio->RemoveState(*st.project, group, state);
-    } else {
-        RealtimeEffectManager::Get(*st.project).RemoveState(nullptr, group, state);
-    }
-    st.pushUndo("Removed Realtime Effect", "Remove FX");
-    return true;
+        auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+        auto* group = groupForTrackId(st, track_id);
+        if (auto* aio = AudioIO::Get()) {
+            aio->RemoveState(*st.project, group, state);
+        } else {
+            RealtimeEffectManager::Get(*st.project).RemoveState(nullptr, group, state);
+        }
+        st.pushUndo("Removed Realtime Effect", "Remove FX");
+        return true;
+    } AU_CATCH_ALL_RET(false)
 }
 
 bool au_rtfx_move(int64_t track_id, int from_index, int to_index) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    auto* list = rackForTrackId(st, track_id);
-    if (!list) return false;
-    size_t count = list->GetStatesCount();
-    if (from_index < 0 || to_index < 0 || size_t(from_index) >= count || size_t(to_index) >= count) return false;
-    list->MoveEffect(static_cast<size_t>(from_index), static_cast<size_t>(to_index));
-    st.pushUndo("Reordered Realtime Effects", "Reorder FX");
-    return true;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list) return false;
+        size_t count = list->GetStatesCount();
+        if (from_index < 0 || to_index < 0 || size_t(from_index) >= count || size_t(to_index) >= count) return false;
+        list->MoveEffect(static_cast<size_t>(from_index), static_cast<size_t>(to_index));
+        st.pushUndo("Reordered Realtime Effects", "Reorder FX");
+        return true;
+    } AU_CATCH_ALL_RET(false)
 }
 
 bool au_rtfx_set_slot_active(int64_t track_id, int slot_index, bool active) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    auto* list = rackForTrackId(st, track_id);
-    if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
-    auto state = list->GetStateAt(static_cast<size_t>(slot_index));
-    auto access = state->GetAccess();
-    if (access) {
-        access->ModifySettings([active](EffectSettings& s) {
-            s.extra.SetActive(active);
-            return nullptr;
-        });
-        access->Flush();
-    } else {
-        state->SetActive(active);
-    }
-    return true;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
+        auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+        auto access = state->GetAccess();
+        if (access) {
+            access->ModifySettings([active](EffectSettings& s) {
+                s.extra.SetActive(active);
+                return nullptr;
+            });
+            access->Flush();
+        } else {
+            state->SetActive(active);
+        }
+        st.markDirty();
+        return true;
+    } AU_CATCH_ALL_RET(false)
 }
 
 bool au_rtfx_set_rack_active(int64_t track_id, bool active) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    auto* list = rackForTrackId(st, track_id);
-    if (!list) return false;
-    list->SetActive(active);
-    return true;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list) return false;
+        list->SetActive(active);
+        st.markDirty();
+        return true;
+    } AU_CATCH_ALL_RET(false)
 }
 
 char* au_rtfx_get_params_json(int64_t track_id, int slot_index) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    auto* list = rackForTrackId(st, track_id);
-    if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return dupCString("{}");
-    auto state = list->GetStateAt(static_cast<size_t>(slot_index));
-    std::string pid = wxToUtf8(state->GetID());
-    auto* plugin = resolveEffectById(st, pid);
-    std::string fam = st.effects.count(pid) ? st.effects[pid]->family : "Audacity";
-    return dupCString(serializeEffectParamsJson(plugin, state->GetSettings(), fam));
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return dupCString("{}");
+        auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+        std::string pid = wxToUtf8(state->GetID());
+        auto* plugin = resolveEffectById(st, pid);
+        std::string fam = st.effects.count(pid) ? st.effects[pid]->family : "Audacity";
+        return dupCString(serializeEffectParamsJson(plugin, state->GetSettings(), fam));
+    } AU_CATCH_ALL_RET(dupCString("{}"))
 }
 
 bool au_rtfx_set_params_json(int64_t track_id, int slot_index, const char* params_json) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    auto* list = rackForTrackId(st, track_id);
-    if (!list || !params_json || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
-    auto state = list->GetStateAt(static_cast<size_t>(slot_index));
-    std::string pid = wxToUtf8(state->GetID());
-    auto* plugin = resolveEffectById(st, pid);
-    if (!plugin) return false;
-    std::string fam = st.effects.count(pid) ? st.effects[pid]->family : "Audacity";
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list || !params_json || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
+        auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+        std::string pid = wxToUtf8(state->GetID());
+        auto* plugin = resolveEffectById(st, pid);
+        if (!plugin) return false;
+        std::string fam = st.effects.count(pid) ? st.effects[pid]->family : "Audacity";
 
-    auto access = state->GetAccess();
-    if (access) {
-        bool applied = false;
+        auto access = state->GetAccess();
+        if (access) {
+            bool applied = false;
+            auto liveInst = state->GetInstance();
+            access->ModifySettings([&](EffectSettings& s) -> std::unique_ptr<EffectInstance::Message> {
+                applied = applyJsonParamsToEffect(plugin, s, fam, params_json);
+                if (applied) {
+                    if (auto* auInst = dynamic_cast<AudioUnitInstance*>(liveInst.get())) {
+                        auInst->StoreSettings(*plugin, AudioUnitWrapper::GetSettings(s));
+                    } else if (auto* vstInst = dynamic_cast<VST3Instance*>(liveInst.get())) {
+                        vstInst->GetWrapper().FetchSettings(s, false);
+                    }
+                }
+                return nullptr;
+            });
+            return applied;
+        }
+        return false;
+    } AU_CATCH_ALL_RET(false)
+}
+
+bool au_rtfx_flush_params(int64_t track_id, int slot_index) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
+        auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+        if (auto access = state->GetAccess()) {
+            access->Flush();
+            st.markDirty();
+            return true;
+        }
+        return false;
+    } AU_CATCH_ALL_RET(false)
+}
+
+bool au_rtfx_load_preset(int64_t track_id, int slot_index, const char* preset_name) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list || !preset_name || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
+        auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+        std::string pid = wxToUtf8(state->GetID());
+        auto* plugin = resolveEffectById(st, pid);
+        if (!plugin) return false;
+
+        wxString target = utf8ToWx(preset_name);
+        auto access = state->GetAccess();
+        if (!access) return false;
+        bool loaded = false;
+        auto liveInst = state->GetInstance();
         access->ModifySettings([&](EffectSettings& s) {
-            applied = applyJsonParamsToEffect(plugin, s, fam, params_json);
+            if (target == wxT("Factory Defaults")) {
+                loaded = plugin->LoadFactoryDefaults(s).has_value();
+            } else {
+                auto presets = plugin->GetFactoryPresets();
+                bool matchedFactory = false;
+                for (size_t i = 0; i < presets.size(); ++i) {
+                    if (presets[i] == target) {
+                        loaded = plugin->LoadFactoryPreset(static_cast<int>(i), s).has_value();
+                        matchedFactory = true;
+                        break;
+                    }
+                }
+                if (!matchedFactory) {
+                    loaded = plugin->LoadUserPreset(UserPresetsGroup(target), s).has_value();
+                }
+            }
+            if (loaded) {
+                if (auto* auInst = dynamic_cast<AudioUnitInstance*>(liveInst.get())) {
+                    auInst->StoreSettings(*plugin, AudioUnitWrapper::GetSettings(s));
+                } else if (auto* vstInst = dynamic_cast<VST3Instance*>(liveInst.get())) {
+                    vstInst->GetWrapper().FetchSettings(s, false);
+                }
+            }
             return nullptr;
         });
-        access->Flush();
-        return applied;
-    }
-    return false;
+        if (loaded) {
+            access->Flush();
+            st.markDirty();
+        }
+        return loaded;
+    } AU_CATCH_ALL_RET(false)
+}
+
+bool au_rtfx_save_preset(int64_t track_id, int slot_index, const char* preset_name) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list || !preset_name || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
+        auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+        std::string pid = wxToUtf8(state->GetID());
+        auto* plugin = resolveEffectById(st, pid);
+        if (!plugin) return false;
+        return plugin->SaveUserPreset(UserPresetsGroup(utf8ToWx(preset_name)), state->GetSettings());
+    } AU_CATCH_ALL_RET(false)
 }
 
 // ============================================================================
@@ -1017,6 +1413,7 @@ bool au_rtfx_set_params_json(int64_t track_id, int slot_index, const char* param
 // ============================================================================
 
 char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
+    try {
     auto& st = EngineState::get();
     std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
 
@@ -1058,9 +1455,15 @@ char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
             if (cmd == "ExportWAV" || cmd == "ExportFLAC" || cmd == "ExportMP3") {
                 std::string fmt = (cmd == "ExportFLAC") ? "FLAC" : (cmd == "ExportMP3" ? "MP3" : "WAV");
                 std::string ext = (cmd == "ExportFLAC") ? "flac" : (cmd == "ExportMP3" ? "mp3" : "wav");
-                std::string outPath = fileLabel.empty()
-                    ? (st.dataDir + "/macro_output." + ext)
-                    : (fileLabel + "_processed." + ext);
+                std::string outPath;
+                if (fileLabel.empty()) {
+                    outPath = st.dataDir + "/macro_output." + ext;
+                } else {
+                    wxFileName fn(utf8ToWx(fileLabel));
+                    std::string dir = wxToUtf8(fn.GetPath());
+                    std::string stem = wxToUtf8(fn.GetName());
+                    outPath = (dir.empty() ? "" : (dir + "/")) + stem + "_processed." + ext;
+                }
                 ok = au_export_audio(outPath.c_str(), fmt.c_str(), 0.0, 2, false, 0.0, 0.0, nullptr);
             } else {
                 ok = au_effect_apply(cmd.c_str(), 0.0, 0.0, -1.0, -1.0, paramsStr.c_str());
@@ -1076,6 +1479,48 @@ char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
         rapidjson::Document filesDoc;
         filesDoc.Parse(batch_files_json);
         if (!filesDoc.HasParseError() && filesDoc.IsArray() && !filesDoc.Empty()) {
+            // P0.9 FIX: Isolate batch processing in a temporary AudacityProject so the user's open
+            // session, tracks, and undo history are NEVER destroyed!
+            stopStreamAndReset(st);
+            struct BatchProjectRestoreGuard {
+                EngineState& s;
+                std::shared_ptr<AudacityProject> savedProject;
+                std::string savedPath;
+                std::unordered_map<int64_t, int> savedTrackColors;
+                std::unordered_map<int64_t, int> savedClipColors;
+                int savedNextColor;
+                double savedT0, savedT1, savedF0, savedF1, savedPlayhead;
+
+                explicit BatchProjectRestoreGuard(EngineState& stRef)
+                    : s(stRef)
+                    , savedProject(stRef.project)
+                    , savedPath(stRef.currentProjectPath)
+                    , savedTrackColors(stRef.trackColors)
+                    , savedClipColors(stRef.clipColors)
+                    , savedNextColor(stRef.nextColorIndex)
+                    , savedT0(stRef.selT0), savedT1(stRef.selT1)
+                    , savedF0(stRef.selF0), savedF1(stRef.selF1)
+                    , savedPlayhead(stRef.playheadFallback) {
+                    s.project.reset();
+                }
+                ~BatchProjectRestoreGuard() {
+                    if (s.project) {
+                        UndoManager::Get(*s.project).ClearStates();
+                        ProjectFileIO::Get(*s.project).CloseProject();
+                        s.project.reset();
+                    }
+                    s.project = std::move(savedProject);
+                    s.currentProjectPath = std::move(savedPath);
+                    s.trackColors = std::move(savedTrackColors);
+                    s.clipColors = std::move(savedClipColors);
+                    s.nextColorIndex = savedNextColor;
+                    s.selT0 = savedT0; s.selT1 = savedT1;
+                    s.selF0 = savedF0; s.selF1 = savedF1;
+                    s.playheadFallback = savedPlayhead;
+                }
+            };
+            BatchProjectRestoreGuard batchGuard(st);
+
             for (rapidjson::SizeType f = 0; f < filesDoc.Size(); ++f) {
                 if (!filesDoc[f].IsString()) continue;
                 std::string path = filesDoc[f].GetString();
@@ -1097,6 +1542,7 @@ char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
     out.AddMember("ok", overallOk, alloc);
     out.AddMember("log", logArr, alloc);
     return jsonToCString(out);
+    } AU_CATCH_ALL_RET(dupCString("{\"ok\":false,\"log\":[\"Macro execution error\"]}"))
 }
 
 } // extern "C"

@@ -1,41 +1,47 @@
 import SwiftUI
 
-/// Lightroom & Final Cut Pro style dark obsidian Inspector, Media Pool, Effects Rack, Markers & History
+/// Apple Pro / Logic Pro Left Inspector:
+/// Media Pool · Contextual Active FX Chain + Inline Selected Effect Params + `+ Add Effect` Popover · Markers · History · Clip Inspector
 struct SidebarPanelsView: View {
     @Bindable var store: StudioStore
-    @State private var fxSearch: String = ""
-    @State private var fxFamilyFilter: String = "All"
+    @State private var showAddEffectPopover: Bool = false
+    @State private var editingMarkerKey: String? = nil
+    @State private var draftMarkerTitle: String = ""
+    @FocusState private var focusedMarkerKey: String?
+    @State private var draftClipStretch: Double = 1.0
+    @State private var draftClipPitch: Double = 0.0
+    @State private var syncedInspectorClipKey: String = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            // Sleek Pro Inspector Tab Strip
+            // Crisp Flat Inspector Tab Bar
             HStack(spacing: 2) {
                 ForEach(SidebarTab.allCases) { tab in
                     let active = store.activeSidebarTab == tab
                     Button {
-                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                        withAnimation(.easeOut(duration: 0.14)) {
                             store.activeSidebarTab = tab
                         }
                     } label: {
                         VStack(spacing: 3) {
                             Image(systemName: tab.icon)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .regular))
+                                .font(.system(size: 12, weight: active ? .semibold : .regular))
                             Text(tab.rawValue)
-                                .font(.system(size: 9.5, weight: active ? .semibold : .medium))
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 7)
                         .foregroundStyle(active ? .white : StudioTheme.textMuted)
                         .background(
-                            active ? Color.white.opacity(0.07) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            active ? Color.white.opacity(0.065) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                         )
                         .overlay(alignment: .bottom) {
                             if active {
-                                Capsule()
+                                Rectangle()
                                     .fill(StudioTheme.auditionBlue)
-                                    .frame(width: 22, height: 2)
-                                    .offset(y: 1)
+                                    .frame(height: 2)
+                                    .padding(.horizontal, 10)
                             }
                         }
                     }
@@ -63,7 +69,7 @@ struct SidebarPanelsView: View {
     }
 
     // ========================================================================
-    // 1. MEDIA POOL (Final Cut Pro Browser style)
+    // 1. MEDIA POOL
     // ========================================================================
 
     private var filesPanel: some View {
@@ -71,7 +77,7 @@ struct SidebarPanelsView: View {
             sectionBar(title: "MEDIA POOL") {
                 Button { store.importAudioPanel() } label: {
                     Label("Import", systemImage: "plus")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(StudioTheme.textPrimary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -81,22 +87,22 @@ struct SidebarPanelsView: View {
             }
 
             ScrollView {
-                VStack(spacing: 5) {
+                VStack(spacing: 6) {
                     if store.mediaPool.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "waveform.badge.plus")
                                 .font(.system(size: 24, weight: .light))
                                 .foregroundStyle(StudioTheme.textMuted)
                             Text("Drop WAV, FLAC, MP3, AIFF, M4A, OGG or Opus files onto the timeline")
-                                .font(.system(size: 11))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(StudioTheme.textSecondary)
                                 .multilineTextAlignment(.center)
                         }
-                        .padding(.horizontal, 18)
-                        .padding(.vertical, 24)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 22)
                         .frame(maxWidth: .infinity)
-                        .background(StudioTheme.bgVoid.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                        .background(StudioTheme.bgVoid.opacity(0.55), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
                     } else {
                         ForEach(store.mediaPool) { item in
                             HStack(spacing: 8) {
@@ -105,32 +111,31 @@ struct SidebarPanelsView: View {
                                     .foregroundStyle(StudioTheme.auditionCyan)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(item.name)
-                                        .font(.system(size: 11, weight: .medium))
+                                        .font(.system(size: 11.5, weight: .medium))
                                         .foregroundStyle(StudioTheme.textPrimary)
                                         .lineLimit(1)
                                     Text(item.url.deletingLastPathComponent().lastPathComponent)
-                                        .font(.system(size: 9.5))
+                                        .font(.system(size: 10))
                                         .foregroundStyle(StudioTheme.textMuted)
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                ProIconButton(systemName: "plus", size: 22, iconSize: 10, helpText: "Insert at Playhead") {
-                                    store.importAudioURL(item.url, targetTrackId: store.selectedTrackId ?? -1, insertTime: store.transport.playhead)
+                                ProIconButton(systemName: "plus", size: 22, iconSize: 10.5, helpText: "Insert at Playhead") {
+                                    store.importAudioURL(item.url, targetTrackId: store.selectedTrackId ?? -1, insertTime: store.telemetry.playhead)
                                 }
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 7)
-                            .background(StudioTheme.bgElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                            .background(StudioTheme.bgElevated, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                     }
 
-                    Rectangle().fill(StudioTheme.borderSubtle).frame(height: 0.75).padding(.vertical, 6)
+                    Rectangle().fill(StudioTheme.borderSubtle).frame(height: 1).padding(.vertical, 6)
 
                     HStack {
                         Text("SESSION TRACKS")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .tracking(0.8)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(0.6)
                             .foregroundStyle(StudioTheme.textMuted)
                         Spacer()
                     }
@@ -141,24 +146,21 @@ struct SidebarPanelsView: View {
                         HStack(spacing: 7) {
                             RoundedRectangle(cornerRadius: 1.5)
                                 .fill(StudioTheme.trackColor(tr.colorIndex))
-                                .frame(width: 3, height: 14)
+                                .frame(width: 3, height: 15)
                             Text(tr.name)
-                                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? .white : StudioTheme.textPrimary)
                                 .lineLimit(1)
                             Spacer()
                             Text("\(tr.clips?.count ?? 0)")
-                                .font(.system(size: 9.5, design: .monospaced))
+                                .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundStyle(StudioTheme.textMuted)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(Color.black.opacity(0.3), in: Capsule())
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 6)
                         .background(
-                            selected ? StudioTheme.auditionBlue.opacity(0.22) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            selected ? StudioTheme.auditionBlue.opacity(0.24) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                         )
                         .contentShape(Rectangle())
                         .onTapGesture { store.selectOnlyWaveTrack(tr.id) }
@@ -167,28 +169,64 @@ struct SidebarPanelsView: View {
                 .padding(10)
             }
         }
+        .onChange(of: store.rackTargetMaster) { _, _ in
+            store.selectedRackSlotIndex = nil
+        }
+        .onChange(of: store.selectedTrackId) { _, _ in
+            store.selectedRackSlotIndex = nil
+        }
     }
 
     // ========================================================================
-    // 2. LOGIC PRO / AUDITION EFFECTS RACK (Machined Slots + 93+ Plugin Browser)
+    // 2. CONTEXTUAL LOGIC PRO FX CHAIN + INLINE INSPECTOR + `+ ADD EFFECT` POPOVER
     // ========================================================================
 
     private var effectsRackPanel: some View {
-        let targetTrackId: Int64 = store.rackTargetMaster ? -1 : (store.selectedTrack?.id ?? -1)
-        let rack: RealtimeRackModel = store.rackTargetMaster
+        let hasWaveTrack = store.selectedTrack != nil
+        let effectiveMaster = store.rackTargetMaster || !hasWaveTrack
+        let targetTrackId: Int64 = effectiveMaster ? -1 : (store.selectedTrack?.id ?? -1)
+        let rack: RealtimeRackModel = effectiveMaster
             ? store.snapshot.masterRack
             : (store.selectedTrack?.rack ?? store.snapshot.masterRack)
-        let targetTitle = store.rackTargetMaster ? "Master Bus" : (store.selectedTrack?.name ?? "Master Bus")
+        let targetTitle = effectiveMaster ? "Master Bus" : (store.selectedTrack?.name ?? "Master Bus")
 
         return VStack(spacing: 0) {
-            // Segmented Track / Master Switch + Master Power
+            // Track / Master Segmented Switch + Rack Power
             HStack(spacing: 6) {
-                Picker("", selection: $store.rackTargetMaster) {
-                    Text("Track FX").tag(false)
-                    Text("Master Bus").tag(true)
+                HStack(spacing: 2) {
+                    Button("Track FX") {
+                        guard hasWaveTrack else { return }
+                        store.rackTargetMaster = false
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: !effectiveMaster ? .semibold : .medium))
+                    .foregroundStyle(!effectiveMaster ? .white : (hasWaveTrack ? StudioTheme.textSecondary : StudioTheme.textMuted.opacity(0.45)))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .background(
+                        !effectiveMaster ? Color.white.opacity(0.14) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    )
+                    .disabled(!hasWaveTrack)
+                    .help(hasWaveTrack ? "Edit Realtime Inserts on Selected Track" : "Add an audio track to edit Track FX")
+
+                    Button("Master Bus") {
+                        store.rackTargetMaster = true
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: effectiveMaster ? .semibold : .medium))
+                    .foregroundStyle(effectiveMaster ? .white : StudioTheme.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 4)
+                    .background(
+                        effectiveMaster ? Color.white.opacity(0.14) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                    )
+                    .help("Edit Realtime Inserts on Master Output Bus")
                 }
-                .pickerStyle(.segmented)
-                .controlSize(.small)
+                .padding(2)
+                .background(StudioTheme.bgVoid.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
 
                 ProIconButton(
                     systemName: "power",
@@ -204,226 +242,240 @@ struct SidebarPanelsView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(StudioTheme.bgHeader.opacity(0.65))
-            .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 0.75) }
+            .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
 
-            HStack {
-                Text(targetTitle.uppercased())
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .tracking(0.8)
-                    .foregroundStyle(StudioTheme.textSecondary)
+            // Chain Header + `+ Add Effect` Popover Trigger
+            HStack(spacing: 6) {
+                Text(targetTitle)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(StudioTheme.textPrimary)
                     .lineLimit(1)
-                Spacer()
-                Text("\(rack.slots.count) / 16")
-                    .font(.system(size: 9.5, design: .monospaced))
+                Text(rack.slots.count == 1 ? "1 insert" : "\(rack.slots.count) inserts")
+                    .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(StudioTheme.textMuted)
+                Spacer()
+
+                Button {
+                    showAddEffectPopover.toggle()
+                } label: {
+                    Label("Add Effect", systemImage: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(StudioTheme.auditionBlue, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showAddEffectPopover, arrowEdge: .trailing) {
+                    EffectLibraryPopoverView(
+                        store: store,
+                        targetTrackId: targetTrackId,
+                        isPresented: $showAddEffectPopover
+                    )
+                }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.vertical, 8)
+            .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.borderSubtle).frame(height: 1) }
 
             ScrollView {
-                VStack(spacing: 5) {
+                VStack(alignment: .leading, spacing: 8) {
+                    // Active FX Chain Slots
                     if rack.slots.isEmpty {
-                        Text("No realtime inserts on \(targetTitle). Click '+ Rack' below to chain plugins.")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(StudioTheme.textMuted)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(10)
-                            .background(StudioTheme.bgVoid.opacity(0.4), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("No realtime inserts on \(targetTitle)")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(StudioTheme.textSecondary)
+                            Text("Click “+ Add Effect” above to chain realtime EQ, dynamics, Audio Units, or VST3 plugins — or apply offline effects & generators.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(StudioTheme.textMuted)
+                        }
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(StudioTheme.bgVoid.opacity(0.55), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
                     } else {
-                        ForEach(rack.slots) { slot in
-                            HStack(spacing: 7) {
-                                // Illuminated LED Power Dot
-                                Button {
-                                    store.toggleRealtimeSlotActive(trackId: targetTrackId, slotIndex: slot.index, active: !slot.active)
-                                } label: {
-                                    Circle()
-                                        .fill(slot.active ? StudioTheme.auditionBlue : Color.white.opacity(0.18))
-                                        .frame(width: 8, height: 8)
-                                        .shadow(color: slot.active ? StudioTheme.auditionBlue.opacity(0.75) : .clear, radius: 4)
-                                }
-                                .buttonStyle(.plain)
+                        VStack(spacing: 4) {
+                            ForEach(rack.slots) { slot in
+                                let isSelected = store.selectedRackSlotIndex == slot.index
+                                HStack(spacing: 8) {
+                                    Button {
+                                        store.toggleRealtimeSlotActive(trackId: targetTrackId, slotIndex: slot.index, active: !slot.active)
+                                    } label: {
+                                        Circle()
+                                            .fill(slot.active ? StudioTheme.auditionBlue : Color.white.opacity(0.2))
+                                            .frame(width: 8, height: 8)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(slot.active ? "Bypass Effect" : "Enable Effect")
 
-                                Text("\(slot.index + 1)")
-                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(StudioTheme.textMuted)
-                                    .frame(width: 14)
+                                    Text("\(slot.index + 1)")
+                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .foregroundStyle(StudioTheme.textMuted)
+                                        .frame(width: 16, alignment: .leading)
 
-                                Button {
-                                    store.openEffectEditor(slot.pluginId, trackId: targetTrackId, slotIndex: slot.index)
-                                } label: {
-                                    HStack {
-                                        Text(slot.name)
-                                            .font(.system(size: 11, weight: .medium))
-                                            .foregroundStyle(slot.active ? StudioTheme.textPrimary : StudioTheme.textMuted)
-                                            .lineLimit(1)
-                                        Spacer()
-                                        Image(systemName: "slider.horizontal.3")
+                                    Text(slot.name)
+                                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                        .foregroundStyle(slot.active ? StudioTheme.textPrimary : StudioTheme.textMuted)
+                                        .lineLimit(1)
+
+                                    Spacer(minLength: 4)
+
+                                    if slot.index > 0 {
+                                        Button {
+                                            store.moveRealtimeEffect(trackId: targetTrackId, from: slot.index, to: slot.index - 1)
+                                        } label: {
+                                            Image(systemName: "chevron.up").font(.system(size: 10))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(StudioTheme.textMuted)
+                                        .help("Move Up in Chain")
+                                    }
+
+                                    if slot.index + 1 < rack.slots.count {
+                                        Button {
+                                            store.moveRealtimeEffect(trackId: targetTrackId, from: slot.index, to: slot.index + 1)
+                                        } label: {
+                                            Image(systemName: "chevron.down").font(.system(size: 10))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(StudioTheme.textMuted)
+                                        .help("Move Down in Chain")
+                                    }
+
+                                    Button {
+                                        store.openEffectEditor(slot.pluginId, trackId: targetTrackId, slotIndex: slot.index)
+                                    } label: {
+                                        Image(systemName: "arrow.up.left.and.arrow.down.right")
                                             .font(.system(size: 10))
                                             .foregroundStyle(StudioTheme.textSecondary)
                                     }
-                                }
-                                .buttonStyle(.plain)
+                                    .buttonStyle(.plain)
+                                    .help("Open Full / Native Plugin Window")
 
-                                if slot.index > 0 {
                                     Button {
-                                        store.moveRealtimeEffect(trackId: targetTrackId, from: slot.index, to: slot.index - 1)
+                                        store.removeRealtimeEffect(trackId: targetTrackId, slotIndex: slot.index)
                                     } label: {
-                                        Image(systemName: "chevron.up").font(.system(size: 9))
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(StudioTheme.textMuted)
                                     }
                                     .buttonStyle(.plain)
-                                    .foregroundStyle(StudioTheme.textMuted)
+                                    .help("Remove Effect")
                                 }
-
-                                Button {
-                                    store.removeRealtimeEffect(trackId: targetTrackId, slotIndex: slot.index)
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9, weight: .semibold))
-                                        .foregroundStyle(StudioTheme.textMuted)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .background(
+                                    isSelected ? StudioTheme.bgElevated : StudioTheme.bgVoid.opacity(0.5),
+                                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .strokeBorder(
+                                            isSelected ? StudioTheme.auditionBlue.opacity(0.65) : StudioTheme.borderSubtle,
+                                            lineWidth: isSelected ? 1 : 0.5
+                                        )
+                                )
+                                .contentShape(Rectangle())
+                                .onTapGesture(count: 2) {
+                                    store.selectedRackSlotIndex = slot.index
+                                    store.openEffectEditor(slot.pluginId, trackId: targetTrackId, slotIndex: slot.index)
                                 }
-                                .buttonStyle(.plain)
+                                .onTapGesture {
+                                    store.selectedRackSlotIndex = slot.index
+                                }
                             }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 7)
-                            .background(
-                                LinearGradient(
-                                    colors: [StudioTheme.bgElevated, Color(white: 0.125)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        }
+
+                        // Inline Inspector for Selected Realtime Effect Slot!
+                        if let selIdx = store.selectedRackSlotIndex,
+                           let slot = rack.slots.first(where: { $0.index == selIdx }) {
+                            InlineRackEffectInspector(
+                                store: store,
+                                trackId: targetTrackId,
+                                slot: slot
                             )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(slot.active ? StudioTheme.auditionBlue.opacity(0.4) : StudioTheme.borderSubtle, lineWidth: 0.65)
-                            )
+                            .id("\(targetTrackId)_\(slot.index)_\(slot.pluginId)")
                         }
                     }
 
-                    Rectangle().fill(StudioTheme.borderSubtle).frame(height: 0.75).padding(.vertical, 6)
+                    // Quick Offline Processing Shortcuts (always 1 click away without visual clutter!)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("QUICK PROCESS")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .tracking(0.6)
+                            .foregroundStyle(StudioTheme.textMuted)
+                            .padding(.top, 6)
 
-                    // Plugin Browser
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack {
-                            Text("PLUGIN LIBRARY")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .tracking(0.8)
-                                .foregroundStyle(StudioTheme.textMuted)
-                            Spacer()
-                            Text("\(store.effects.count) available")
-                                .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(StudioTheme.textMuted)
-                        }
-
-                        // Clean macOS search pill
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(StudioTheme.textMuted)
-                            TextField("Search effects, AU, VST3, Nyquist…", text: $fxSearch)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 11))
-                            if !fxSearch.isEmpty {
-                                Button { fxSearch = "" } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(StudioTheme.textMuted)
-                                }
-                                .buttonStyle(.plain)
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+                            quickActionBtn("Normalize", icon: "waveform.path.ecg") {
+                                store.openEffectEditor("builtin:Normalize")
                             }
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(StudioTheme.bgVoid.opacity(0.7), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
-
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 4) {
-                                ForEach(["All", "Audacity", "AudioUnit", "VST3", "Nyquist"], id: \.self) { fam in
-                                    let active = fxFamilyFilter == fam
-                                    Button(fam) { fxFamilyFilter = fam }
-                                        .buttonStyle(.plain)
-                                        .font(.system(size: 9.5, weight: active ? .semibold : .medium))
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3.5)
-                                        .foregroundStyle(active ? .white : StudioTheme.textSecondary)
-                                        .background(active ? StudioTheme.auditionBlue : Color.white.opacity(0.05), in: Capsule())
-                                }
+                            quickActionBtn("Loudness", icon: "gauge.medium") {
+                                store.openEffectEditor("builtin:Loudness Normalization")
                             }
-                        }
-
-                        ForEach(filteredEffects) { fx in
-                            HStack(spacing: 6) {
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(fx.name)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(StudioTheme.textPrimary)
-                                        .lineLimit(1)
-                                    Text("\(fx.family) · \(fx.category)")
-                                        .font(.system(size: 9))
-                                        .foregroundStyle(StudioTheme.textMuted)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                if fx.realtime {
-                                    Button("+ Rack") {
-                                        store.addRealtimeEffect(trackId: targetTrackId, pluginId: fx.id)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .foregroundStyle(.white)
-                                    .background(StudioTheme.auditionBlue.opacity(0.85), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                }
-                                Button("Open") {
-                                    store.openEffectEditor(fx.id)
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 9.5, weight: .medium))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .foregroundStyle(StudioTheme.textPrimary)
-                                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                            quickActionBtn("Noise Red.", icon: "sparkles") {
+                                store.openEffectEditor("builtin:Noise Reduction")
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5.5)
-                            .background(StudioTheme.bgVoid.opacity(0.4), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            quickActionBtn("Filter EQ", icon: "slider.horizontal.3") {
+                                store.openEffectEditor("builtin:Filter Curve")
+                            }
                         }
                     }
                 }
                 .padding(10)
             }
         }
+        .onChange(of: store.rackTargetMaster) { _, _ in
+            store.selectedRackSlotIndex = nil
+        }
+        .onChange(of: store.selectedTrackId) { _, _ in
+            store.selectedRackSlotIndex = nil
+        }
     }
 
-    private var filteredEffects: [EffectDescriptor] {
-        store.effects.filter { fx in
-            let famOk = (fxFamilyFilter == "All") || (fx.family == fxFamilyFilter)
-            let qOk = fxSearch.isEmpty || fx.name.localizedCaseInsensitiveContains(fxSearch)
-                || fx.category.localizedCaseInsensitiveContains(fxSearch)
-                || fx.vendor.localizedCaseInsensitiveContains(fxSearch)
-            return famOk && qOk
+    private func quickActionBtn(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(StudioTheme.textSecondary)
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(StudioTheme.textPrimary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
         }
+        .buttonStyle(.plain)
     }
 
     // ========================================================================
     // 3. MARKERS PANEL
     // ========================================================================
 
+    private struct MarkerRowItem: Identifiable {
+        let trackId: Int64
+        let label: LabelModel
+        var id: String { "\(trackId)_\(label.id)" }
+    }
+
     private var markersPanel: some View {
-        let allLabels: [(Int64, LabelModel)] = store.snapshot.tracks
+        let allLabels: [MarkerRowItem] = store.snapshot.tracks
             .filter(\.isLabel)
-            .flatMap { tr in (tr.labels ?? []).map { (tr.id, $0) } }
+            .flatMap { tr in (tr.labels ?? []).map { MarkerRowItem(trackId: tr.id, label: $0) } }
 
         return VStack(spacing: 0) {
             sectionBar(title: "MARKERS (\(allLabels.count))") {
                 HStack(spacing: 4) {
-                    ProIconButton(systemName: "plus", size: 22, iconSize: 10, helpText: "Add Marker (M)") {
+                    ProIconButton(systemName: "plus", size: 22, iconSize: 11, helpText: "Add Marker (M)") {
                         store.addMarker(title: "Marker \(allLabels.count + 1)")
                     }
-                    ProIconButton(systemName: "square.and.arrow.up", size: 22, iconSize: 10, helpText: "Export Labels") {
+                    ProIconButton(systemName: "square.and.arrow.up", size: 22, iconSize: 10.5, helpText: "Export Labels") {
                         store.exportLabelsPanel()
                     }
                 }
@@ -433,37 +485,131 @@ struct SidebarPanelsView: View {
                 VStack(spacing: 5) {
                     if allLabels.isEmpty {
                         Text("No markers yet. Press M or '+' to add a marker.")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(StudioTheme.textMuted)
                             .padding(16)
                     } else {
-                        ForEach(allLabels, id: \.1.id) { (trackId, lbl) in
+                        ForEach(allLabels) { entry in
+                            let lbl = entry.label
+                            let isEditing = editingMarkerKey == entry.id
                             HStack(spacing: 8) {
-                                Image(systemName: lbl.t1 > lbl.t0 ? "bracket.square" : "bookmark.fill")
-                                    .font(.system(size: 10))
+                                Image(systemName: lbl.t1 - lbl.t0 > 0.001 ? "flag.2.crossed.fill" : "flag.fill")
+                                    .font(.system(size: 10.5))
                                     .foregroundStyle(StudioTheme.soloYellow)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(lbl.title)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(StudioTheme.textPrimary)
-                                    Text("\(formatTimecode(lbl.t0)) – \(formatTimecode(lbl.t1))")
-                                        .font(.system(size: 9.5, design: .monospaced))
-                                        .monospacedDigit()
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if isEditing {
+                                        TextField("Marker name", text: $draftMarkerTitle)
+                                            .textFieldStyle(.plain)
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundStyle(StudioTheme.textPrimary)
+                                            .focused($focusedMarkerKey, equals: entry.id)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 2)
+                                            .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                    .strokeBorder(StudioTheme.auditionBlue, lineWidth: 1)
+                                            )
+                                            .onSubmit {
+                                                let trimmed = draftMarkerTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                                                if !trimmed.isEmpty {
+                                                    store.updateMarker(
+                                                        trackId: entry.trackId,
+                                                        labelId: lbl.id,
+                                                        t0: lbl.t0,
+                                                        t1: lbl.t1,
+                                                        title: trimmed
+                                                    )
+                                                }
+                                                focusedMarkerKey = nil
+                                                editingMarkerKey = nil
+                                            }
+                                            .onExitCommand {
+                                                focusedMarkerKey = nil
+                                                editingMarkerKey = nil
+                                            }
+                                    } else {
+                                        Text(lbl.title.isEmpty ? "Marker" : lbl.title)
+                                            .font(.system(size: 11.5, weight: .medium))
+                                            .foregroundStyle(StudioTheme.textPrimary)
+                                            .lineLimit(1)
+                                    }
+
+                                    let timeStr = (lbl.t1 - lbl.t0 > 0.001)
+                                        ? "\(store.formatTime(lbl.t0)) – \(store.formatTime(lbl.t1))"
+                                        : store.formatTime(lbl.t0)
+                                    Text(timeStr)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(StudioTheme.textMuted)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                if isEditing {
+                                    Button {
+                                        let trimmed = draftMarkerTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                                        if !trimmed.isEmpty {
+                                            store.updateMarker(
+                                                trackId: entry.trackId,
+                                                labelId: lbl.id,
+                                                t0: lbl.t0,
+                                                t1: lbl.t1,
+                                                title: trimmed
+                                            )
+                                        }
+                                        focusedMarkerKey = nil
+                                        editingMarkerKey = nil
+                                    } label: {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 10.5, weight: .semibold))
+                                            .foregroundStyle(StudioTheme.meterGreen)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Save Marker Name")
+                                } else {
+                                    Button {
+                                        draftMarkerTitle = lbl.title
+                                        editingMarkerKey = entry.id
+                                        DispatchQueue.main.async {
+                                            focusedMarkerKey = entry.id
+                                        }
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(StudioTheme.textMuted)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help("Rename Marker")
+                                }
+
+                                Button {
+                                    if editingMarkerKey == entry.id { editingMarkerKey = nil }
+                                    store.deleteMarker(trackId: entry.trackId, labelId: lbl.id)
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 10.5))
                                         .foregroundStyle(StudioTheme.textMuted)
                                 }
-                                Spacer()
-                                ProIconButton(systemName: "trash", size: 22, iconSize: 10, helpText: "Delete Marker") {
-                                    store.deleteMarker(trackId: trackId, labelId: lbl.id)
-                                }
+                                .buttonStyle(.plain)
+                                .help("Delete Marker")
                             }
                             .padding(.horizontal, 9)
                             .padding(.vertical, 6)
-                            .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                            .background(StudioTheme.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5)
+                            )
                             .contentShape(Rectangle())
                             .onTapGesture {
+                                guard editingMarkerKey != entry.id else { return }
+                                if lbl.t1 - lbl.t0 > 0.001 {
+                                    store.setSelection(t0: lbl.t0, t1: lbl.t1)
+                                } else {
+                                    store.setSelection(t0: lbl.t0, t1: lbl.t0)
+                                }
                                 store.seek(to: lbl.t0)
-                                if lbl.t1 > lbl.t0 { store.setSelection(t0: lbl.t0, t1: lbl.t1) }
                             }
                         }
                     }
@@ -471,22 +617,28 @@ struct SidebarPanelsView: View {
                 .padding(10)
             }
         }
+        .onChange(of: store.rackTargetMaster) { _, _ in
+            store.selectedRackSlotIndex = nil
+        }
+        .onChange(of: store.selectedTrackId) { _, _ in
+            store.selectedRackSlotIndex = nil
+        }
     }
 
     // ========================================================================
-    // 4. HISTORY PANEL (Lightroom / Audition Time-Travel Undo Stack)
+    // 4. HISTORY PANEL
     // ========================================================================
 
     private var historyPanel: some View {
         VStack(spacing: 0) {
             sectionBar(title: "HISTORY") {
                 HStack(spacing: 4) {
-                    ProIconButton(systemName: "arrow.uturn.backward", size: 22, iconSize: 10, helpText: "Undo") { store.undo() }
+                    ProIconButton(systemName: "arrow.uturn.backward", size: 22, iconSize: 10.5, helpText: "Undo") { store.undo() }
                         .disabled(!store.snapshot.canUndo)
-                        .opacity(store.snapshot.canUndo ? 1 : 0.35)
-                    ProIconButton(systemName: "arrow.uturn.forward", size: 22, iconSize: 10, helpText: "Redo") { store.redo() }
+                        .opacity(store.snapshot.canUndo ? 1 : 0.32)
+                    ProIconButton(systemName: "arrow.uturn.forward", size: 22, iconSize: 10.5, helpText: "Redo") { store.redo() }
                         .disabled(!store.snapshot.canRedo)
-                        .opacity(store.snapshot.canRedo ? 1 : 0.35)
+                        .opacity(store.snapshot.canRedo ? 1 : 0.32)
                 }
             }
 
@@ -496,12 +648,12 @@ struct SidebarPanelsView: View {
                         let isCurrent = item.index == store.snapshot.historyIndex
                         let isFuture = item.index > store.snapshot.historyIndex
                         HStack(spacing: 8) {
-                            Text("\(item.index)")
-                                .font(.system(size: 9.5, design: .monospaced))
+                            Text("\(item.index + 1)")
+                                .font(.system(size: 10.5, design: .monospaced))
                                 .foregroundStyle(isCurrent ? .white.opacity(0.8) : StudioTheme.textMuted)
-                                .frame(width: 22, alignment: .trailing)
+                                .frame(width: 24, alignment: .trailing)
                             Text(item.label.isEmpty ? "Initial State" : item.label)
-                                .font(.system(size: 11, weight: isCurrent ? .semibold : .regular))
+                                .font(.system(size: 11.5, weight: isCurrent ? .semibold : .regular))
                                 .foregroundStyle(isCurrent ? .white : (isFuture ? StudioTheme.textMuted : StudioTheme.textPrimary))
                                 .lineLimit(1)
                             Spacer()
@@ -510,7 +662,7 @@ struct SidebarPanelsView: View {
                         .padding(.vertical, 6)
                         .background(
                             isCurrent ? StudioTheme.auditionBlue.opacity(0.85) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                         )
                         .contentShape(Rectangle())
                         .onTapGesture { store.jumpToHistory(item.index) }
@@ -518,6 +670,12 @@ struct SidebarPanelsView: View {
                 }
                 .padding(10)
             }
+        }
+        .onChange(of: store.rackTargetMaster) { _, _ in
+            store.selectedRackSlotIndex = nil
+        }
+        .onChange(of: store.selectedTrackId) { _, _ in
+            store.selectedRackSlotIndex = nil
         }
     }
 
@@ -532,85 +690,103 @@ struct SidebarPanelsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Text("AUDIO CLIP")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .tracking(0.9)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .tracking(0.6)
                                 .foregroundStyle(StudioTheme.textMuted)
                             Spacer()
                             Text(clip.name)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(StudioTheme.textPrimary)
                                 .lineLimit(1)
                         }
 
+                        let clipSyncKey = "\(track.id)_\(clip.id)_\(clip.version)_\(String(format: "%.4f", clip.stretchRatio))_\(clip.centShift)"
                         VStack(spacing: 6) {
-                            inspectorRow("Start", formatTimecode(clip.start))
-                            inspectorRow("Duration", formatTimecode(clip.duration))
+                            inspectorRow("Start", store.formatTime(clip.start))
+                            inspectorRow("Duration", store.formatTime(clip.duration))
                         }
 
-                        Rectangle().fill(StudioTheme.borderSubtle).frame(height: 0.75)
+                        Rectangle().fill(StudioTheme.borderSubtle).frame(height: 1)
 
+                        // Staged in local @State and committed once on release -> ZERO undo-history spam!
                         LightroomSlider(
                             title: "Time Stretch",
-                            value: Binding(
-                                get: { clip.stretchRatio },
-                                set: { store.setClipStretch(trackId: track.id, clipId: clip.id, ratio: $0) }
-                            ),
+                            value: $draftClipStretch,
                             range: 0.25...4.0,
                             defaultValue: 1.0,
                             accent: StudioTheme.auditionBlue,
-                            valueFormatter: { String(format: "%.0f%%", $0 * 100) }
+                            valueFormatter: { String(format: "%.0f%%", $0 * 100) },
+                            onEditingEnd: {
+                                if abs(draftClipStretch - clip.stretchRatio) > 0.005 {
+                                    store.setClipStretch(trackId: track.id, clipId: clip.id, ratio: draftClipStretch)
+                                    if let updated = store.selectedClip, updated.id == clip.id {
+                                        draftClipStretch = updated.stretchRatio
+                                    }
+                                }
+                            }
                         )
 
                         LightroomSlider(
                             title: "Pitch Shift",
-                            value: Binding(
-                                get: { Double(clip.centShift) },
-                                set: { store.setClipPitch(trackId: track.id, clipId: clip.id, cents: Int($0.rounded())) }
-                            ),
+                            value: $draftClipPitch,
                             range: -1200...1200,
                             defaultValue: 0.0,
                             accent: StudioTheme.auditionCyan,
-                            valueFormatter: { String(format: "%+.2f st", $0 / 100.0) }
+                            valueFormatter: { String(format: "%+.2f st", $0 / 100.0) },
+                            onEditingEnd: {
+                                let target = Int(draftClipPitch.rounded())
+                                if target != clip.centShift {
+                                    store.setClipPitch(trackId: track.id, clipId: clip.id, cents: target)
+                                    if let updated = store.selectedClip, updated.id == clip.id {
+                                        draftClipPitch = Double(updated.centShift)
+                                    }
+                                }
+                            }
                         )
+                        .onChange(of: clipSyncKey, initial: true) { _, newKey in
+                            if syncedInspectorClipKey != newKey {
+                                syncedInspectorClipKey = newKey
+                                draftClipStretch = clip.stretchRatio
+                                draftClipPitch = Double(clip.centShift)
+                            }
+                        }
 
                         HStack(spacing: 6) {
                             Button("Fade In 0.5s") {
                                 store.applyClipFadeIn(trackId: track.id, clipId: clip.id, duration: 0.5, curve: 1)
                             }
                             .buttonStyle(.plain)
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
                             Button("Fade Out 0.5s") {
                                 store.applyClipFadeOut(trackId: track.id, clipId: clip.id, duration: 0.5, curve: 1)
                             }
                             .buttonStyle(.plain)
-                            .font(.system(size: 10.5, weight: .medium))
+                            .font(.system(size: 11, weight: .medium))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                         }
                     }
                     .padding(12)
-                    .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
+                    .background(StudioTheme.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
                 } else {
                     Text("Select a clip in the timeline to adjust Time-Stretch, Pitch Shift, and Fades.")
-                        .font(.system(size: 11))
+                        .font(.system(size: 11.5))
                         .foregroundStyle(StudioTheme.textMuted)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(StudioTheme.bgVoid.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(StudioTheme.bgVoid.opacity(0.5), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("SESSION FORMAT")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .tracking(0.9)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .tracking(0.6)
                         .foregroundStyle(StudioTheme.textMuted)
                     inspectorRow("Sample Rate", "\(Int(store.snapshot.sampleRate)) Hz")
                     inspectorRow("Tempo", "\(Int(store.snapshot.tempo)) BPM (\(store.snapshot.timeSigUpper)/\(store.snapshot.timeSigLower))")
@@ -618,8 +794,8 @@ struct SidebarPanelsView: View {
                                  valueColor: store.snapshot.hasNoiseProfile ? StudioTheme.meterGreen : StudioTheme.textMuted)
                 }
                 .padding(12)
-                .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
+                .background(StudioTheme.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
             }
             .padding(10)
         }
@@ -628,28 +804,381 @@ struct SidebarPanelsView: View {
     private func sectionBar<Trailing: View>(title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack {
             Text(title)
-                .font(.system(size: 9.5, weight: .semibold))
-                .tracking(0.9)
+                .font(.system(size: 10.5, weight: .semibold))
+                .tracking(0.6)
                 .foregroundStyle(StudioTheme.textMuted)
             Spacer()
             trailing()
         }
         .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(StudioTheme.bgHeader.opacity(0.65))
-        .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 0.75) }
+        .frame(height: 34)
+        .background(StudioTheme.bgHeader.opacity(0.75))
+        .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
     }
 
     private func inspectorRow(_ key: String, _ val: String, valueColor: Color = StudioTheme.textPrimary) -> some View {
         HStack {
             Text(key)
-                .font(.system(size: 11))
+                .font(.system(size: 11.5))
                 .foregroundStyle(StudioTheme.textSecondary)
             Spacer()
             Text(val)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(valueColor)
         }
+    }
+}
+
+// ============================================================================
+// Inline Selected Realtime Effect Parameter Inspector (Logic Pro Style)
+// ============================================================================
+
+private struct InlineRackEffectInspector: View {
+    @Bindable var store: StudioStore
+    let trackId: Int64
+    let slot: RealtimeSlotModel
+
+    @State private var schema = EffectParamsResponse()
+    @State private var doubleValues: [String: Double] = [:]
+    @State private var intValues: [String: Int] = [:]
+    @State private var boolValues: [String: Bool] = [:]
+    @State private var stringValues: [String: String] = [:]
+
+    private static let hiddenInternalKeys: Set<String> = ["showInput", "showOutput", "showActual", "showTarget"]
+
+    private var visibleParams: [EffectParamDescriptor] {
+        (schema.params ?? []).filter { !Self.hiddenInternalKeys.contains($0.key) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(slot.name.uppercased())
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(StudioTheme.auditionCyan)
+                    .lineLimit(1)
+                Spacer()
+                Button("Full UI…") {
+                    store.openEffectEditor(slot.pluginId, trackId: trackId, slotIndex: slot.index)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(StudioTheme.textPrimary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            }
+
+            let params = visibleParams
+            if params.isEmpty {
+                Text("Open Full UI to adjust native AudioUnit / VST3 controls.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(StudioTheme.textMuted)
+            } else {
+                ForEach(params.prefix(8)) { p in
+                    switch p.type {
+                    case "bool":
+                        Toggle(p.displayName, isOn: Binding(
+                            get: { boolValues[p.key] ?? p.value?.boolValue ?? false },
+                            set: {
+                                boolValues[p.key] = $0
+                                pushParams(flush: true)
+                            }
+                        ))
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(.system(size: 11))
+
+                    case "enum":
+                        HStack(spacing: 6) {
+                            Text(p.displayName)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(StudioTheme.textSecondary)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            let opts = p.options ?? []
+                            if opts.isEmpty {
+                                Text("—")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(StudioTheme.textMuted)
+                            } else {
+                                Picker("", selection: Binding(
+                                    get: { intValues[p.key] ?? p.value?.intValue ?? 0 },
+                                    set: { intValues[p.key] = $0; pushParams(flush: true) }
+                                )) {
+                                    ForEach(opts.indices, id: \.self) { idx in
+                                        Text(opts[idx]).tag(idx)
+                                    }
+                                }
+                                .labelsHidden()
+                                .controlSize(.small)
+                                .frame(maxWidth: 130)
+                            }
+                        }
+
+                    case "string":
+                        HStack(spacing: 6) {
+                            Text(p.displayName)
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(StudioTheme.textSecondary)
+                                .lineLimit(1)
+                            TextField("", text: Binding(
+                                get: { stringValues[p.key] ?? p.value?.stringValue ?? "" },
+                                set: { stringValues[p.key] = $0 }
+                            ))
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .onSubmit { pushParams(flush: true) }
+                        }
+
+                    case "int":
+                        let lo = p.min ?? 0
+                        let hi = max(lo + 1, min(1_000_000, p.max ?? 100))
+                        LightroomSlider(
+                            title: p.displayName,
+                            value: Binding(
+                                get: { Double(intValues[p.key] ?? p.value?.intValue ?? Int(lo)) },
+                                set: { intValues[p.key] = Int($0.rounded()); pushParams(flush: false) }
+                            ),
+                            range: lo...hi,
+                            defaultValue: Double(p.default?.intValue ?? Int(lo)),
+                            accent: StudioTheme.auditionBlue,
+                            valueFormatter: { "\(Int($0.rounded())) \(p.unit ?? "")".trimmingCharacters(in: .whitespaces) },
+                            compact: true,
+                            onEditingEnd: { store.flushRealtimeParams(trackId: trackId, slotIndex: slot.index) }
+                        )
+
+                    default:
+                        let lo = max(-1_000_000, p.min ?? -48)
+                        let hi = max(lo + 0.01, min(1_000_000, p.max ?? 48))
+                        LightroomSlider(
+                            title: p.displayName,
+                            value: Binding(
+                                get: { doubleValues[p.key] ?? p.value?.doubleValue ?? 0 },
+                                set: { doubleValues[p.key] = $0; pushParams(flush: false) }
+                            ),
+                            range: lo...hi,
+                            defaultValue: p.default?.doubleValue ?? 0,
+                            accent: StudioTheme.auditionBlue,
+                            valueFormatter: { String(format: "%.1f %@", $0, p.unit ?? "").trimmingCharacters(in: .whitespaces) },
+                            compact: true,
+                            onEditingEnd: { store.flushRealtimeParams(trackId: trackId, slotIndex: slot.index) }
+                        )
+                    }
+                }
+
+                if params.count > 8 {
+                    Button("+\(params.count - 8) more parameters in Full UI…") {
+                        store.openEffectEditor(slot.pluginId, trackId: trackId, slotIndex: slot.index)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(StudioTheme.auditionCyan)
+                    .padding(.top, 2)
+                }
+            }
+        }
+        .padding(10)
+        .background(StudioTheme.bgVoid.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
+        .onAppear { load() }
+        .onChange(of: store.rackParamsGeneration) { _, _ in load() }
+    }
+
+    private func load() {
+        let resp = store.getEffectParams(pluginId: slot.pluginId, trackId: trackId, slotIndex: slot.index)
+        schema = resp
+        doubleValues.removeAll()
+        intValues.removeAll()
+        boolValues.removeAll()
+        stringValues.removeAll()
+        for p in resp.params ?? [] {
+            switch p.type {
+            case "bool": boolValues[p.key] = p.value?.boolValue ?? false
+            case "int", "enum": intValues[p.key] = p.value?.intValue ?? 0
+            case "string": stringValues[p.key] = p.value?.stringValue ?? ""
+            default: doubleValues[p.key] = p.value?.doubleValue ?? 0
+            }
+        }
+    }
+
+    private func pushParams(flush: Bool) {
+        var dict: [String: Any] = [:]
+        for (k, v) in doubleValues { dict[k] = v }
+        for (k, v) in intValues { dict[k] = v }
+        for (k, v) in boolValues { dict[k] = v }
+        for (k, v) in stringValues { dict[k] = v }
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let s = String(data: data, encoding: .utf8) else { return }
+        store.setEffectParams(pluginId: slot.pluginId, paramsJson: s, trackId: trackId, slotIndex: slot.index)
+        if flush {
+            store.flushRealtimeParams(trackId: trackId, slotIndex: slot.index)
+        }
+    }
+}
+
+// ============================================================================
+// Task-Categorized Searchable `+ Add Effect` Popover (Replaces 93-Item Wall!)
+// ============================================================================
+
+private struct EffectLibraryPopoverView: View {
+    @Bindable var store: StudioStore
+    let targetTrackId: Int64
+    @Binding var isPresented: Bool
+
+    @State private var search: String = ""
+    @State private var selectedGroup: String = "All"
+
+    private let groups = ["All", "Realtime", "Audacity", "AudioUnit", "VST3", "Nyquist"]
+
+    private var filtered: [EffectDescriptor] {
+        store.effects.filter { fx in
+            let groupOk: Bool
+            switch selectedGroup {
+            case "Realtime": groupOk = fx.realtime
+            case "All":      groupOk = true
+            default:         groupOk = (fx.family == selectedGroup)
+            }
+            let qOk = search.isEmpty
+                || fx.name.localizedCaseInsensitiveContains(search)
+                || fx.category.localizedCaseInsensitiveContains(search)
+                || fx.vendor.localizedCaseInsensitiveContains(search)
+            return groupOk && qOk
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(StudioTheme.textMuted)
+                    TextField("Search \(store.effects.count) effects, AU, VST3, Nyquist…", text: $search)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                    if !search.isEmpty {
+                        Button { search = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(StudioTheme.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 6)
+                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(groups, id: \.self) { g in
+                            let active = selectedGroup == g
+                            Button(g) { selectedGroup = g }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .foregroundStyle(active ? .white : StudioTheme.textSecondary)
+                                .background(active ? StudioTheme.auditionBlue : Color.white.opacity(0.06), in: Capsule())
+                        }
+                    }
+                }
+            }
+            .padding(10)
+            .background(StudioTheme.bgHeader)
+            .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
+
+            let grouped = Dictionary(grouping: filtered, by: \.category)
+            let cats = grouped.keys.sorted()
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if cats.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 20, weight: .light))
+                                .foregroundStyle(StudioTheme.textMuted)
+                            Text("No matching effects")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(StudioTheme.textSecondary)
+                            if !search.isEmpty || selectedGroup != "All" {
+                                Button("Clear Filter") {
+                                    search = ""
+                                    selectedGroup = "All"
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 36)
+                    }
+
+                    ForEach(cats, id: \.self) { cat in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(cat.uppercased())
+                                .font(.system(size: 10, weight: .semibold))
+                                .tracking(0.6)
+                                .foregroundStyle(StudioTheme.textMuted)
+                                .padding(.horizontal, 6)
+                                .padding(.top, 4)
+
+                            ForEach(grouped[cat] ?? []) { fx in
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(fx.name)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .foregroundStyle(StudioTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text(fx.vendor)
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(StudioTheme.textMuted)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if fx.realtime {
+                                        Button("Insert") {
+                                            store.addRealtimeEffect(trackId: targetTrackId, pluginId: fx.id)
+                                            isPresented = false
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(StudioTheme.auditionBlue, in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                    }
+                                    if targetTrackId >= 0 || fx.effectType == 1 {
+                                        Button("Apply…") {
+                                            let pluginId = fx.id
+                                            isPresented = false
+                                            DispatchQueue.main.async {
+                                                store.openEffectEditor(pluginId)
+                                            }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(StudioTheme.textSecondary)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(StudioTheme.bgElevated.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            }
+                        }
+                    }
+                }
+                .padding(10)
+            }
+        }
+        .frame(width: 340, height: 460)
+        .background(StudioTheme.bgPanel)
     }
 }

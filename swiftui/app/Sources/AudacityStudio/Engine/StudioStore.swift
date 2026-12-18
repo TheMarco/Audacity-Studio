@@ -4,23 +4,70 @@ import Accelerate
 import UniformTypeIdentifiers
 import CAudacityEngine
 
+// ============================================================================
+// High-Frequency 60Hz Playback & Metering Telemetry Store (Isolated from StudioStore!)
+// Only playhead overlays, timecode readout, meters, and RTA observe this object,
+// preventing 60fps SwiftUI redraw storms across tracks, clips, toolbar, and sidebar!
+// ============================================================================
+
 @Observable
 @MainActor
-final class StudioStore {
-    // MARK: - Core Engine State
-    var isEngineReady: Bool = false
-    var snapshot: ProjectSnapshot = ProjectSnapshot()
-    var transport: TransportState = TransportState()
-    var meters: MeterSnapshot = MeterSnapshot()
+final class PlaybackTelemetryStore {
+    var playhead: Double = 0.0
+    var playing: Bool = false
+    var paused: Bool = false
+    var recording: Bool = false
+    var monitoring: Bool = false
+    var loopEnabled: Bool = false
+    var loopStart: Double = 0.0
+    var loopEnd: Double = 0.0
+    var speed: Double = 1.0
+    var sampleRate: Double = 48000.0
+
+    var masterMeter: ChannelMeterReading = ChannelMeterReading()
+    var inputMeter: ChannelMeterReading = ChannelMeterReading()
+    var trackMeters: [Int64: ChannelMeterReading] = [:]
     var masterPeakHoldL: Float = -120
     var masterPeakHoldR: Float = -120
     var masterClipped: Bool = false
 
-    // Live scope samples for real-time FFT & Phase Correlation Scope
+    // Live 2048-pt FFT RTA & aligned stereo goniometer scope
     var scopeLeft: [Float] = Array(repeating: 0, count: 1024)
     var scopeRight: [Float] = Array(repeating: 0, count: 1024)
     var liveSpectrumDb: [Float] = Array(repeating: -96, count: 128)
     var stereoCorrelation: Float = 1.0
+
+    // Live ITU-R BS.1770-4 Loudness (M/S/I/LRA) & 4x True Peak (dBTP)
+    var lufsMomentary: Float = -70.0
+    var lufsShortTerm: Float = -70.0
+    var lufsIntegrated: Float = -70.0
+    var lufsRange: Float = 0.0
+    var truePeakL: Float = -120.0
+    var truePeakR: Float = -120.0
+    var truePeakMax: Float = -120.0
+    var lufsHasSignal: Bool = false
+
+    func trackMeter(for trackId: Int64) -> ChannelMeterReading {
+        trackMeters[trackId] ?? ChannelMeterReading()
+    }
+}
+
+// ============================================================================
+// Primary Document, Workspace & Engine Coordinator Store
+// ============================================================================
+
+@Observable
+@MainActor
+final class StudioStore {
+    // Isolated 60Hz telemetry + fixed power-of-two multiresolution tile cache + Dual MCP
+    let telemetry = PlaybackTelemetryStore()
+    let tileCache = AudioTileCache()
+    let mcpClient = MCPClientManager()
+    let localMCPServer = LocalMCPServerManager()
+
+    // MARK: - Core Engine State
+    var isEngineReady: Bool = false
+    var snapshot: ProjectSnapshot = ProjectSnapshot()
 
     // Catalogs from AU3 Engine
     var effects: [EffectDescriptor] = []
@@ -28,7 +75,7 @@ final class StudioStore {
     var devices: AudioDevicesResponse = AudioDevicesResponse(hosts: [], outputs: [], inputs: [])
     var deviceConfig: AudioDeviceConfig = AudioDeviceConfig()
 
-    // MARK: - Adobe Audition Workspace & Tool State
+    // MARK: - Workspace & Tool State
     var editorMode: EditorMode = .multitrack
     var activeTool: EditTool = .move
     var activeSidebarTab: SidebarTab = .effects
@@ -36,15 +83,22 @@ final class StudioStore {
     var workspacePreset: WorkspacePreset = .multitrack
     var showSidebar: Bool = true
     var showBottomDock: Bool = true
+    var bottomDockHeight: CGFloat = 264.0
     var showSpectralDisplay: Bool = false
     var spectralSplitRatio: CGFloat = 0.48
-    var spectrogramColormap: Int = 0         // 0=Audition Magma, 1=Cyan Thermal, 2=Grayscale
+    var spectrogramColormap: Int = 0         // 0=Audition Magma, 1=Glacier, 2=Monochrome
     var spectrogramFftSize: Int = 1024
     var spectrogramScaleMode: Int = 1        // 0=Linear, 1=Logarithmic, 2=Mel
 
-    // Timeline Zoom, Scroll & Snap
+    // Timeline Zoom, Scroll, Follow & Snap (supports 0.05 px/s multi-hour fit .. 24,000 px/s sample edit!)
     var pixelsPerSecond: CGFloat = 95.0
-    var scrollOffsetSeconds: Double = 0.0
+    var lastViewportWidth: CGFloat = 1040.0
+    var multitrackScrollOffset: CGFloat = 0.0
+    var scrollRequestToken: Int = 0
+    var requestedScrollX: CGFloat = 0.0
+    var canvasWindowRect: CGRect = .zero
+    var selectionAnchor: Double? = nil
+    var followMode: FollowMode = .page
     var trackHeight: CGFloat = 112.0
     var snapEnabled: Bool = true
     var snapDivisionBeats: Double = 0.5      // 1/8th note default
@@ -56,45 +110,124 @@ final class StudioStore {
     var expandedAutomationTracks: Set<Int64> = []
     var expandedSpectralTracks: Set<Int64> = []
 
+    // Waveform Editor independent zoom/scroll viewport (0..1 normalized within full active track)
+    var waveformViewStartFrac: Double = 0.0
+    var waveformViewEndFrac: Double = 1.0
+
     // Selection & Focus
     var selectedTrackId: Int64? = nil
     var selectedClipId: Int64? = nil
     var rackTargetMaster: Bool = false
+    var selectedRackSlotIndex: Int? = nil
+    var rackParamsGeneration: Int = 0
     var lastAppliedEffectId: String? = nil
 
-    // Media Pool (Files panel)
+    // Media Pool
     var mediaPool: [MediaPoolItem] = []
 
-    // Sheets & Auxiliary Windows
-    var activeEffectSheet: ActiveEffectSheet? = nil
-    var showNyquistPromptSheet: Bool = false
-    var showPlotSpectrumSheet: Bool = false
-    var showContrastSheet: Bool = false
-    var showExportSheet: Bool = false
-    var showImportRawSheet: Bool = false
-    var showMetadataSheet: Bool = false
-    var showMacrosSheet: Bool = false
-    var showPreferencesSheet: Bool = false
-    var showEffectPickerPopover: Bool = false
-    var effectPickerTargetTrackId: Int64? = nil // nil = Master Bus (-1)
+    // Unified Single Modal Sheet (prevents multi-.sheet stacking & permanent shortcut lockouts!)
+    var activeSheet: ActiveStudioSheet? = nil
 
-    // Status & Toast
+    var showNyquistPromptSheet: Bool {
+        get { if case .nyquistPrompt = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .nyquistPrompt } else if case .nyquistPrompt = activeSheet { activeSheet = nil } }
+    }
+    var showPlotSpectrumSheet: Bool {
+        get { if case .plotSpectrum = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .plotSpectrum } else if case .plotSpectrum = activeSheet { activeSheet = nil } }
+    }
+    var showContrastSheet: Bool {
+        get { if case .contrast = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .contrast } else if case .contrast = activeSheet { activeSheet = nil } }
+    }
+    var showLoudnessSheet: Bool {
+        get { if case .loudness = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .loudness } else if case .loudness = activeSheet { activeSheet = nil } }
+    }
+    var showMCPStudioSheet: Bool {
+        get { if case .mcpStudio = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .mcpStudio } else if case .mcpStudio = activeSheet { activeSheet = nil } }
+    }
+    var showAgentHubSheet: Bool {
+        get { if case .agentHub = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .agentHub } else if case .agentHub = activeSheet { activeSheet = nil } }
+    }
+    var showExportSheet: Bool {
+        get { if case .exportAudio = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .exportAudio } else if case .exportAudio = activeSheet { activeSheet = nil } }
+    }
+    var showImportRawSheet: Bool {
+        get { if case .importRaw = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .importRaw } else if case .importRaw = activeSheet { activeSheet = nil } }
+    }
+    var showMetadataSheet: Bool {
+        get { if case .metadata = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .metadata } else if case .metadata = activeSheet { activeSheet = nil } }
+    }
+    var showMacrosSheet: Bool {
+        get { if case .macros = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .macros } else if case .macros = activeSheet { activeSheet = nil } }
+    }
+    var showPreferencesSheet: Bool {
+        get { if case .preferences = activeSheet { return true }; return false }
+        set { if newValue { activeSheet = .preferences } else if case .preferences = activeSheet { activeSheet = nil } }
+    }
+
+    // Loudness Target & AI Provenance Ledger
+    var loudnessTargetPreset: LoudnessTargetPreset = .youtubeSpotify
+    var provenanceLog: [AIProvenanceEntry] = []
+
+    var hasOpenSheet: Bool { activeSheet != nil }
+
+    // Status, Info & Error Toast
     var statusMessage: String = "Ready"
+    var infoMessage: String? = nil
     var errorMessage: String? = nil
     var waveformCacheGeneration: Int = 0
+    @ObservationIgnored private var lastPlayedSelection: SelectionModel? = nil
 
-    // High-speed local peak/spectrogram cache (keyed by clip/version/cols)
-    private var peakCache: [String: [Float]] = [:]
-    private var specCache: [String: [Float]] = [:]
-    private var pollTimer: Timer?
-    private let decoder = JSONDecoder()
+    // Cached 2048-pt vDSP FFT resources (allocated ONCE, zero per-frame alloc, excluded from @Observable!)
+    @ObservationIgnored private let fftN = 2048
+    @ObservationIgnored private let fftLog2n: vDSP_Length = 11
+    @ObservationIgnored nonisolated(unsafe) private let fftSetup: FFTSetup?
+    @ObservationIgnored private let fftWindow: [Float]
+    @ObservationIgnored private var scratchScopeL: [Float] = Array(repeating: 0, count: 2048)
+    @ObservationIgnored private var scratchScopeR: [Float] = Array(repeating: 0, count: 2048)
+    @ObservationIgnored private var scratchWinL: [Float] = Array(repeating: 0, count: 2048)
+    @ObservationIgnored private var scratchWinR: [Float] = Array(repeating: 0, count: 2048)
+    @ObservationIgnored private var scratchRealL: [Float] = Array(repeating: 0, count: 1024)
+    @ObservationIgnored private var scratchImagL: [Float] = Array(repeating: 0, count: 1024)
+    @ObservationIgnored private var scratchRealR: [Float] = Array(repeating: 0, count: 1024)
+    @ObservationIgnored private var scratchImagR: [Float] = Array(repeating: 0, count: 1024)
+    @ObservationIgnored private var scratchMagL: [Float] = Array(repeating: 0, count: 1024)
+    @ObservationIgnored private var scratchMagR: [Float] = Array(repeating: 0, count: 1024)
+
+    @ObservationIgnored private var pollTimer: Timer?
+    @ObservationIgnored private var lastTickDate: Date = Date()
+    @ObservationIgnored private var masterHoldTimerL: Double = 0
+    @ObservationIgnored private var masterHoldTimerR: Double = 0
+    @ObservationIgnored private var lastSeekDispatchTime: TimeInterval = 0
+    @ObservationIgnored private let decoder = JSONDecoder()
+
+    init() {
+        let n = 2048
+        fftSetup = vDSP_create_fftsetup(11, FFTRadix(kFFTRadix2))
+        fftWindow = (0..<n).map { i in
+            0.5 * (1.0 - cos(2.0 * Float.pi * Float(i) / Float(n - 1)))
+        }
+    }
+
+    deinit {
+        if let setup = fftSetup {
+            vDSP_destroy_fftsetup(setup)
+        }
+    }
 
     // MARK: - Lifecycle
 
     func bootEngine() {
         guard !isEngineReady else { return }
 
-        // Resolve Audacity share/ directory (bundled inside .app OR upstream source tree)
         let resDir = resolveResourcesDirectory()
         let ok = resDir.withCString { au_engine_init($0) }
         if !ok {
@@ -103,13 +236,54 @@ final class StudioStore {
         }
 
         isEngineReady = true
+        loadUserPreferences()
+        loadProvenanceLedger()
         reloadCatalogs()
         refreshSnapshot()
+        localMCPServer.attach(store: self)
         startPollingTimer()
         statusMessage = "Ready  •  \(effects.count) effects & plugins loaded"
     }
 
+    func loadUserPreferences() {
+        if let dict: [String: String] = fetchJSON(au_prefs_get_json()) {
+            if let v = dict["/Studio/RecordOverdub"] {
+                recordOverdub = (v == "1" || v.lowercased() == "true")
+            }
+            if let v = dict["/Studio/RecordNewTrack"] {
+                recordNewTrack = (v == "1" || v.lowercased() == "true")
+            }
+        }
+    }
+
+    func saveUserPreferences(overdub: Bool, newTrack: Bool) {
+        recordOverdub = overdub
+        recordNewTrack = newTrack
+        let payload: [String: String] = [
+            "/Studio/RecordOverdub": overdub ? "1" : "0",
+            "/Studio/RecordNewTrack": newTrack ? "1" : "0"
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: payload),
+           let str = String(data: data, encoding: .utf8) {
+            _ = str.withCString { au_prefs_set_json($0) }
+        }
+    }
+
+    func formatTime(_ seconds: Double) -> String {
+        formatTimecode(
+            seconds,
+            format: timeFormat,
+            tempo: snapshot.tempo,
+            sampleRate: snapshot.sampleRate,
+            timeSigUpper: snapshot.timeSigUpper,
+            timeSigLower: snapshot.timeSigLower
+        )
+    }
+
     func shutdownEngine() {
+        localMCPServer.stop()
+        mcpClient.cancelAllJobs()
+        mcpClient.stopAudition()
         pollTimer?.invalidate()
         pollTimer = nil
         if isEngineReady {
@@ -123,7 +297,6 @@ final class StudioStore {
            FileManager.default.fileExists(atPath: bundleShare + "/nyquist-runtime") {
             return bundleShare
         }
-        // Fallback for `swift run` during development: resolve relative to repo root
         var dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         for _ in 0..<8 {
             let candidate = dir.appendingPathComponent("share").path
@@ -137,108 +310,310 @@ final class StudioStore {
 
     private func startPollingTimer() {
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        lastTickDate = Date()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.tickRealtimeState()
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        pollTimer = timer
     }
 
+    private func smoothMeterLevel(current: Float, incoming: Float, dt: Double, releaseDbPerSec: Float = 24.0) -> Float {
+        if incoming > -119.0 && incoming >= current {
+            return incoming
+        }
+        let decayed = current - releaseDbPerSec * Float(dt)
+        if incoming > -119.0 {
+            return max(incoming, decayed)
+        }
+        return max(-120.0, decayed)
+    }
+
+    /// Zero-allocation 60Hz telemetry poll using typed C ABI structs (`au_transport_poll_fast`, `au_meter_poll_fast`).
+    /// Only updates `self.telemetry`, keeping `StudioStore` completely quiet during playback!
     private func tickRealtimeState() {
         guard isEngineReady else { return }
+        let now = Date()
+        let dt = min(0.1, max(1.0 / 120.0, now.timeIntervalSince(lastTickDate)))
+        lastTickDate = now
+
         au_engine_pump_events()
 
-        if let t: TransportState = fetchJSON(au_transport_state_json()) {
-            let wasRec = transport.recording
-            transport = t
-            if wasRec && !t.recording {
-                refreshSnapshot()
+        // 1. Typed zero-allocation transport poll
+        var tSnap = AUTransportSnapshot()
+        if au_transport_poll_fast(&tSnap) {
+            let wasRec = telemetry.recording
+            if abs(telemetry.playhead - tSnap.playhead) > 1e-6 { telemetry.playhead = tSnap.playhead }
+            if telemetry.playing != tSnap.playing { telemetry.playing = tSnap.playing }
+            if telemetry.paused != tSnap.paused { telemetry.paused = tSnap.paused }
+            if telemetry.recording != tSnap.recording { telemetry.recording = tSnap.recording }
+            if telemetry.monitoring != tSnap.monitoring { telemetry.monitoring = tSnap.monitoring }
+            if telemetry.loopEnabled != tSnap.loop_enabled {
+                telemetry.loopEnabled = tSnap.loop_enabled
+                loopEnabled = tSnap.loop_enabled
+            }
+            if telemetry.loopStart != tSnap.loop_start { telemetry.loopStart = tSnap.loop_start }
+            if telemetry.loopEnd != tSnap.loop_end { telemetry.loopEnd = tSnap.loop_end }
+            if abs(telemetry.speed - tSnap.speed) > 1e-4 { telemetry.speed = tSnap.speed }
+            if abs(telemetry.sampleRate - tSnap.sample_rate) > 0.5 { telemetry.sampleRate = tSnap.sample_rate }
+
+            if wasRec && !tSnap.recording {
+                refreshSnapshot(invalidateWaveforms: true)
             }
         }
 
-        if let m: MeterSnapshot = fetchJSON(au_meter_poll_json()) {
-            meters = m
-            // Smooth peak hold decay (-18 dB/sec)
-            let decay: Float = 0.6
-            masterPeakHoldL = max(m.master.peakL, masterPeakHoldL - decay)
-            masterPeakHoldR = max(m.master.peakR, masterPeakHoldR - decay)
-            if m.master.clipped { masterClipped = true }
-        }
+        // 2. Typed lock-free meter poll (never takes apiMutex, zero heap allocation!)
+        var mSnap = AUMeterSnapshot()
+        if au_meter_poll_fast(&mSnap) {
+            let active = (telemetry.playing && !telemetry.paused) || telemetry.recording || telemetry.monitoring
+            let release: Float = active ? 24.0 : 48.0
 
-        // Read live master scope samples for real-time FFT + Phase Correlation
-        if transport.playing || transport.monitoring || transport.recording {
-            var bufL = [Float](repeating: 0, count: 1024)
-            var bufR = [Float](repeating: 0, count: 1024)
-            let got = bufL.withUnsafeMutableBufferPointer { pL in
-                bufR.withUnsafeMutableBufferPointer { pR in
-                    Int(au_meter_read_scope_samples(pL.baseAddress, pR.baseAddress, 1024))
+            var nextMaster = telemetry.masterMeter
+            let inMaster = mSnap.master
+            nextMaster.peakL = smoothMeterLevel(current: nextMaster.peakL, incoming: active ? inMaster.peak_l : -120, dt: dt, releaseDbPerSec: release)
+            nextMaster.peakR = smoothMeterLevel(current: nextMaster.peakR, incoming: active ? inMaster.peak_r : -120, dt: dt, releaseDbPerSec: release)
+            nextMaster.rmsL  = smoothMeterLevel(current: nextMaster.rmsL,  incoming: active ? inMaster.rms_l  : -120, dt: dt, releaseDbPerSec: release * 0.85)
+            nextMaster.rmsR  = smoothMeterLevel(current: nextMaster.rmsR,  incoming: active ? inMaster.rms_r  : -120, dt: dt, releaseDbPerSec: release * 0.85)
+            nextMaster.clipped = inMaster.clipped
+            if nextMaster != telemetry.masterMeter {
+                telemetry.masterMeter = nextMaster
+            }
+
+            // Master Peak Hold with 1.0s dwell (strict change guard prevents 60Hz idle redraw storm!)
+            if nextMaster.peakL > -119.5 && nextMaster.peakL >= telemetry.masterPeakHoldL {
+                if abs(telemetry.masterPeakHoldL - nextMaster.peakL) > 1e-3 {
+                    telemetry.masterPeakHoldL = nextMaster.peakL
+                }
+                masterHoldTimerL = 1.0
+            } else if masterHoldTimerL > 0 {
+                masterHoldTimerL = max(0, masterHoldTimerL - dt)
+            } else {
+                let decayed = max(nextMaster.peakL, telemetry.masterPeakHoldL - Float(dt) * 16.0)
+                if abs(telemetry.masterPeakHoldL - decayed) > 1e-3 {
+                    telemetry.masterPeakHoldL = decayed
                 }
             }
-            if got > 64 {
-                scopeLeft = Array(bufL.prefix(got))
-                scopeRight = Array(bufR.prefix(got))
-                computeLiveFftAndPhase(left: scopeLeft, right: scopeRight)
+
+            if nextMaster.peakR > -119.5 && nextMaster.peakR >= telemetry.masterPeakHoldR {
+                if abs(telemetry.masterPeakHoldR - nextMaster.peakR) > 1e-3 {
+                    telemetry.masterPeakHoldR = nextMaster.peakR
+                }
+                masterHoldTimerR = 1.0
+            } else if masterHoldTimerR > 0 {
+                masterHoldTimerR = max(0, masterHoldTimerR - dt)
+            } else {
+                let decayed = max(nextMaster.peakR, telemetry.masterPeakHoldR - Float(dt) * 16.0)
+                if abs(telemetry.masterPeakHoldR - decayed) > 1e-3 {
+                    telemetry.masterPeakHoldR = decayed
+                }
+            }
+            if inMaster.clipped && !telemetry.masterClipped {
+                telemetry.masterClipped = true
+            }
+
+            // Input meter
+            var nextInput = telemetry.inputMeter
+            nextInput.peakL = smoothMeterLevel(current: nextInput.peakL, incoming: mSnap.input.peak_l, dt: dt, releaseDbPerSec: release)
+            nextInput.peakR = smoothMeterLevel(current: nextInput.peakR, incoming: mSnap.input.peak_r, dt: dt, releaseDbPerSec: release)
+            nextInput.rmsL  = smoothMeterLevel(current: nextInput.rmsL,  incoming: mSnap.input.rms_l,  dt: dt, releaseDbPerSec: release)
+            nextInput.rmsR  = smoothMeterLevel(current: nextInput.rmsR,  incoming: mSnap.input.rms_r,  dt: dt, releaseDbPerSec: release)
+            nextInput.clipped = mSnap.input.clipped
+            if nextInput != telemetry.inputMeter {
+                telemetry.inputMeter = nextInput
+            }
+
+            // Per-track meters from fixed C array (zero dictionary churn when idle!)
+            let count = Int(min(Int32(AU_MAX_TRACK_METERS), max(0, mSnap.track_count)))
+            var incomingTracks: [Int64: AUChannelMeterData] = [:]
+            if count > 0 {
+                withUnsafePointer(to: &mSnap.tracks) { tuplePtr in
+                    tuplePtr.withMemoryRebound(to: AUTrackMeterData.self, capacity: Int(AU_MAX_TRACK_METERS)) { arr in
+                        for i in 0..<count {
+                            incomingTracks[arr[i].track_id] = arr[i].meter
+                        }
+                    }
+                }
+            }
+
+            if active || !telemetry.trackMeters.isEmpty {
+                var nextTracks = telemetry.trackMeters
+                var anyChanged = false
+                let allIds = Set(nextTracks.keys).union(incomingTracks.keys)
+                for tid in allIds {
+                    var cur = nextTracks[tid] ?? ChannelMeterReading()
+                    let old = cur
+                    if active, let inc = incomingTracks[tid] {
+                        cur.peakL = smoothMeterLevel(current: cur.peakL, incoming: inc.peak_l, dt: dt, releaseDbPerSec: release)
+                        cur.peakR = smoothMeterLevel(current: cur.peakR, incoming: inc.peak_r, dt: dt, releaseDbPerSec: release)
+                        cur.rmsL  = smoothMeterLevel(current: cur.rmsL,  incoming: inc.rms_l,  dt: dt, releaseDbPerSec: release * 0.85)
+                        cur.rmsR  = smoothMeterLevel(current: cur.rmsR,  incoming: inc.rms_r,  dt: dt, releaseDbPerSec: release * 0.85)
+                        cur.clipped = inc.clipped
+                    } else {
+                        cur.peakL = smoothMeterLevel(current: cur.peakL, incoming: -120, dt: dt, releaseDbPerSec: release)
+                        cur.peakR = smoothMeterLevel(current: cur.peakR, incoming: -120, dt: dt, releaseDbPerSec: release)
+                        cur.rmsL  = smoothMeterLevel(current: cur.rmsL,  incoming: -120, dt: dt, releaseDbPerSec: release)
+                        cur.rmsR  = smoothMeterLevel(current: cur.rmsR,  incoming: -120, dt: dt, releaseDbPerSec: release)
+                        cur.clipped = false
+                    }
+                    if cur != old {
+                        nextTracks[tid] = cur
+                        anyChanged = true
+                    }
+                }
+                if anyChanged {
+                    telemetry.trackMeters = nextTracks
+                }
+            }
+        }
+
+        // 2b. Poll ITU-R BS.1770-4 Loudness & 4x True Peak (always ingest when playing so Integrated LUFS never drops frames!)
+        let analysisVisible = showBottomDock && activeBottomTab == .analysis
+        let isAudioActive = (telemetry.playing && !telemetry.paused) || telemetry.monitoring || telemetry.recording
+        if isAudioActive || analysisVisible {
+            var loudSnap = AULoudnessSnapshot()
+            if au_loudness_poll_fast(&loudSnap) {
+                if abs(telemetry.lufsMomentary - loudSnap.momentary_lufs) > 0.05 { telemetry.lufsMomentary = loudSnap.momentary_lufs }
+                if abs(telemetry.lufsShortTerm - loudSnap.short_term_lufs) > 0.05 { telemetry.lufsShortTerm = loudSnap.short_term_lufs }
+                if abs(telemetry.lufsIntegrated - loudSnap.integrated_lufs) > 0.05 { telemetry.lufsIntegrated = loudSnap.integrated_lufs }
+                if abs(telemetry.lufsRange - loudSnap.loudness_range) > 0.05 { telemetry.lufsRange = loudSnap.loudness_range }
+                if abs(telemetry.truePeakL - loudSnap.true_peak_l) > 0.05 { telemetry.truePeakL = loudSnap.true_peak_l }
+                if abs(telemetry.truePeakR - loudSnap.true_peak_r) > 0.05 { telemetry.truePeakR = loudSnap.true_peak_r }
+                if abs(telemetry.truePeakMax - loudSnap.true_peak_max) > 0.05 { telemetry.truePeakMax = loudSnap.true_peak_max }
+                if telemetry.lufsHasSignal != loudSnap.has_signal { telemetry.lufsHasSignal = loudSnap.has_signal }
+            }
+        }
+
+        // 3. Only compute 2048-pt FFT RTA + Goniometer when the Analysis dock is actually visible!
+        guard analysisVisible else { return }
+
+        let activeAudio = (telemetry.playing && !telemetry.paused) || telemetry.monitoring || telemetry.recording
+        if activeAudio {
+            let got = scratchScopeL.withUnsafeMutableBufferPointer { pL in
+                scratchScopeR.withUnsafeMutableBufferPointer { pR in
+                    Int(au_meter_read_scope_samples(pL.baseAddress, pR.baseAddress, Int32(fftN)))
+                }
+            }
+            if got >= 256 {
+                let tailCount = min(512, got)
+                let startIdx = got - tailCount
+                telemetry.scopeLeft = Array(scratchScopeL[startIdx..<got])
+                telemetry.scopeRight = Array(scratchScopeR[startIdx..<got])
+                computeLiveFftAndPhase(frameCount: got, dt: dt)
             }
         } else {
-            // Smoothly decay spectrum bars to floor when stopped
-            for i in liveSpectrumDb.indices {
-                liveSpectrumDb[i] = max(-96, liveSpectrumDb[i] - 3.5)
+            let drop = Float(dt * 95.0)
+            var changed = false
+            var nextSpec = telemetry.liveSpectrumDb
+            for i in nextSpec.indices {
+                let v = max(-96, nextSpec[i] - drop)
+                if v != nextSpec[i] {
+                    nextSpec[i] = v
+                    changed = true
+                }
+            }
+            if changed { telemetry.liveSpectrumDb = nextSpec }
+
+            // Decay Goniometer & phase correlation cleanly back to idle silence when stopped!
+            if telemetry.scopeLeft.contains(where: { abs($0) > 1e-4 }) || telemetry.scopeRight.contains(where: { abs($0) > 1e-4 }) {
+                let atten = Float(max(0.0, 1.0 - dt * 10.0))
+                if atten <= 0.05 {
+                    telemetry.scopeLeft = Array(repeating: 0, count: 512)
+                    telemetry.scopeRight = Array(repeating: 0, count: 512)
+                } else {
+                    telemetry.scopeLeft = telemetry.scopeLeft.map { abs($0 * atten) < 1e-4 ? 0 : $0 * atten }
+                    telemetry.scopeRight = telemetry.scopeRight.map { abs($0 * atten) < 1e-4 ? 0 : $0 * atten }
+                }
+            }
+            if abs(telemetry.stereoCorrelation) > 1e-3 {
+                let nextCorr = telemetry.stereoCorrelation * Float(max(0.0, 1.0 - dt * 8.0))
+                telemetry.stereoCorrelation = abs(nextCorr) < 1e-3 ? 0.0 : nextCorr
             }
         }
     }
 
-    private func computeLiveFftAndPhase(left: [Float], right: [Float]) {
-        let n = min(left.count, right.count)
+    /// Calibrated 2048-point stereo power-sum RTA (`0.5 * (|FFT(L)|^2 + |FFT(R)|^2)`) + Phase Correlation.
+    /// Zero per-frame FFT setup allocations; anti-phase stereo signals never cancel out!
+    private func computeLiveFftAndPhase(frameCount: Int, dt: Double) {
+        guard let setup = fftSetup else { return }
+        let n = min(frameCount, fftN)
         guard n >= 256 else { return }
 
-        // Stereo phase correlation: sum(L*R) / sqrt(sum(L^2) * sum(R^2))
+        // Phase correlation on the most recent window (aligned stereo samples!)
         var dot: Float = 0, sqL: Float = 0, sqR: Float = 0
-        vDSP_dotpr(left, 1, right, 1, &dot, vDSP_Length(n))
-        vDSP_dotpr(left, 1, left, 1, &sqL, vDSP_Length(n))
-        vDSP_dotpr(right, 1, right, 1, &sqR, vDSP_Length(n))
-        let denom = sqrt(max(1e-12, sqL * sqR))
-        stereoCorrelation = max(-1, min(1, dot / denom))
-
-        // Fast 512-point vDSP FFT for live RTA spectrum bars
-        let fftN = 512
-        let log2n = vDSP_Length(9)
-        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return }
-        defer { vDSP_destroy_fftsetup(setup) }
-
-        var mono = [Float](repeating: 0, count: fftN)
-        for i in 0..<min(fftN, n) {
-            let win = 0.5 * (1.0 - cos(2.0 * Float.pi * Float(i) / Float(fftN - 1)))
-            mono[i] = 0.5 * (left[i] + right[i]) * win
-        }
-
-        var realp = [Float](repeating: 0, count: fftN / 2)
-        var imagp = [Float](repeating: 0, count: fftN / 2)
-        realp.withUnsafeMutableBufferPointer { rBuf in
-            imagp.withUnsafeMutableBufferPointer { iBuf in
-                var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
-                mono.withUnsafeBytes { raw in
-                    let typed = raw.bindMemory(to: DSPComplex.self)
-                    vDSP_ctoz(typed.baseAddress!, 2, &split, 1, vDSP_Length(fftN / 2))
-                }
-                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
-                var mags = [Float](repeating: 0, count: fftN / 2)
-                vDSP_zvmags(&split, 1, &mags, 1, vDSP_Length(fftN / 2))
-
-                let bars = 128
-                var out = [Float](repeating: -96, count: bars)
-                let scale = 1.0 / Float(fftN * fftN)
-                for b in 0..<bars {
-                    // Logarithmic bin mapping across 1..255
-                    let frac = Float(b) / Float(bars - 1)
-                    let bin = Int(pow(Float(fftN / 2 - 1), frac))
-                    let clamped = max(1, min(fftN / 2 - 1, bin))
-                    let p = max(1e-12, mags[clamped] * scale)
-                    let db = max(-96, min(0, 10.0 * log10(p) + 12.0))
-                    out[b] = max(db, liveSpectrumDb[b] - 2.5)
-                }
-                liveSpectrumDb = out
+        scratchScopeL.withUnsafeBufferPointer { pL in
+            scratchScopeR.withUnsafeBufferPointer { pR in
+                vDSP_dotpr(pL.baseAddress!, 1, pR.baseAddress!, 1, &dot, vDSP_Length(n))
+                vDSP_dotpr(pL.baseAddress!, 1, pL.baseAddress!, 1, &sqL, vDSP_Length(n))
+                vDSP_dotpr(pR.baseAddress!, 1, pR.baseAddress!, 1, &sqR, vDSP_Length(n))
             }
         }
+        let denom = sqrt(max(1e-12, sqL * sqR))
+        let corr = (sqL + sqR < 1e-9) ? 0.0 : max(-1.0, min(1.0, dot / denom))
+        telemetry.stereoCorrelation = corr
+
+        // Apply precomputed Hann window to both L and R channels (zero-padded if n < fftN)
+        let halfN = fftN / 2
+        for i in 0..<fftN {
+            if i < n {
+                let w = fftWindow[i]
+                scratchWinL[i] = scratchScopeL[i] * w
+                scratchWinR[i] = scratchScopeR[i] * w
+            } else {
+                scratchWinL[i] = 0
+                scratchWinR[i] = 0
+            }
+        }
+
+        // Run real FFT on L and R independently, then sum power (never L+R cancellation!)
+        let log2n = self.fftLog2n
+        let runChannelFFT = { (input: inout [Float], realp: inout [Float], imagp: inout [Float], mags: inout [Float]) in
+            realp.withUnsafeMutableBufferPointer { rBuf in
+                imagp.withUnsafeMutableBufferPointer { iBuf in
+                    var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+                    input.withUnsafeBytes { raw in
+                        let typed = raw.bindMemory(to: DSPComplex.self)
+                        vDSP_ctoz(typed.baseAddress!, 2, &split, 1, vDSP_Length(halfN))
+                    }
+                    vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(kFFTDirection_Forward))
+                    vDSP_zvmags(&split, 1, &mags, 1, vDSP_Length(halfN))
+                }
+            }
+        }
+
+        runChannelFFT(&scratchWinL, &scratchRealL, &scratchImagL, &scratchMagL)
+        runChannelFFT(&scratchWinR, &scratchRealR, &scratchImagR, &scratchMagR)
+
+        // Calibrated Hann window coherent gain scaling:
+        // vDSP_fft_zrip returns 2x DFT; coherent gain of Hann = N/2; full-scale sine yields 0 dBFS!
+        // Power for full-scale sine: |X|^2 = (N/2)^2 * 4 = N^2 -> scale = 1 / (N^2 * 0.25) = 4 / N^2 -> actually (2/N)^2 * 0.25 for vDSP factor 2 -> calibrated directly to 1 / (float(fftN * fftN) * 0.25)
+        let normScale: Float = 1.0 / (Float(fftN) * Float(fftN) * 0.25)
+        let bars = 128
+        let sr = max(8000.0, telemetry.sampleRate)
+        let fMin = 20.0
+        let fMax = min(20000.0, sr * 0.5)
+        let decay = Float(dt * 42.0)
+
+        var out = telemetry.liveSpectrumDb
+        for b in 0..<bars {
+            let u0 = Double(b) / Double(bars)
+            let u1 = Double(b + 1) / Double(bars)
+            let f0 = fMin * pow(fMax / fMin, u0)
+            let f1 = fMin * pow(fMax / fMin, u1)
+            let bin0 = max(1, min(halfN - 1, Int(floor(f0 * Double(fftN) / sr))))
+            let bin1 = max(bin0, min(halfN - 1, Int(ceil(f1 * Double(fftN) / sr))))
+
+            var peakPower: Float = 0.0
+            for k in bin0...bin1 {
+                // Average stereo power (L^2 + R^2) * 0.5 -> full-scale stereo or anti-phase sine reads 0 dBFS!
+                let p = 0.5 * (scratchMagL[k] + scratchMagR[k]) * normScale
+                if p > peakPower { peakPower = p }
+            }
+            let db = (peakPower > 1e-12) ? max(-96.0, min(0.0, 10.0 * log10(peakPower))) : -96.0
+            out[b] = max(db, out[b] - decay)
+        }
+        telemetry.liveSpectrumDb = out
     }
 
     // MARK: - JSON Helpers
@@ -248,12 +623,6 @@ final class StudioStore {
         defer { au_engine_free_string(ptr) }
         let data = Data(bytes: ptr, count: strlen(ptr))
         return try? decoder.decode(T.self, from: data)
-    }
-
-    private func fetchString(_ ptr: UnsafeMutablePointer<CChar>?) -> String {
-        guard let ptr else { return "" }
-        defer { au_engine_free_string(ptr) }
-        return String(cString: ptr)
     }
 
     func reloadCatalogs() {
@@ -266,18 +635,61 @@ final class StudioStore {
     func refreshSnapshot(invalidateWaveforms: Bool = false) {
         if let snap: ProjectSnapshot = fetchJSON(au_state_snapshot_json()) {
             snapshot = snap
-            if selectedTrackId == nil || !snap.tracks.contains(where: { $0.id == selectedTrackId }) {
-                selectedTrackId = snap.tracks.first(where: { $0.isWave })?.id
+            let waveTracks = snap.tracks.filter(\.isWave)
+            if selectedTrackId == nil || !waveTracks.contains(where: { $0.id == selectedTrackId }) {
+                selectedTrackId = waveTracks.first?.id
+            }
+            // Keep C++ TrackList selection in sync with SwiftUI selectedTrackId!
+            if let stId = selectedTrackId {
+                let hasAnySelectedWave = waveTracks.contains(where: { $0.selected })
+                if !hasAnySelectedWave {
+                    for tr in waveTracks {
+                        _ = au_track_set_selected(tr.id, tr.id == stId)
+                    }
+                    for i in snapshot.tracks.indices where snapshot.tracks[i].isWave {
+                        snapshot.tracks[i].selected = (snapshot.tracks[i].id == stId)
+                    }
+                }
             }
             if let stId = selectedTrackId,
                let tr = snap.tracks.first(where: { $0.id == stId }),
                (selectedClipId == nil || !(tr.clips ?? []).contains(where: { $0.id == selectedClipId })) {
                 selectedClipId = tr.clips?.first?.id
+            } else if selectedTrackId == nil {
+                selectedClipId = nil
             }
+            // Prune deleted track meters so telemetry dictionary never leaks dead track IDs
+            let liveWaveIds = Set(waveTracks.map(\.id))
+            if !telemetry.trackMeters.isEmpty {
+                let pruned = telemetry.trackMeters.filter { liveWaveIds.contains($0.key) }
+                if pruned.count != telemetry.trackMeters.count {
+                    telemetry.trackMeters = pruned
+                }
+            }
+            // Keep selectedRackSlotIndex in bounds
+            let activeRack = rackTargetMaster ? snap.masterRack : (selectedTrack?.rack ?? snap.masterRack)
+            if let si = selectedRackSlotIndex, si >= activeRack.slots.count {
+                selectedRackSlotIndex = activeRack.slots.isEmpty ? nil : activeRack.slots.count - 1
+            }
+            // Sync ALL transport snapshot fields immediately (playhead, playing/recording/monitoring/loop!)
+            var tSnap = AUTransportSnapshot()
+            if au_transport_poll_fast(&tSnap) {
+                telemetry.playhead = tSnap.playhead
+                telemetry.playing = tSnap.playing
+                telemetry.paused = tSnap.paused
+                telemetry.recording = tSnap.recording
+                telemetry.monitoring = tSnap.monitoring
+                telemetry.loopEnabled = tSnap.loop_enabled
+                telemetry.loopStart = tSnap.loop_start
+                telemetry.loopEnd = tSnap.loop_end
+                telemetry.speed = tSnap.speed
+                telemetry.sampleRate = tSnap.sample_rate
+                loopEnabled = tSnap.loop_enabled
+            }
+            NSApp.mainWindow?.isDocumentEdited = snap.dirty
         }
         if invalidateWaveforms {
-            peakCache.removeAll()
-            specCache.removeAll()
+            tileCache.invalidateAll()
             waveformCacheGeneration += 1
         }
     }
@@ -292,47 +704,77 @@ final class StudioStore {
         }
     }
 
-    // MARK: - Starter Multitrack Demo Session (Real AU3 Audio!)
+    // MARK: - Unsaved Changes Confirmation (P0.9 Data-Loss Protection)
+
+    func confirmDiscardUnsavedChangesIfNeeded(actionName: String) -> Bool {
+        guard snapshot.dirty && (!snapshot.tracks.isEmpty || !snapshot.path.isEmpty) else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Save changes before \(actionName)?"
+        alert.informativeText = "Your current session has unsaved changes. If you don't save, your edits will be lost."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Save…")
+        alert.addButton(withTitle: "Don't Save")
+        alert.addButton(withTitle: "Cancel")
+
+        let resp = alert.runModal()
+        switch resp {
+        case .alertFirstButtonReturn:
+            saveProject(saveAs: snapshot.path.isEmpty)
+            return !snapshot.dirty
+        case .alertSecondButtonReturn:
+            return true
+        default:
+            return false
+        }
+    }
+
+    func resetWorkspaceUIState() {
+        armedTrackIds.removeAll()
+        expandedAutomationTracks.removeAll()
+        expandedSpectralTracks.removeAll()
+        selectedRackSlotIndex = nil
+        lastPlayedSelection = nil
+        selectionAnchor = nil
+        loopEnabled = false
+        waveformViewStartFrac = 0.0
+        waveformViewEndFrac = 1.0
+        rackParamsGeneration &+= 1
+        requestScroll(toX: 0.0)
+    }
+
+    // MARK: - Starter Multitrack Demo Session
 
     func createStarterSession() {
+        guard confirmDiscardUnsavedChangesIfNeeded(actionName: "loading the demo session") else { return }
         _ = au_project_new(48000.0)
+        resetWorkspaceUIState()
         _ = au_project_set_tempo(120.0)
 
-        // Track 1: Warm Pad Chord Tone (stereo, with fade-in + volume envelope + Reverb rack slot!)
         let t1 = au_track_add_wave("Warm Pad", 2, 48000.0)
         _ = au_track_set_color(t1, 0)
-        selectOnlyWaveTrack(t1)
-        _ = au_effect_apply("builtin:Tone", 0.0, 8.0, -1, -1, "{\"Frequency\":220.0,\"Amplitude\":0.38}")
+        _ = au_effect_apply_targeted("builtin:Tone", t1, 0.0, 8.0, -1, -1, "{\"Frequency\":220.0,\"Amplitude\":0.38}")
         _ = au_rtfx_add(t1, "builtin:Reverb")
 
-        // Track 2: Harmonic Sweep Chirp (stereo, split into 2 clips with smooth crossfade!)
         let t2 = au_track_add_wave("Synth Lead", 2, 48000.0)
         _ = au_track_set_color(t2, 1)
-        selectOnlyWaveTrack(t2)
-        _ = au_effect_apply("builtin:Chirp", 1.0, 7.0, -1, -1, "{\"StartFreq\":330.0,\"EndFreq\":660.0,\"StartAmp\":0.32,\"EndAmp\":0.28}")
+        _ = au_effect_apply_targeted("builtin:Chirp", t2, 1.0, 7.0, -1, -1, "{\"StartFreq\":330.0,\"EndFreq\":660.0,\"StartAmp\":0.32,\"EndAmp\":0.28}")
         _ = au_clip_split_at(t2, 4.0)
         _ = au_track_set_pan(t2, -0.25)
 
-        // Track 3: Percussion / Texture Bed (stereo pink/white noise shaped with fades & pan)
         let t3 = au_track_add_wave("Texture Bed", 2, 48000.0)
         _ = au_track_set_color(t3, 2)
-        selectOnlyWaveTrack(t3)
-        _ = au_effect_apply("builtin:Noise", 0.5, 7.5, -1, -1, "{\"Type\":1,\"Amplitude\":0.16}")
+        _ = au_effect_apply_targeted("builtin:Noise", t3, 0.5, 7.5, -1, -1, "{\"Type\":1,\"Amplitude\":0.16}")
         _ = au_track_set_gain_db(t3, -6.0)
         _ = au_track_set_pan(t3, 0.25)
 
-        // Track 4: Markers / Labels track
         let lbl = au_track_add_label("Session Markers")
         _ = au_label_add(lbl, 0.0, 0.0, "Intro")
         _ = au_label_add(lbl, 2.0, 6.0, "Main Theme")
         _ = au_label_add(lbl, 6.0, 8.0, "Outro")
 
-        // Add Master Bus Limiter in Real-Time Effects Rack!
         _ = au_rtfx_add(-1, "builtin:Limiter")
-
         refreshSnapshot(invalidateWaveforms: true)
 
-        // Apply studio fades & automation curve on Track 1 clip
         if let tr1 = snapshot.tracks.first(where: { $0.id == t1 }), let c1 = tr1.clips?.first {
             _ = au_clip_apply_fade_in(t1, c1.id, 0.6, 1)
             _ = au_clip_apply_fade_out(t1, c1.id, 0.9, 2)
@@ -348,10 +790,27 @@ final class StudioStore {
         selectedTrackId = t1
         selectOnlyWaveTrack(t1)
         refreshSnapshot(invalidateWaveforms: true)
-        statusMessage = "Multitrack Demo Session Ready — Press Space to Play or Drag Audio Files In"
+        fitSessionToViewport()
+        statusMessage = "Multitrack Demo Session Ready — Press Space to Play"
     }
 
-    // MARK: - Workspace Presets
+    // MARK: - Mode Switching & Workspace Presets
+
+    func switchEditorMode(_ mode: EditorMode) {
+        editorMode = mode
+        if mode == .waveform {
+            // In Waveform & Spectral mode, collapse Mixer so Waveform + Spectrogram own the stage!
+            showSpectralDisplay = true
+            if showBottomDock && activeBottomTab == .mixer {
+                showBottomDock = false
+            }
+            waveformViewStartFrac = 0.0
+            waveformViewEndFrac = 1.0
+        } else {
+            showBottomDock = true
+            activeBottomTab = .mixer
+        }
+    }
 
     func applyWorkspace(_ preset: WorkspacePreset) {
         workspacePreset = preset
@@ -366,8 +825,7 @@ final class StudioStore {
             editorMode = .waveform
             showSidebar = true
             activeSidebarTab = .effects
-            showBottomDock = true
-            activeBottomTab = .analysis
+            showBottomDock = false
             showSpectralDisplay = true
         case .mastering:
             editorMode = .multitrack
@@ -399,15 +857,25 @@ final class StudioStore {
     }
 
     func setSelection(t0: Double, t1: Double, f0: Double = -1, f1: Double = -1) {
-        _ = au_selection_set(t0, t1, f0, f1)
-        snapshot.selection = SelectionModel(t0: min(t0, t1), t1: max(t0, t1), f0: f0, f1: f1)
+        let lo = max(0.0, min(t0, t1))
+        let hi = max(0.0, max(t0, t1))
+        _ = au_selection_set(lo, hi, f0, f1)
+        snapshot.selection = SelectionModel(t0: lo, t1: hi, f0: f0, f1: f1)
+        if loopEnabled && hi > lo + 0.02 {
+            _ = au_transport_set_loop(true, lo, hi)
+        }
     }
 
     func selectOnlyWaveTrack(_ id: Int64) {
+        // Never select a Label track as the active WaveTrack (avoids deselecting all wave tracks in C++!)
+        guard let target = snapshot.tracks.first(where: { $0.id == id && $0.isWave }) else { return }
         for tr in snapshot.tracks where tr.isWave {
             _ = au_track_set_selected(tr.id, tr.id == id)
         }
         selectedTrackId = id
+        if let clips = target.clips, !clips.contains(where: { $0.id == selectedClipId }) {
+            selectedClipId = clips.first?.id
+        }
         for i in snapshot.tracks.indices {
             if snapshot.tracks[i].isWave {
                 snapshot.tracks[i].selected = (snapshot.tracks[i].id == id)
@@ -415,20 +883,246 @@ final class StudioStore {
         }
     }
 
+    func selectAll() {
+        let dur: Double
+        if editorMode == .waveform, let tr = selectedTrack {
+            dur = trackEndTime(tr)
+        } else {
+            dur = snapshot.duration
+        }
+        guard dur > 0.001 else { return }
+        setSelection(t0: 0.0, t1: dur)
+        statusMessage = "Selected all (\(formatTime(dur)))"
+    }
+
+    func deselectAll() {
+        let ph = telemetry.playhead
+        setSelection(t0: ph, t1: ph)
+        statusMessage = "Cleared selection"
+    }
+
+    func findZeroCrossings() {
+        guard let tid = selectedTrackId else { return }
+        let sel = snapshot.selection
+        if sel.hasTimeRange {
+            let z0 = au_edit_find_zero_crossing(tid, sel.t0)
+            let z1 = au_edit_find_zero_crossing(tid, sel.t1)
+            setSelection(t0: min(z0, z1), t1: max(z0, z1), f0: sel.f0, f1: sel.f1)
+            statusMessage = "Snapped selection edges to zero crossings"
+        } else {
+            let z = au_edit_find_zero_crossing(tid, telemetry.playhead)
+            seek(to: z)
+            statusMessage = "Snapped playhead to zero crossing"
+        }
+    }
+
+    func jumpToStart() {
+        seek(to: 0.0)
+        requestScroll(toX: 0.0)
+    }
+
+    func jumpToEnd() {
+        let target = max(0.0, editorMode == .waveform ? activeTrackDuration : snapshot.duration)
+        seek(to: target)
+        if editorMode == .multitrack {
+            let endX = CGFloat(target) * pixelsPerSecond
+            requestScroll(toX: max(0, endX - lastViewportWidth * 0.85))
+        }
+    }
+
+    func nudgePlayhead(by deltaSec: Double, extendSelection: Bool) {
+        if extendSelection {
+            let sel = snapshot.selection
+            if sel.hasTimeRange {
+                let anchor: Double
+                if let a = selectionAnchor, (abs(a - sel.t0) < 1e-3 || abs(a - sel.t1) < 1e-3) {
+                    anchor = a
+                } else {
+                    anchor = deltaSec >= 0 ? sel.t0 : sel.t1
+                    selectionAnchor = anchor
+                }
+                let movingEdge = (abs(anchor - sel.t0) < 1e-3) ? sel.t1 : sel.t0
+                let nextEdge = max(0.0, movingEdge + deltaSec)
+                setSelection(t0: min(anchor, nextEdge), t1: max(anchor, nextEdge), f0: sel.f0, f1: sel.f1)
+                seek(to: nextEdge)
+            } else {
+                let anchor = telemetry.playhead
+                selectionAnchor = anchor
+                let next = max(0.0, anchor + deltaSec)
+                setSelection(t0: min(anchor, next), t1: max(anchor, next))
+                seek(to: next)
+            }
+        } else {
+            selectionAnchor = nil
+            let next = max(0.0, telemetry.playhead + deltaSec)
+            setSelection(t0: next, t1: next)
+            seek(to: next)
+        }
+    }
+
+    func requestScroll(toX x: CGFloat) {
+        requestedScrollX = max(0, x)
+        scrollRequestToken &+= 1
+    }
+
+    func setZoom(pixelsPerSecond targetPps: CGFloat, anchorViewportFrac: CGFloat? = nil) {
+        let clamped = max(0.05, min(24000.0, targetPps))
+        let factor = clamped / max(0.05, pixelsPerSecond)
+        zoom(by: factor, anchorViewportFrac: anchorViewportFrac)
+    }
+
+    func setWaveformZoom(span targetSpan: Double, anchorViewportFrac: CGFloat? = nil) {
+        let clamped = max(0.0005, min(1.0, targetSpan))
+        let curSpan = max(0.0005, waveformViewEndFrac - waveformViewStartFrac)
+        let factor = CGFloat(curSpan / clamped)
+        zoom(by: factor, anchorViewportFrac: anchorViewportFrac)
+    }
+
+    /// Anchored zoom for BOTH Multitrack and Waveform views (pinch, ⌘/⌥+scroll, +/-, Bottom Dock).
+    func zoom(by factor: CGFloat, anchorViewportFrac: CGFloat? = nil) {
+        guard factor.isFinite && factor > 1e-6 else { return }
+        if editorMode == .waveform {
+            let span = max(1e-5, waveformViewEndFrac - waveformViewStartFrac)
+            let nextSpan = max(0.0005, min(1.0, span / Double(factor)))
+            let anchorF: Double
+            if let f = anchorViewportFrac {
+                anchorF = max(0.0, min(1.0, Double(f)))
+            } else {
+                let dur = max(0.1, activeTrackDuration)
+                let phFrac = telemetry.playhead / dur
+                if phFrac >= waveformViewStartFrac && phFrac <= waveformViewEndFrac {
+                    anchorF = (phFrac - waveformViewStartFrac) / span
+                } else {
+                    anchorF = 0.5
+                }
+            }
+            let anchorWorld = waveformViewStartFrac + anchorF * span
+            var newStart = anchorWorld - anchorF * nextSpan
+            var newEnd = newStart + nextSpan
+            if newStart < 0.0 { newStart = 0.0; newEnd = nextSpan }
+            if newEnd > 1.0 { newEnd = 1.0; newStart = max(0.0, 1.0 - nextSpan) }
+            waveformViewStartFrac = newStart
+            waveformViewEndFrac = newEnd
+            return
+        }
+
+        let oldPps = max(0.05, pixelsPerSecond)
+        let newPps = max(0.05, min(24000.0, oldPps * factor))
+        guard abs(newPps - oldPps) > 1e-6 else { return }
+
+        let vpW = max(200.0, lastViewportWidth)
+        let anchorPx: CGFloat
+        let anchorTime: Double
+        if let f = anchorViewportFrac {
+            anchorPx = max(0, min(vpW, f * vpW))
+            anchorTime = Double((multitrackScrollOffset + anchorPx) / oldPps)
+        } else {
+            let phX = CGFloat(telemetry.playhead) * oldPps
+            if phX >= multitrackScrollOffset && phX <= multitrackScrollOffset + vpW {
+                anchorPx = phX - multitrackScrollOffset
+                anchorTime = telemetry.playhead
+            } else {
+                anchorPx = vpW * 0.5
+                anchorTime = Double((multitrackScrollOffset + anchorPx) / oldPps)
+            }
+        }
+
+        pixelsPerSecond = newPps
+        let nextScrollX = max(0, CGFloat(anchorTime) * newPps - anchorPx)
+        requestScroll(toX: nextScrollX)
+    }
+
+    func zoomToSelection() {
+        let sel = snapshot.selection
+        guard sel.hasTimeRange else {
+            fitSessionToViewport()
+            return
+        }
+        if editorMode == .waveform {
+            let dur = max(0.1, activeTrackDuration)
+            let pad = sel.duration * 0.08
+            let s = max(0.0, (sel.t0 - pad) / dur)
+            let e = min(1.0, (sel.t1 + pad) / dur)
+            waveformViewStartFrac = s
+            waveformViewEndFrac = max(s + 0.001, e)
+        } else {
+            let targetW = max(300.0, lastViewportWidth - 40.0)
+            let span = max(0.02, sel.duration * 1.12)
+            let nextPps = max(0.05, min(24000.0, targetW / CGFloat(span)))
+            pixelsPerSecond = nextPps
+            let padT = sel.duration * 0.06
+            requestScroll(toX: max(0, CGFloat(max(0, sel.t0 - padT)) * nextPps))
+        }
+    }
+
     // MARK: - Transport Controls
 
     func togglePlayPause() {
-        if transport.playing {
-            _ = au_transport_pause(!transport.paused)
-        } else if transport.recording {
+        let sel = snapshot.selection
+        if telemetry.playing {
+            if telemetry.paused {
+                // If the user made a new selection while paused, start playing the new selection!
+                if sel.hasTimeRange && sel != lastPlayedSelection {
+                    lastPlayedSelection = sel
+                    let ok = au_transport_play(sel.t0, sel.t1, loopEnabled)
+                    reportLastErrorIf(ok, successMsg: "Playing selection")
+                    return
+                }
+            }
+            _ = au_transport_pause(!telemetry.paused)
+        } else if telemetry.recording {
             stopTransport()
         } else {
-            let sel = snapshot.selection
-            let start = sel.hasTimeRange ? sel.t0 : transport.playhead
-            let end = sel.hasTimeRange ? sel.t1 : 0.0
+            let hasRange = sel.duration >= 0.05
+            // Honor explicit playhead scrub outside an old selection!
+            let playheadOutsideSel = hasRange && (telemetry.playhead < sel.t0 - 0.05 || telemetry.playhead > sel.t1 + 0.05)
+            let useRange = hasRange && !playheadOutsideSel
+            var start = useRange ? sel.t0 : telemetry.playhead
+            let end = useRange ? sel.t1 : 0.0
+            if !useRange && snapshot.duration > 0.1 && start >= snapshot.duration - 0.05 {
+                start = 0.0
+            }
+            lastPlayedSelection = useRange ? sel : nil
             let ok = au_transport_play(start, end, loopEnabled)
             reportLastErrorIf(ok, successMsg: "Playing")
         }
+    }
+
+    func pauseOrResume() {
+        if telemetry.playing {
+            _ = au_transport_pause(!telemetry.paused)
+        }
+    }
+
+    func setLoopEnabled(_ enabled: Bool) {
+        loopEnabled = enabled
+        let sel = snapshot.selection
+        let t0: Double
+        let t1: Double
+        if sel.duration >= 0.05 {
+            t0 = sel.t0
+            t1 = sel.t1
+        } else if enabled {
+            t0 = 0.0
+            t1 = snapshot.duration
+        } else {
+            t0 = 0.0
+            t1 = 0.0
+        }
+        _ = au_transport_set_loop(enabled, t0, t1)
+        telemetry.loopEnabled = enabled
+        telemetry.loopStart = t0
+        telemetry.loopEnd = t1
+    }
+
+    func fitSessionToViewport() {
+        let dur = max(0.25, snapshot.duration)
+        let targetW = max(500.0, lastViewportWidth - 48.0)
+        // Allow fractional px/s down to 0.05 (multi-hour) and up to 4000 px/s (short SFX clips!)
+        pixelsPerSecond = max(0.05, min(4000.0, targetW / CGFloat(dur)))
+        requestScroll(toX: 0.0)
+        waveformViewStartFrac = 0.0
+        waveformViewEndFrac = 1.0
     }
 
     func stopTransport() {
@@ -437,45 +1131,63 @@ final class StudioStore {
         refreshSnapshot()
     }
 
-    func seek(to seconds: Double) {
+    /// Seek with optional drag coalescing so dragging the ruler never stalls PortAudio with 50ms SeekStream waits!
+    func seek(to seconds: Double, coalesced: Bool = false) {
+        guard !telemetry.recording else { return }
         let clamped = max(0.0, seconds)
-        transport.playhead = clamped
+        telemetry.playhead = clamped
+        if coalesced && telemetry.playing {
+            let now = CACurrentMediaTime()
+            if now - lastSeekDispatchTime < 0.06 {
+                return
+            }
+            lastSeekDispatchTime = now
+        }
         _ = au_transport_seek(clamped)
     }
 
     func toggleRecord() {
-        if transport.recording {
+        if telemetry.recording {
             stopTransport()
             refreshSnapshot(invalidateWaveforms: true)
         } else {
-            let ok = au_transport_record(transport.playhead, recordOverdub, recordNewTrack, 2)
+            // Respect recordNewTrack preference BEFORE armed/selected track!
+            let armedTarget: Int64 = recordNewTrack ? -1 : (armedTrackIds.first ?? (selectedTrackId ?? -1))
+            let channels = max(1, min(2, deviceConfig.recordChannels))
+            let ok = au_transport_record_targeted(telemetry.playhead, recordOverdub, recordNewTrack, Int32(channels), armedTarget)
             reportLastErrorIf(ok, successMsg: "Recording…")
             refreshSnapshot()
         }
     }
 
     func toggleMonitoring() {
-        if transport.monitoring {
-            _ = au_transport_stop_monitoring()
+        if telemetry.monitoring {
+            reportLastErrorIf(au_transport_stop_monitoring(), successMsg: "Input monitoring stopped")
         } else {
-            _ = au_transport_start_monitoring()
+            reportLastErrorIf(au_transport_start_monitoring(), successMsg: "Input monitoring active")
         }
     }
 
     func setPlaybackSpeed(_ speed: Double) {
-        _ = au_transport_set_speed(speed)
-        transport.speed = speed
+        let clamped = max(0.25, min(3.0, speed))
+        _ = au_transport_set_speed(clamped)
+        telemetry.speed = clamped
     }
 
     // MARK: - Project & File Operations
 
     func newProject(sampleRate: Double = 48000.0) {
+        guard confirmDiscardUnsavedChangesIfNeeded(actionName: "creating a new session") else { return }
         let ok = au_project_new(sampleRate)
         reportLastErrorIf(ok, successMsg: "Created New Project (\(Int(sampleRate)) Hz)")
+        if ok {
+            resetWorkspaceUIState()
+        }
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func openProjectPanel() {
+        guard confirmDiscardUnsavedChangesIfNeeded(actionName: "opening another project") else { return }
         let panel = NSOpenPanel()
         panel.title = "Open Audacity Project"
         panel.allowedContentTypes = [UTType(filenameExtension: "aup3") ?? .data, UTType(filenameExtension: "aup4") ?? .data]
@@ -483,7 +1195,11 @@ final class StudioStore {
         if panel.runModal() == .OK, let url = panel.url {
             let ok = url.path.withCString { au_project_open($0) }
             reportLastErrorIf(ok, successMsg: "Opened \(url.lastPathComponent)")
-            refreshSnapshot(invalidateWaveforms: true)
+            if ok {
+                resetWorkspaceUIState()
+                refreshSnapshot(invalidateWaveforms: true)
+                fitSessionToViewport()
+            }
         }
     }
 
@@ -496,7 +1212,8 @@ final class StudioStore {
         }
         let panel = NSSavePanel()
         panel.title = "Save Audacity Project"
-        panel.nameFieldStringValue = "Session.aup3"
+        let baseName = snapshot.path.isEmpty ? "Session" : snapshot.projectName
+        panel.nameFieldStringValue = "\(baseName).aup3"
         panel.allowedContentTypes = [UTType(filenameExtension: "aup3") ?? .data]
         if panel.runModal() == .OK, let url = panel.url {
             let ok = url.path.withCString { au_project_save_as($0) }
@@ -518,12 +1235,16 @@ final class StudioStore {
     }
 
     func importAudioURL(_ url: URL, targetTrackId: Int64 = -1, insertTime: Double = 0.0) {
+        let wasEmpty = snapshot.tracks.isEmpty
         if !mediaPool.contains(where: { $0.url == url }) {
             mediaPool.append(MediaPoolItem(url: url))
         }
         let ok = url.path.withCString { au_import_file($0, targetTrackId, insertTime) }
         reportLastErrorIf(ok, successMsg: "Imported \(url.lastPathComponent)")
         refreshSnapshot(invalidateWaveforms: true)
+        if ok && wasEmpty {
+            fitSessionToViewport()
+        }
     }
 
     func importLabelsPanel() {
@@ -554,31 +1275,37 @@ final class StudioStore {
         let count = snapshot.tracks.filter(\.isWave).count + 1
         let name = channels == 1 ? "Mono Track \(count)" : "Audio Track \(count)"
         let id = name.withCString { au_track_add_wave($0, Int32(channels), snapshot.sampleRate) }
-        if id >= 0 {
-            selectedTrackId = id
-            statusMessage = "Added \(name)"
-        }
+        reportLastErrorIf(id >= 0, successMsg: "Added \(name)")
         refreshSnapshot()
+        if id >= 0 {
+            selectOnlyWaveTrack(id)
+        }
     }
 
     func addLabelTrack() {
         let id = "Markers".withCString { au_track_add_label($0) }
-        if id >= 0 { statusMessage = "Added Marker Track" }
+        reportLastErrorIf(id >= 0, successMsg: "Added Marker Track")
         refreshSnapshot()
     }
 
     func deleteTrack(_ id: Int64) {
-        _ = au_track_delete(id)
+        armedTrackIds.remove(id)
+        reportLastErrorIf(au_track_delete(id), successMsg: "Deleted track")
         refreshSnapshot()
     }
 
     func duplicateTrack(_ id: Int64) {
-        _ = au_track_duplicate(id)
+        let newId = au_track_duplicate(id)
+        reportLastErrorIf(newId >= 0, successMsg: "Duplicated track")
         refreshSnapshot(invalidateWaveforms: true)
+        if newId >= 0 { selectOnlyWaveTrack(newId) }
     }
 
     func renameTrack(_ id: Int64, name: String) {
-        _ = name.withCString { au_track_rename(id, $0) }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let ok = trimmed.withCString { au_track_rename(id, $0) }
+        reportLastErrorIf(ok)
         refreshSnapshot()
     }
 
@@ -587,37 +1314,54 @@ final class StudioStore {
         refreshSnapshot()
     }
 
+    func markSnapshotDirty() {
+        if !snapshot.dirty {
+            snapshot.dirty = true
+            NSApp.mainWindow?.isDocumentEdited = true
+        }
+    }
+
     func setTrackGainDb(_ id: Int64, gainDb: Float) {
-        _ = au_track_set_gain_db(id, gainDb)
-        if let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) {
-            snapshot.tracks[idx].gainDb = gainDb
+        if au_track_set_gain_db(id, gainDb) {
+            if let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) {
+                snapshot.tracks[idx].gainDb = gainDb
+            }
+            markSnapshotDirty()
         }
     }
 
     func setTrackPan(_ id: Int64, pan: Float) {
-        _ = au_track_set_pan(id, pan)
-        if let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) {
-            snapshot.tracks[idx].pan = pan
+        if au_track_set_pan(id, pan) {
+            if let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) {
+                snapshot.tracks[idx].pan = pan
+            }
+            markSnapshotDirty()
         }
     }
 
     func toggleMute(_ id: Int64) {
         guard let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) else { return }
         let next = !(snapshot.tracks[idx].mute ?? false)
-        _ = au_track_set_mute(id, next)
-        snapshot.tracks[idx].mute = next
+        if au_track_set_mute(id, next) {
+            snapshot.tracks[idx].mute = next
+            markSnapshotDirty()
+        }
     }
 
     func toggleSolo(_ id: Int64) {
         guard let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) else { return }
         let next = !(snapshot.tracks[idx].solo ?? false)
-        _ = au_track_set_solo(id, next)
-        snapshot.tracks[idx].solo = next
+        if au_track_set_solo(id, next) {
+            snapshot.tracks[idx].solo = next
+            markSnapshotDirty()
+        }
     }
 
     func setMasterGainDb(_ db: Float) {
-        _ = au_master_set_gain_db(db)
-        snapshot.masterGainDb = db
+        if au_master_set_gain_db(db) {
+            snapshot.masterGainDb = db
+            markSnapshotDirty()
+        }
     }
 
     func mixToMono(_ id: Int64) {
@@ -650,17 +1394,17 @@ final class StudioStore {
     }
 
     func trimClipLeft(trackId: Int64, clipId: Int64, newStart: Double) {
-        _ = au_clip_trim_left(trackId, clipId, newStart)
+        reportLastErrorIf(au_clip_trim_left(trackId, clipId, newStart))
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func trimClipRight(trackId: Int64, clipId: Int64, newEnd: Double) {
-        _ = au_clip_trim_right(trackId, clipId, newEnd)
+        reportLastErrorIf(au_clip_trim_right(trackId, clipId, newEnd))
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func slipClip(trackId: Int64, clipId: Int64, deltaSeconds: Double) {
-        _ = au_clip_slip(trackId, clipId, deltaSeconds)
+        reportLastErrorIf(au_clip_slip(trackId, clipId, deltaSeconds))
         refreshSnapshot(invalidateWaveforms: true)
     }
 
@@ -684,37 +1428,37 @@ final class StudioStore {
     }
 
     func deleteClip(trackId: Int64, clipId: Int64, ripple: Bool) {
-        _ = au_clip_delete(trackId, clipId, ripple)
+        reportLastErrorIf(au_clip_delete(trackId, clipId, ripple), successMsg: ripple ? "Ripple Deleted Clip" : "Deleted Clip")
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func duplicateClip(trackId: Int64, clipId: Int64) {
-        _ = au_clip_duplicate(trackId, clipId, -1)
+        reportLastErrorIf(au_clip_duplicate(trackId, clipId, -1) >= 0, successMsg: "Duplicated Clip")
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func setClipStretch(trackId: Int64, clipId: Int64, ratio: Double) {
-        _ = au_clip_set_stretch_ratio(trackId, clipId, ratio)
+        reportLastErrorIf(au_clip_set_stretch_ratio(trackId, clipId, ratio))
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func setClipPitch(trackId: Int64, clipId: Int64, cents: Int) {
-        _ = au_clip_set_pitch_cents(trackId, clipId, Int32(cents))
+        reportLastErrorIf(au_clip_set_pitch_cents(trackId, clipId, Int32(cents)))
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func setClipGainDb(trackId: Int64, clipId: Int64, db: Float) {
-        _ = au_clip_set_gain_db(trackId, clipId, db)
+        reportLastErrorIf(au_clip_set_gain_db(trackId, clipId, db))
         refreshSnapshot()
     }
 
     func applyClipFadeIn(trackId: Int64, clipId: Int64, duration: Double, curve: Int = 1) {
-        _ = au_clip_apply_fade_in(trackId, clipId, duration, Int32(curve))
+        reportLastErrorIf(au_clip_apply_fade_in(trackId, clipId, duration, Int32(curve)))
         refreshSnapshot()
     }
 
     func applyClipFadeOut(trackId: Int64, clipId: Int64, duration: Double, curve: Int = 1) {
-        _ = au_clip_apply_fade_out(trackId, clipId, duration, Int32(curve))
+        reportLastErrorIf(au_clip_apply_fade_out(trackId, clipId, duration, Int32(curve)))
         refreshSnapshot()
     }
 
@@ -725,14 +1469,13 @@ final class StudioStore {
         if sel.hasTimeRange {
             ok = au_clip_crossfade(tid, sel.t0, sel.t1, equalPower)
         } else {
-            // Auto-crossfade around playhead (+/- 0.25s)
-            ok = au_clip_crossfade(tid, max(0, transport.playhead - 0.25), transport.playhead + 0.25, equalPower)
+            ok = au_clip_crossfade(tid, max(0, telemetry.playhead - 0.25), telemetry.playhead + 0.25, equalPower)
         }
         reportLastErrorIf(ok, successMsg: equalPower ? "Applied Equal-Power Crossfade" : "Applied Linear Crossfade")
         refreshSnapshot(invalidateWaveforms: true)
     }
 
-    // MARK: - Range Editing & Automation & Markers & History
+    // MARK: - Range Editing, Automation, Markers & History
 
     func cutSelection(splitCut: Bool = false) {
         let sel = snapshot.selection
@@ -748,7 +1491,14 @@ final class StudioStore {
     }
 
     func pasteAtPlayhead() {
-        reportLastErrorIf(au_edit_paste(transport.playhead), successMsg: "Pasted audio")
+        let sel = snapshot.selection
+        let ok: Bool
+        if sel.hasTimeRange {
+            ok = au_edit_paste_replacing(sel.t0, sel.t1)
+        } else {
+            ok = au_edit_paste_replacing(telemetry.playhead, telemetry.playhead)
+        }
+        reportLastErrorIf(ok, successMsg: "Pasted audio")
         refreshSnapshot(invalidateWaveforms: true)
     }
 
@@ -757,6 +1507,14 @@ final class StudioStore {
         guard sel.hasTimeRange else { return }
         reportLastErrorIf(au_edit_delete(sel.t0, sel.t1, ripple), successMsg: ripple ? "Ripple Deleted" : "Split Deleted")
         refreshSnapshot(invalidateWaveforms: true)
+    }
+
+    func deleteSelectionOrSelectedClip(ripple: Bool) {
+        if snapshot.selection.hasTimeRange {
+            deleteSelection(ripple: ripple)
+        } else if editorMode == .multitrack, let tid = selectedTrackId, let cid = selectedClipId {
+            deleteClip(trackId: tid, clipId: cid, ripple: ripple)
+        }
     }
 
     func silenceSelection() {
@@ -774,24 +1532,29 @@ final class StudioStore {
     }
 
     func setEnvelopePoint(trackId: Int64, clipId: Int64, time: Double, gain: Double) {
-        _ = au_envelope_set_point(trackId, clipId, time, gain)
+        reportLastErrorIf(au_envelope_set_point(trackId, clipId, time, gain))
+        refreshSnapshot()
+    }
+
+    func moveEnvelopePoint(trackId: Int64, clipId: Int64, index: Int, time: Double, gain: Double) {
+        reportLastErrorIf(au_envelope_move_point(trackId, clipId, Int32(index), time, gain))
         refreshSnapshot()
     }
 
     func removeEnvelopePoint(trackId: Int64, clipId: Int64, index: Int) {
-        _ = au_envelope_remove_point(trackId, clipId, Int32(index))
+        reportLastErrorIf(au_envelope_remove_point(trackId, clipId, Int32(index)))
         refreshSnapshot()
     }
 
     func clearEnvelope(trackId: Int64, clipId: Int64) {
-        _ = au_envelope_clear(trackId, clipId)
+        reportLastErrorIf(au_envelope_clear(trackId, clipId))
         refreshSnapshot()
     }
 
     func addMarker(title: String = "Marker") {
         let sel = snapshot.selection
-        let t0 = sel.hasTimeRange ? sel.t0 : transport.playhead
-        let t1 = sel.hasTimeRange ? sel.t1 : transport.playhead
+        let t0 = sel.hasTimeRange ? sel.t0 : telemetry.playhead
+        let t1 = sel.hasTimeRange ? sel.t1 : telemetry.playhead
         let lblTrackId = snapshot.tracks.first(where: { $0.isLabel })?.id ?? -1
         let id = title.withCString { au_label_add(lblTrackId, t0, t1, $0) }
         reportLastErrorIf(id >= 0, successMsg: "Added marker '\(title)'")
@@ -799,52 +1562,75 @@ final class StudioStore {
     }
 
     func updateMarker(trackId: Int64, labelId: Int64, t0: Double, t1: Double, title: String) {
-        _ = title.withCString { au_label_update(trackId, labelId, t0, t1, $0) }
+        let ok = title.withCString { au_label_update(trackId, labelId, t0, t1, $0) }
+        reportLastErrorIf(ok, successMsg: "Updated marker '\(title)'")
         refreshSnapshot()
     }
 
     func deleteMarker(trackId: Int64, labelId: Int64) {
-        _ = au_label_delete(trackId, labelId)
+        reportLastErrorIf(au_label_delete(trackId, labelId), successMsg: "Deleted marker")
         refreshSnapshot()
     }
 
     func undo() {
         reportLastErrorIf(au_history_undo(), successMsg: "Undo")
+        rackParamsGeneration &+= 1
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func redo() {
         reportLastErrorIf(au_history_redo(), successMsg: "Redo")
+        rackParamsGeneration &+= 1
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func jumpToHistory(_ index: Int) {
-        _ = au_history_jump_to(Int32(index))
+        reportLastErrorIf(au_history_jump_to(Int32(index)), successMsg: "Jumped to history state")
+        rackParamsGeneration &+= 1
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     // MARK: - Effects, Realtime Effects Rack, Noise Reduction & Nyquist
 
     func openEffectEditor(_ pluginId: String, trackId: Int64? = nil, slotIndex: Int? = nil) {
-        activeEffectSheet = ActiveEffectSheet(pluginId: pluginId, trackId: trackId, slotIndex: slotIndex)
+        activeSheet = .effect(ActiveEffectSheet(pluginId: pluginId, trackId: trackId, slotIndex: slotIndex))
     }
 
     func applyEffect(pluginId: String, paramsJson: String? = nil) -> Bool {
         let sel = snapshot.selection
-        let t0 = sel.hasTimeRange ? sel.t0 : 0.0
-        let t1 = sel.hasTimeRange ? sel.t1 : 0.0
+        let isGenerator = (effects.first(where: { $0.id == pluginId })?.effectType == 1)
+        let t0 = sel.hasTimeRange ? sel.t0 : (isGenerator ? telemetry.playhead : 0.0)
+        let t1 = sel.hasTimeRange ? sel.t1 : (isGenerator ? telemetry.playhead : 0.0)
         let f0 = sel.hasSpectralRange ? sel.f0 : -1.0
         let f1 = sel.hasSpectralRange ? sel.f1 : -1.0
+        return applyEffectTargeted(pluginId: pluginId, trackId: -1, t0: t0, t1: t1, f0: f0, f1: f1, paramsJson: paramsJson)
+    }
+
+    func applyEffectTargeted(
+        pluginId: String,
+        trackId: Int64,
+        t0: Double,
+        t1: Double,
+        f0: Double = -1.0,
+        f1: Double = -1.0,
+        paramsJson: String? = nil
+    ) -> Bool {
         let ok = pluginId.withCString { pid in
             if let pj = paramsJson {
-                return pj.withCString { au_effect_apply(pid, t0, t1, f0, f1, $0) }
+                return pj.withCString { au_effect_apply_targeted(pid, trackId, t0, t1, f0, f1, $0) }
             }
-            return au_effect_apply(pid, t0, t1, f0, f1, nil)
+            return au_effect_apply_targeted(pid, trackId, t0, t1, f0, f1, nil)
         }
         if ok {
             lastAppliedEffectId = pluginId
             let ename = effects.first(where: { $0.id == pluginId })?.name ?? pluginId
             statusMessage = "Applied \(ename)"
+            if let msgPtr = au_effect_last_message() {
+                let msg = String(cString: msgPtr).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !msg.isEmpty {
+                    infoMessage = "\(ename): \(msg)"
+                }
+            }
         } else {
             reportLastErrorIf(false)
         }
@@ -871,26 +1657,50 @@ final class StudioStore {
     func addRealtimeEffect(trackId: Int64, pluginId: String) {
         let slot = pluginId.withCString { au_rtfx_add(trackId, $0) }
         reportLastErrorIf(slot >= 0, successMsg: "Added FX to \(trackId < 0 ? "Master Bus" : "Track")")
+        if slot >= 0 {
+            selectedRackSlotIndex = Int(slot)
+        }
         refreshSnapshot()
     }
 
     func removeRealtimeEffect(trackId: Int64, slotIndex: Int) {
-        _ = au_rtfx_remove(trackId, Int32(slotIndex))
+        let ok = au_rtfx_remove(trackId, Int32(slotIndex))
+        reportLastErrorIf(ok, successMsg: "Removed FX slot")
+        if ok {
+            if let sel = selectedRackSlotIndex {
+                if sel == slotIndex { selectedRackSlotIndex = nil }
+                else if sel > slotIndex { selectedRackSlotIndex = sel - 1 }
+            }
+            rackParamsGeneration &+= 1
+        }
         refreshSnapshot()
     }
 
     func moveRealtimeEffect(trackId: Int64, from: Int, to: Int) {
-        _ = au_rtfx_move(trackId, Int32(from), Int32(to))
+        let ok = au_rtfx_move(trackId, Int32(from), Int32(to))
+        reportLastErrorIf(ok)
+        if ok {
+            if let sel = selectedRackSlotIndex {
+                if sel == from {
+                    selectedRackSlotIndex = to
+                } else if from < sel && to >= sel {
+                    selectedRackSlotIndex = sel - 1
+                } else if from > sel && to <= sel {
+                    selectedRackSlotIndex = sel + 1
+                }
+            }
+            rackParamsGeneration &+= 1
+        }
         refreshSnapshot()
     }
 
     func toggleRealtimeSlotActive(trackId: Int64, slotIndex: Int, active: Bool) {
-        _ = au_rtfx_set_slot_active(trackId, Int32(slotIndex), active)
+        reportLastErrorIf(au_rtfx_set_slot_active(trackId, Int32(slotIndex), active))
         refreshSnapshot()
     }
 
     func toggleRealtimeRackActive(trackId: Int64, active: Bool) {
-        _ = au_rtfx_set_rack_active(trackId, active)
+        reportLastErrorIf(au_rtfx_set_rack_active(trackId, active))
         refreshSnapshot()
     }
 
@@ -911,15 +1721,32 @@ final class StudioStore {
         }
     }
 
-    func loadEffectPreset(pluginId: String, preset: String) {
-        _ = pluginId.withCString { pid in
-            preset.withCString { au_effect_load_preset(pid, $0) }
+    func flushRealtimeParams(trackId: Int64, slotIndex: Int) {
+        if au_rtfx_flush_params(trackId, Int32(slotIndex)) {
+            markSnapshotDirty()
         }
     }
 
-    func saveEffectPreset(pluginId: String, preset: String) {
-        _ = pluginId.withCString { pid in
-            preset.withCString { au_effect_save_preset(pid, $0) }
+    func loadEffectPreset(pluginId: String, preset: String, trackId: Int64? = nil, slotIndex: Int? = nil) {
+        if let tid = trackId, let si = slotIndex {
+            if preset.withCString({ au_rtfx_load_preset(tid, Int32(si), $0) }) {
+                rackParamsGeneration &+= 1
+                markSnapshotDirty()
+            }
+        } else {
+            _ = pluginId.withCString { pid in
+                preset.withCString { au_effect_load_preset(pid, $0) }
+            }
+        }
+    }
+
+    func saveEffectPreset(pluginId: String, preset: String, trackId: Int64? = nil, slotIndex: Int? = nil) {
+        if let tid = trackId, let si = slotIndex {
+            _ = preset.withCString { au_rtfx_save_preset(tid, Int32(si), $0) }
+        } else {
+            _ = pluginId.withCString { pid in
+                preset.withCString { au_effect_save_preset(pid, $0) }
+            }
         }
     }
 
@@ -939,47 +1766,290 @@ final class StudioStore {
         refreshSnapshot()
     }
 
-    // MARK: - High-Speed Waveform & Spectrogram Buffers for Metal GPU
+    // MARK: - ITU-R BS.1770-4 Loudness & 4x True Peak Analysis + Normalization
 
-    func fetchWaveformPeaks(trackId: Int64, clip: ClipModel, channel: Int, columns: Int) -> [Float] {
-        let cols = max(16, min(2048, columns))
-        let key = "\(trackId)_\(clip.id)_\(clip.version)_\(channel)_\(cols)_\(Int(clip.start * 100))_\(Int(clip.end * 100))"
-        if let cached = peakCache[key] { return cached }
-
-        var buf = [Float](repeating: 0, count: cols * 3)
-        let ok = buf.withUnsafeMutableBufferPointer { ptr in
-            au_waveform_get_peaks(trackId, clip.id, Int32(channel), clip.start, clip.end, Int32(cols), ptr.baseAddress)
-        }
-        if ok {
-            if peakCache.count > 256 { peakCache.removeAll() }
-            peakCache[key] = buf
-        }
-        return buf
+    func resetLiveLoudness() {
+        au_loudness_reset()
+        telemetry.lufsMomentary = -70
+        telemetry.lufsShortTerm = -70
+        telemetry.lufsIntegrated = -70
+        telemetry.lufsRange = 0
+        telemetry.truePeakL = -120
+        telemetry.truePeakR = -120
+        telemetry.truePeakMax = -120
+        telemetry.lufsHasSignal = false
     }
 
-    func fetchSpectrogramMatrix(trackId: Int64, clip: ClipModel?, t0: Double, t1: Double, width: Int, height: Int) -> [Float] {
-        let w = max(32, min(1024, width))
-        let h = max(32, min(512, height))
-        let cid = clip?.id ?? -1
-        let ver = clip?.version ?? Int64(waveformCacheGeneration)
-        let key = "sp_\(trackId)_\(cid)_\(ver)_\(w)x\(h)_\(spectrogramFftSize)_\(spectrogramScaleMode)_\(Int(t0 * 100))_\(Int(t1 * 100))"
-        if let cached = specCache[key] { return cached }
+    func analyzeLoudness(useSelection: Bool = true, selectedTracksOnly: Bool = false) -> LoudnessAnalysisResult? {
+        let sel = snapshot.selection
+        let t0 = (useSelection && sel.hasTimeRange) ? sel.t0 : 0.0
+        let t1 = (useSelection && sel.hasTimeRange) ? sel.t1 : 0.0
+        guard let raw = au_analyze_loudness_json(t0, t1, selectedTracksOnly) else { return nil }
+        let str = String(cString: raw)
+        au_engine_free_string(raw)
+        guard let data = str.data(using: .utf8) else { return nil }
+        return try? decoder.decode(LoudnessAnalysisResult.self, from: data)
+    }
 
-        var buf = [Float](repeating: 0, count: w * h)
-        let ok = buf.withUnsafeMutableBufferPointer { ptr in
-            au_spectrogram_compute(
-                trackId, cid, 0, t0, t1,
-                Int32(w), Int32(h),
-                Int32(spectrogramFftSize), 3, Int32(spectrogramScaleMode),
-                20.0, Float(snapshot.sampleRate * 0.5),
-                -96.0, 0.0, ptr.baseAddress
+    @discardableResult
+    func normalizeLoudness(
+        targetLufs: Double,
+        maxTruePeakDbtp: Double = -1.0,
+        useSelection: Bool = true,
+        selectedTracksOnly: Bool = false
+    ) -> Bool {
+        let sel = snapshot.selection
+        let t0 = (useSelection && sel.hasTimeRange) ? sel.t0 : 0.0
+        let t1 = (useSelection && sel.hasTimeRange) ? sel.t1 : 0.0
+        let ok = au_loudness_normalize_target(t0, t1, targetLufs, maxTruePeakDbtp, selectedTracksOnly)
+        reportLastErrorIf(ok, successMsg: String(format: "Normalized to %.1f LUFS (ceiling %.1f dBTP)", targetLufs, maxTruePeakDbtp))
+        if ok {
+            recordProvenance(
+                actor: "loudness-engine",
+                serverOrAgent: "ITU-R BS.1770-4",
+                action: "Normalize Loudness",
+                detail: String(format: "Target %.1f LUFS / ceiling %.1f dBTP (%@)", targetLufs, maxTruePeakDbtp, selectedTracksOnly ? "selected tracks" : "full mix")
+            )
+            refreshSnapshot(invalidateWaveforms: true)
+        }
+        return ok
+    }
+
+    // MARK: - AI & Agent Provenance Ledger + MCP Audio Export / Import Helpers
+
+    static var appSupportDir: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("AudacityStudio", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private var provenanceFileURL: URL {
+        Self.appSupportDir.appendingPathComponent("provenance.json")
+    }
+
+    func loadProvenanceLedger() {
+        guard let data = try? Data(contentsOf: provenanceFileURL),
+              let loaded = try? decoder.decode([AIProvenanceEntry].self, from: data) else { return }
+        provenanceLog = loaded
+    }
+
+    func recordProvenance(actor: String, serverOrAgent: String, action: String, detail: String, trackName: String? = nil) {
+        let entry = AIProvenanceEntry(
+            timestampMs: Int64(Date().timeIntervalSince1970 * 1000.0),
+            actor: actor,
+            serverOrAgent: serverOrAgent,
+            action: action,
+            detail: detail,
+            trackName: trackName
+        )
+        provenanceLog.insert(entry, at: 0)
+        if provenanceLog.count > 250 {
+            provenanceLog = Array(provenanceLog.prefix(250))
+        }
+        if let data = try? JSONEncoder().encode(provenanceLog) {
+            try? data.write(to: provenanceFileURL, options: .atomic)
+        }
+    }
+
+    func clearProvenanceLedger() {
+        provenanceLog.removeAll()
+        try? FileManager.default.removeItem(at: provenanceFileURL)
+    }
+
+    /// Exports an audio snippet from the live session (Full Mix, Active Track, Time Selection, or Selected Clip)
+    /// into a temporary WAV/MP3 file without mutating user track selection!
+    func exportAudioSnippetForMCP(source: String, formatId: String = "WAV") -> URL? {
+        guard !snapshot.tracks.filter(\.isWave).isEmpty else { return nil }
+        let ext = formatId.lowercased() == "mp3" ? "mp3" : "wav"
+        let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("audacity-mcp-inputs", isDirectory: true)
+        try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        let outUrl = outDir.appendingPathComponent("mcp_in_\(UUID().uuidString.prefix(8)).\(ext)")
+
+        let rate = max(8000.0, snapshot.sampleRate)
+        let sel = snapshot.selection
+        var useRange = false
+        var selectedOnly = false
+        var t0 = 0.0
+        var t1 = 0.0
+        var temporaryOnlyTrackId: Int64? = nil
+
+        switch source {
+        case "full_mix":
+            useRange = false
+            selectedOnly = false
+        case "active_track":
+            guard let tid = selectedTrack?.id else { return nil }
+            temporaryOnlyTrackId = tid
+            selectedOnly = true
+        case "selection":
+            guard sel.hasTimeRange else { return nil }
+            useRange = true
+            t0 = sel.t0
+            t1 = sel.t1
+        case "selected_clip":
+            guard let tr = selectedTrack, let clip = selectedClip else { return nil }
+            temporaryOnlyTrackId = tr.id
+            useRange = true
+            selectedOnly = true
+            t0 = clip.start
+            t1 = clip.end
+        default:
+            return nil
+        }
+
+        // Preserve & restore user's exact track selection so MCP input export never mutates UI selection!
+        let priorSelection: [(Int64, Bool)] = snapshot.tracks.filter(\.isWave).map { ($0.id, $0.selected) }
+        if let onlyId = temporaryOnlyTrackId {
+            for (tid, _) in priorSelection {
+                _ = au_track_set_selected(tid, tid == onlyId)
+            }
+        }
+        defer {
+            if temporaryOnlyTrackId != nil {
+                for (tid, wasSel) in priorSelection {
+                    _ = au_track_set_selected(tid, wasSel)
+                }
+            }
+        }
+
+        let ok = outUrl.path.withCString { p in
+            formatId.withCString { f in
+                au_export_audio_ex(p, f, rate, 2, useRange, selectedOnly, t0, t1, nil)
+            }
+        }
+        return ok ? outUrl : nil
+    }
+
+    /// Imports an AI-generated audio file onto a new track at playhead, at 0:00, or replacing the active selection!
+    @discardableResult
+    func importGeneratedAudio(
+        url: URL,
+        placement: String, // "playhead" | "start" | "replace_selection"
+        trackTitle: String,
+        sourceServer: String,
+        toolName: String,
+        promptSummary: String
+    ) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            errorMessage = "Generated audio file no longer exists on disk."
+            return false
+        }
+        let hasSel = snapshot.selection.hasTimeRange
+        let selStart = snapshot.selection.t0
+        let selEnd = snapshot.selection.t1
+        let insertTime: Double
+        if placement == "replace_selection", hasSel {
+            insertTime = selStart
+        } else if placement == "playhead" {
+            insertTime = max(0.0, telemetry.playhead)
+        } else {
+            insertTime = 0.0
+        }
+
+        // Import FIRST before mutating/deleting user selection so a corrupt file can NEVER destroy user audio!
+        let beforeIds = Set(snapshot.tracks.map(\.id))
+        let priorSelectedIds = Set(snapshot.tracks.filter { $0.isWave && $0.selected }.map(\.id))
+        let ok = url.path.withCString { au_import_file($0, -1, insertTime) }
+        reportLastErrorIf(ok, successMsg: "Imported AI audio: \(trackTitle)")
+        if ok {
+            refreshSnapshot(invalidateWaveforms: true)
+            let newTrack = snapshot.tracks.first(where: { !beforeIds.contains($0.id) && $0.isWave })
+            if placement == "replace_selection", hasSel, !priorSelectedIds.isEmpty {
+                // Ensure newly imported track is NOT selected while split-deleting the replaced region on original track(s)
+                if let nt = newTrack { _ = au_track_set_selected(nt.id, false) }
+                for tid in priorSelectedIds { _ = au_track_set_selected(tid, true) }
+                _ = au_edit_delete(selStart, selEnd, false)
+                refreshSnapshot(invalidateWaveforms: true)
+            }
+            if let nt = newTrack {
+                renameTrack(nt.id, name: trackTitle)
+                selectOnlyWaveTrack(nt.id)
+            }
+            recordProvenance(
+                actor: "mcp-generator",
+                serverOrAgent: sourceServer,
+                action: toolName,
+                detail: promptSummary.isEmpty ? url.lastPathComponent : promptSummary,
+                trackName: trackTitle
             )
         }
-        if ok {
-            if specCache.count > 64 { specCache.removeAll() }
-            specCache[key] = buf
+        return ok
+    }
+
+    // MARK: - Tile-Cached Waveform & Spectrogram Buffers for Metal GPU
+
+    func fetchWaveformSlice(
+        trackId: Int64,
+        clip: ClipModel,
+        channel: Int,
+        t0: Double? = nil,
+        t1: Double? = nil,
+        columns: Int
+    ) -> WaveformSliceResult {
+        tileCache.waveformSlice(
+            trackId: trackId,
+            clip: clip,
+            channel: channel,
+            t0: t0 ?? clip.start,
+            t1: t1 ?? clip.end,
+            targetColumns: columns
+        )
+    }
+
+    func fetchTrackWaveformSlice(
+        track: TrackModel,
+        channel: Int,
+        t0: Double,
+        t1: Double,
+        columns: Int
+    ) -> WaveformSliceResult {
+        tileCache.trackWaveformSlice(
+            track: track,
+            channel: channel,
+            t0: t0,
+            t1: t1,
+            targetColumns: columns,
+            generation: waveformCacheGeneration
+        )
+    }
+
+    func trackEndTime(_ track: TrackModel) -> Double {
+        let clipMax = (track.clips ?? []).map(\.end).max() ?? 0.0
+        return max(clipMax, 0.0)
+    }
+
+    var activeTrackDuration: Double {
+        if let tr = selectedTrack {
+            let end = trackEndTime(tr)
+            if end > 0.0 { return end }
         }
-        return buf
+        return max(1.0, snapshot.duration)
+    }
+
+    func fetchSpectrogramSlice(
+        trackId: Int64,
+        clip: ClipModel?,
+        channel: Int = -1,
+        t0: Double,
+        t1: Double,
+        width: Int,
+        height: Int
+    ) -> SpectrogramSliceResult {
+        tileCache.spectrogramSlice(
+            trackId: trackId,
+            clip: clip,
+            channel: channel,
+            t0: t0,
+            t1: t1,
+            width: width,
+            height: height,
+            fftSize: spectrogramFftSize,
+            scaleMode: spectrogramScaleMode,
+            sampleRate: snapshot.sampleRate,
+            generation: waveformCacheGeneration
+        )
     }
 
     // MARK: - Active Selected Track / Clip Helpers

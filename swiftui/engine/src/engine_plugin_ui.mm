@@ -3,15 +3,18 @@
 #include "au3-audio-unit/AudioUnitEffectBase.h"
 #include "au3-audio-unit/AudioUnitInstance.h"
 #include "au3-audio-unit/AudioUnitUtils.h"
+#include "au3-audio-unit/AudioUnitWrapper.h"
 #include "au3-realtime-effects/RealtimeEffectList.h"
 #include "au3-realtime-effects/RealtimeEffectState.h"
 #include "au3-vst3/VST3EffectBase.h"
 #include "au3-vst3/VST3Instance.h"
+#include "au3-vst3/VST3Wrapper.h"
 
 #include <pluginterfaces/gui/iplugview.h>
 #include <pluginterfaces/vst/ivsteditcontroller.h>
 
 #import <AppKit/AppKit.h>
+#import <AudioToolbox/AudioUnitUtilities.h>
 #import <AudioUnit/AudioUnit.h>
 #import <AudioUnit/AUCocoaUIView.h>
 #import <CoreAudioKit/CoreAudioKit.h>
@@ -23,22 +26,62 @@ using namespace au_studio;
 @public
     Steinberg::IPtr<Steinberg::IPlugView> vstView;
     std::shared_ptr<EffectInstance> retainedInstance;
+    std::shared_ptr<EffectSettingsAccess> settingsAccess;
+    bool isVstRealtimeEdit;
+    AUEventListenerRef auEventListener;
 }
 @end
 
+static void auRealtimeParamListenerProc(void* inUserData, void*, const AudioUnitEvent* inEvent,
+                                        UInt64, AudioUnitParameterValue inParameterValue) {
+    if (!inUserData || !inEvent) return;
+    AUStudioPluginHostView* host = (__bridge AUStudioPluginHostView*)inUserData;
+    if (!host || !host->retainedInstance) return;
+    if (auto* auInst = dynamic_cast<AudioUnitInstance*>(host->retainedInstance.get())) {
+        auInst->EventListener(inEvent, inParameterValue);
+        if (inEvent->mEventType == kAudioUnitEvent_ParameterValueChange && host->settingsAccess) {
+            AudioUnitParameterID pid = inEvent->mArgument.mParameter.mParameterID;
+            host->settingsAccess->ModifySettings([auInst, pid, inParameterValue](EffectSettings& s) {
+                auto& auSettings = AudioUnitWrapper::GetSettings(s);
+                auto it = auSettings.values.find(pid);
+                if (it != auSettings.values.end() && it->second.has_value()) {
+                    const wxString& interned = it->second->first;
+                    it->second.emplace(interned, inParameterValue);
+                } else {
+                    wxString fallback = wxString::Format(wxT("<%x>"), pid);
+                    auSettings.values[pid].emplace(auSettings.Intern(fallback), inParameterValue);
+                }
+                auSettings.mPresetNumber.reset();
+                return auInst->MakeMessage(pid, inParameterValue);
+            });
+        }
+    }
+}
+
 @implementation AUStudioPluginHostView
 - (void)dealloc {
+    if (auEventListener) {
+        AUListenerDispose(auEventListener);
+        auEventListener = nullptr;
+    }
+    if (isVstRealtimeEdit && retainedInstance) {
+        if (auto* vstInst = dynamic_cast<VST3Instance*>(retainedInstance.get())) {
+            vstInst->GetWrapper().EndParameterEdit();
+        }
+        isVstRealtimeEdit = false;
+    }
     if (vstView) {
         vstView->removed();
         vstView = nullptr;
     }
+    settingsAccess.reset();
     retainedInstance.reset();
 }
 @end
 
 namespace {
 
-NSView* createAudioUnitCocoaView(AudioUnit unit, int* outW, int* outH) {
+AUStudioPluginHostView* createAudioUnitCocoaView(AudioUnit unit, std::shared_ptr<EffectInstance> keeper, int* outW, int* outH) {
     if (!unit) return nil;
 
     NSView* innerView = nil;
@@ -75,19 +118,21 @@ NSView* createAudioUnitCocoaView(AudioUnit unit, int* outW, int* outH) {
     [innerView setFrame:NSMakeRect(0, 0, sz.width, sz.height)];
 
     AUStudioPluginHostView* host = [[AUStudioPluginHostView alloc] initWithFrame:NSMakeRect(0, 0, sz.width, sz.height)];
+    host->retainedInstance = std::move(keeper); // P0.8 FIX: Always retain instance for both realtime & offline!
     [host addSubview:innerView];
     if (outW) *outW = static_cast<int>(sz.width);
     if (outH) *outH = static_cast<int>(sz.height);
     return host;
 }
 
-NSView* createVST3CocoaView(VST3Instance* inst, std::shared_ptr<EffectInstance> keeper, int* outW, int* outH) {
+AUStudioPluginHostView* createVST3CocoaView(VST3Instance* inst, std::shared_ptr<EffectInstance> keeper, int* outW, int* outH) {
     if (!inst) return nil;
     auto controller = inst->vstEditController();
     if (!controller) return nil;
 
     Steinberg::IPtr<Steinberg::IPlugView> view = Steinberg::owned(controller->createView(Steinberg::Vst::ViewType::kEditor));
-    if (!view || !view->isPlatformTypeSupported(Steinberg::kPlatformTypeNSView)) {
+    // P0.8 FIX: Steinberg::kResultTrue == 0! The previous `!isPlatformTypeSupported(...)` check was INVERTED!
+    if (!view || view->isPlatformTypeSupported(Steinberg::kPlatformTypeNSView) != Steinberg::kResultTrue) {
         return nil;
     }
 
@@ -102,6 +147,7 @@ NSView* createVST3CocoaView(VST3Instance* inst, std::shared_ptr<EffectInstance> 
 
     if (view->attached((__bridge void*)host, Steinberg::kPlatformTypeNSView) != Steinberg::kResultOk) {
         host->vstView = nullptr;
+        host->retainedInstance.reset();
         return nil;
     }
     if (outW) *outW = w;
@@ -114,55 +160,183 @@ NSView* createVST3CocoaView(VST3Instance* inst, std::shared_ptr<EffectInstance> 
 extern "C" {
 
 void* au_plugin_ui_create_realtime_view(int64_t track_id, int slot_index, int* out_width, int* out_height) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!st.project) return nullptr;
+    @try {
+        try {
+            auto& st = EngineState::get();
+            std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+            if (!st.project) return nullptr;
 
-    RealtimeEffectList* list = (track_id < 0)
-        ? &RealtimeEffectList::Get(*st.project)
-        : (st.findWaveTrack(track_id) ? &RealtimeEffectList::Get(*st.findWaveTrack(track_id)) : nullptr);
-    if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return nullptr;
+            RealtimeEffectList* list = (track_id < 0)
+                ? &RealtimeEffectList::Get(*st.project)
+                : (st.findWaveTrack(track_id) ? &RealtimeEffectList::Get(*st.findWaveTrack(track_id)) : nullptr);
+            if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return nullptr;
 
-    auto state = list->GetStateAt(static_cast<size_t>(slot_index));
-    auto instance = state->GetInstance();
-    if (!instance) return nullptr;
+            auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+            auto instance = state->GetInstance();
+            if (!instance) return nullptr;
+            auto access = state->GetAccess();
 
-    NSView* view = nil;
-    if (auto* auInst = dynamic_cast<AudioUnitInstance*>(instance.get())) {
-        view = createAudioUnitCocoaView(auInst->GetAudioUnit(), out_width, out_height);
-        if ([view isKindOfClass:[AUStudioPluginHostView class]]) {
-            ((AUStudioPluginHostView*)view)->retainedInstance = instance;
-        }
-    } else if (auto* vstInst = dynamic_cast<VST3Instance*>(instance.get())) {
-        view = createVST3CocoaView(vstInst, instance, out_width, out_height);
+            AUStudioPluginHostView* host = nil;
+            if (auto* auInst = dynamic_cast<AudioUnitInstance*>(instance.get())) {
+                host = createAudioUnitCocoaView(auInst->GetAudioUnit(), instance, out_width, out_height);
+                if (host) {
+                    host->settingsAccess = access;
+                    // Attach live AudioUnit parameter listener so native Cocoa UI edits stream directly to DSP!
+                    AUEventListenerRef listener = nullptr;
+                    if (AUEventListenerCreate(auRealtimeParamListenerProc, (__bridge void*)host,
+                                              CFRunLoopGetMain(), kCFRunLoopDefaultMode,
+                                              0.02f, 0.02f, &listener) == noErr && listener) {
+                        AudioUnit unit = auInst->GetAudioUnit();
+                        auInst->ForEachParameter([&](const AudioUnitWrapper::ParameterInfo&, AudioUnitParameterID paramID) {
+                            AudioUnitEvent ev{};
+                            ev.mEventType = kAudioUnitEvent_ParameterValueChange;
+                            ev.mArgument.mParameter.mAudioUnit = unit;
+                            ev.mArgument.mParameter.mParameterID = paramID;
+                            ev.mArgument.mParameter.mScope = kAudioUnitScope_Global;
+                            ev.mArgument.mParameter.mElement = 0;
+                            AUEventListenerAddEventType(listener, (__bridge void*)host, &ev);
+                            return true;
+                        });
+                        host->auEventListener = listener;
+                    }
+                }
+            } else if (auto* vstInst = dynamic_cast<VST3Instance*>(instance.get())) {
+                if (access) {
+                    vstInst->GetWrapper().BeginParameterEdit(*access);
+                }
+                host = createVST3CocoaView(vstInst, instance, out_width, out_height);
+                if (host) {
+                    host->settingsAccess = access;
+                    host->isVstRealtimeEdit = (access != nullptr);
+                } else if (access) {
+                    vstInst->GetWrapper().EndParameterEdit();
+                }
+            }
+
+            return host ? (__bridge_retained void*)host : nullptr;
+        } AU_CATCH_ALL_RET(nullptr)
+    } @catch (NSException* ex) {
+        EngineState::get().setError(ex.reason ? [ex.reason UTF8String] : "Native plugin UI error");
+        return nullptr;
     }
+}
 
-    return view ? (__bridge_retained void*)view : nullptr;
+bool au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int slot_index) {
+    @try {
+        try {
+            auto& st = EngineState::get();
+            std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+            if (!view_handle || !st.project) return false;
+
+            NSView* rawView = (__bridge NSView*)view_handle;
+            if (![rawView isKindOfClass:[AUStudioPluginHostView class]]) return false;
+            AUStudioPluginHostView* host = (AUStudioPluginHostView*)rawView;
+            if (!host->retainedInstance) return false;
+
+            RealtimeEffectList* list = (track_id < 0)
+                ? &RealtimeEffectList::Get(*st.project)
+                : (st.findWaveTrack(track_id) ? &RealtimeEffectList::Get(*st.findWaveTrack(track_id)) : nullptr);
+            if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
+
+            auto state = list->GetStateAt(static_cast<size_t>(slot_index));
+            auto access = host->settingsAccess ? host->settingsAccess : state->GetAccess();
+            if (!access) return false;
+
+            bool ok = false;
+            if (auto* auInst = dynamic_cast<AudioUnitInstance*>(host->retainedInstance.get())) {
+                access->ModifySettings([&](EffectSettings& s) {
+                    ok = auInst->FetchSettings(AudioUnitWrapper::GetSettings(s), true, true);
+                    return nullptr;
+                });
+                access->Flush();
+                st.markDirty();
+                return ok;
+            } else if (auto* vstInst = dynamic_cast<VST3Instance*>(host->retainedInstance.get())) {
+                access->ModifySettings([&](EffectSettings& s) {
+                    vstInst->GetWrapper().StoreSettings(s);
+                    ok = true;
+                    return nullptr;
+                });
+                access->Flush();
+                st.markDirty();
+                return ok;
+            }
+            return false;
+        } AU_CATCH_ALL_RET(false)
+    } @catch (NSException* ex) {
+        EngineState::get().setError(ex.reason ? [ex.reason UTF8String] : "Failed to commit realtime plugin UI");
+        return false;
+    }
 }
 
 void* au_plugin_ui_create_offline_view(const char* plugin_id, int* out_width, int* out_height) {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!plugin_id) return nullptr;
+    @try {
+        try {
+            auto& st = EngineState::get();
+            std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+            if (!plugin_id) return nullptr;
 
-    auto* plugin = resolveEffectById(st, std::string(plugin_id));
-    if (!plugin) return nullptr;
-    auto instance = plugin->MakeInstance();
-    if (!instance) return nullptr;
+            std::string pid(plugin_id);
+            auto* plugin = resolveEffectById(st, pid);
+            auto* settings = resolveEffectSettings(st, pid);
+            if (!plugin || !settings) return nullptr;
+            auto instance = plugin->MakeInstance();
+            if (!instance) return nullptr;
 
-    NSView* view = nil;
-    if (auto* auInst = dynamic_cast<AudioUnitInstance*>(instance.get())) {
-        view = createAudioUnitCocoaView(auInst->GetAudioUnit(), out_width, out_height);
-    } else if (auto* vstInst = dynamic_cast<VST3Instance*>(instance.get())) {
-        view = createVST3CocoaView(vstInst, instance, out_width, out_height);
+            NSView* view = nil;
+            if (auto* auInst = dynamic_cast<AudioUnitInstance*>(instance.get())) {
+                auInst->StoreSettings(*plugin, AudioUnitWrapper::GetSettings(*settings));
+                view = createAudioUnitCocoaView(auInst->GetAudioUnit(), instance, out_width, out_height);
+            } else if (auto* vstInst = dynamic_cast<VST3Instance*>(instance.get())) {
+                vstInst->GetWrapper().FetchSettings(*settings, false);
+                view = createVST3CocoaView(vstInst, instance, out_width, out_height);
+            }
+            return view ? (__bridge_retained void*)view : nullptr;
+        } AU_CATCH_ALL_RET(nullptr)
+    } @catch (NSException* ex) {
+        EngineState::get().setError(ex.reason ? [ex.reason UTF8String] : "Native offline plugin UI error");
+        return nullptr;
     }
-    return view ? (__bridge_retained void*)view : nullptr;
+}
+
+bool au_plugin_ui_commit_offline_view(void* view_handle, const char* plugin_id) {
+    @try {
+        try {
+            auto& st = EngineState::get();
+            std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+            if (!view_handle || !plugin_id) return false;
+
+            NSView* rawView = (__bridge NSView*)view_handle;
+            if (![rawView isKindOfClass:[AUStudioPluginHostView class]]) return false;
+            AUStudioPluginHostView* host = (AUStudioPluginHostView*)rawView;
+            if (!host->retainedInstance) return false;
+
+            std::string pid(plugin_id);
+            auto* settings = resolveEffectSettings(st, pid);
+            if (!settings) return false;
+
+            if (auto* auInst = dynamic_cast<AudioUnitInstance*>(host->retainedInstance.get())) {
+                return auInst->FetchSettings(AudioUnitWrapper::GetSettings(*settings), true, true);
+            } else if (auto* vstInst = dynamic_cast<VST3Instance*>(host->retainedInstance.get())) {
+                vstInst->GetWrapper().StoreSettings(*settings);
+                return true;
+            }
+            return false;
+        } AU_CATCH_ALL_RET(false)
+    } @catch (NSException* ex) {
+        EngineState::get().setError(ex.reason ? [ex.reason UTF8String] : "Failed to commit offline plugin UI");
+        return false;
+    }
 }
 
 void au_plugin_ui_destroy_view(void* view_handle) {
-    if (!view_handle) return;
-    NSView* view = (__bridge_transfer NSView*)view_handle;
-    [view removeFromSuperview];
+    @try {
+        try {
+            if (!view_handle) return;
+            NSView* view = (__bridge_transfer NSView*)view_handle;
+            [view removeFromSuperview];
+        } AU_CATCH_ALL_VOID()
+    } @catch (NSException*) {}
 }
 
 } // extern "C"
