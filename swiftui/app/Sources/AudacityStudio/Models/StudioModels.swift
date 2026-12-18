@@ -1,48 +1,209 @@
 import SwiftUI
 
 // ============================================================================
-// Adobe Audition Studio Dark Design Tokens
+// Apple Pro Studio Design Tokens (Final Cut Pro / Logic Pro / Lightroom)
+// Strictly neutral calibrated obsidian grays + specular hairlines + jewel accents
 // ============================================================================
 
 enum StudioTheme {
-    static let bgVoid      = Color(red: 0.075, green: 0.082, blue: 0.098) // #131519
-    static let bgCanvas    = Color(red: 0.094, green: 0.106, blue: 0.125) // #181B20
-    static let bgPanel     = Color(red: 0.118, green: 0.129, blue: 0.153) // #1E2127
-    static let bgElevated  = Color(red: 0.145, green: 0.161, blue: 0.188) // #252930
-    static let bgHeader    = Color(red: 0.169, green: 0.188, blue: 0.220) // #2B3038
-    static let border      = Color(red: 0.215, green: 0.239, blue: 0.282) // #373D48
-    static let borderSubtle = Color.white.opacity(0.07)
+    // Neutral calibrated obsidian luminance hierarchy (zero muddy blue cast)
+    static let bgVoid       = Color(white: 0.055) // #0E0E0F deep recessed wells / LCD / meters
+    static let bgCanvas     = Color(white: 0.082) // #151517 main timeline backdrop
+    static let bgPanel      = Color(white: 0.112) // #1C1C1E sidebar / inspector / mixer shell
+    static let bgElevated   = Color(white: 0.145) // #252528 cards / rack slots / active headers
+    static let bgHeader     = Color(white: 0.130) // #212124 unified control bar / headers
+    static let bgControl    = Color(white: 0.185) // #2F2F33 interactive pill surfaces
 
-    static let textPrimary   = Color(red: 0.92, green: 0.94, blue: 0.97)
-    static let textSecondary = Color(red: 0.62, green: 0.66, blue: 0.74)
-    static let textMuted     = Color(red: 0.43, green: 0.47, blue: 0.55)
+    // Apple Pro hairline bevels & dark crevices (replaces heavy gray borders)
+    static let border       = Color.black.opacity(0.72)
+    static let borderLight  = Color.white.opacity(0.085)
+    static let borderSubtle = Color.white.opacity(0.055)
+    static let innerHighlight = Color.white.opacity(0.12)
 
-    // Audition iconic accents
-    static let auditionCyan  = Color(red: 0.149, green: 0.878, blue: 0.722) // #26E0B8
-    static let auditionBlue  = Color(red: 0.235, green: 0.635, blue: 0.961) // #3CA2F5
-    static let timecodeGreen = Color(red: 0.204, green: 0.961, blue: 0.773) // #34F5C5
-    static let recordRed     = Color(red: 0.961, green: 0.255, blue: 0.278) // #F54147
-    static let soloYellow    = Color(red: 0.980, green: 0.765, blue: 0.200) // #FAC333
-    static let muteOrange    = Color(red: 0.949, green: 0.514, blue: 0.220) // #F28338
-    static let meterGreen    = Color(red: 0.180, green: 0.840, blue: 0.450)
-    static let meterYellow   = Color(red: 0.970, green: 0.780, blue: 0.190)
-    static let meterRed      = Color(red: 0.960, green: 0.240, blue: 0.260)
+    // Calibrated SF Pro dark-mode typography scale
+    static let textPrimary   = Color.white.opacity(0.92)
+    static let textSecondary = Color.white.opacity(0.60)
+    static let textMuted     = Color.white.opacity(0.38)
 
+    // Restrained Apple Pro accents (FCP / Logic Pro / Lightroom)
+    static let auditionCyan  = Color(red: 0.200, green: 0.720, blue: 0.960) // Logic/FCP Pro Sky-Teal
+    static let auditionBlue  = Color(red: 0.039, green: 0.518, blue: 1.000) // macOS Pro System Blue #0A84FF
+    static let timecodeGreen = Color(red: 0.340, green: 0.870, blue: 0.760) // Calm studio OLED readout
+    static let recordRed     = Color(red: 0.980, green: 0.265, blue: 0.255) // Apple Pro Crimson #FA4441
+    static let soloYellow    = Color(red: 0.990, green: 0.785, blue: 0.215) // Logic Pro Solo Gold
+    static let muteOrange    = Color(red: 0.980, green: 0.530, blue: 0.175) // Pro Amber Mute
+    static let meterGreen    = Color(red: 0.190, green: 0.820, blue: 0.345) // Apple Pro Green #30D158
+    static let meterYellow   = Color(red: 0.990, green: 0.810, blue: 0.140)
+    static let meterRed      = Color(red: 0.990, green: 0.235, blue: 0.220)
+
+    // Refined muted-jewel track palette (Logic Pro / Final Cut Pro roles)
     static let trackColors: [Color] = [
-        Color(red: 0.15, green: 0.85, blue: 0.68), // 0: Audition Mint-Cyan
-        Color(red: 0.25, green: 0.64, blue: 0.96), // 1: Studio Azure
-        Color(red: 0.96, green: 0.65, blue: 0.18), // 2: Warm Amber
-        Color(red: 0.62, green: 0.47, blue: 0.98), // 3: Electric Violet
-        Color(red: 0.95, green: 0.39, blue: 0.42), // 4: Coral Rose
-        Color(red: 0.53, green: 0.87, blue: 0.30), // 5: Lime Synth
-        Color(red: 0.93, green: 0.42, blue: 0.68), // 6: Magenta
-        Color(red: 0.20, green: 0.78, blue: 0.86), // 7: Deep Teal
-        Color(red: 0.95, green: 0.54, blue: 0.22), // 8: Burnt Orange
-        Color(red: 0.44, green: 0.56, blue: 0.98)  // 9: Indigo
+        Color(red: 0.18, green: 0.72, blue: 0.64), // 0: Studio Jade
+        Color(red: 0.22, green: 0.56, blue: 0.95), // 1: Pro Sapphire
+        Color(red: 0.90, green: 0.58, blue: 0.20), // 2: Warm Ochre
+        Color(red: 0.62, green: 0.44, blue: 0.92), // 3: Amethyst
+        Color(red: 0.88, green: 0.36, blue: 0.44), // 4: Rose Quartz
+        Color(red: 0.44, green: 0.78, blue: 0.34), // 5: Sage Emerald
+        Color(red: 0.84, green: 0.39, blue: 0.66), // 6: Orchid
+        Color(red: 0.20, green: 0.68, blue: 0.82), // 7: Glacier Cyan
+        Color(red: 0.90, green: 0.47, blue: 0.26), // 8: Terracotta
+        Color(red: 0.44, green: 0.52, blue: 0.92)  // 9: Cobalt
     ]
 
     static func trackColor(_ index: Int) -> Color {
         trackColors[((index % trackColors.count) + trackColors.count) % trackColors.count]
+    }
+}
+
+// ============================================================================
+// Reusable Apple Pro App Controls (Double-Bezel Glass, Hover Buttons, Lightroom Sliders)
+// ============================================================================
+
+struct ProIconButton: View {
+    let systemName: String
+    var isActive: Bool = false
+    var activeColor: Color = StudioTheme.auditionBlue
+    var size: CGFloat = 26
+    var iconSize: CGFloat = 12
+    var helpText: String = ""
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: iconSize, weight: .medium))
+                .frame(width: size, height: size - 2)
+                .foregroundStyle(isActive ? .white : (isHovering ? StudioTheme.textPrimary : StudioTheme.textSecondary))
+                .background {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(
+                            isActive
+                                ? activeColor.opacity(0.88)
+                                : (isHovering ? Color.white.opacity(0.09) : Color.clear)
+                        )
+                }
+                .overlay {
+                    if isActive {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+        .help(helpText)
+        .animation(.spring(response: 0.2, dampingFraction: 0.85), value: isActive)
+        .animation(.easeOut(duration: 0.12), value: isHovering)
+    }
+}
+
+/// Lightroom / Final Cut Pro precision horizontal slider with slim track, fine circular thumb,
+/// monospaced tabular readout, and double-click to reset to default.
+struct LightroomSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var defaultValue: Double = 0.0
+    var accent: Color = StudioTheme.auditionBlue
+    var valueFormatter: (Double) -> String = { String(format: "%.1f", $0) }
+    var compact: Bool = false
+
+    @State private var isHovering = false
+
+    private var norm: CGFloat {
+        let span = max(1e-6, range.upperBound - range.lowerBound)
+        return CGFloat(max(0, min(1, (value - range.lowerBound) / span)))
+    }
+
+    private var hasBipolarZero: Bool {
+        range.lowerBound < 0 && range.upperBound > 0
+    }
+
+    private var zeroNorm: CGFloat {
+        let span = max(1e-6, range.upperBound - range.lowerBound)
+        return CGFloat((0 - range.lowerBound) / span)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: compact ? 3 : 5) {
+            if !title.isEmpty {
+                HStack(spacing: 4) {
+                    Text(title)
+                        .font(.system(size: compact ? 9.5 : 11, weight: .medium))
+                        .foregroundStyle(StudioTheme.textSecondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(valueFormatter(value))
+                        .font(.system(size: compact ? 9.5 : 10.5, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(isHovering ? StudioTheme.textPrimary : StudioTheme.textSecondary)
+                }
+            }
+
+            GeometryReader { geo in
+                let w = max(1, geo.size.width)
+                let thumbD: CGFloat = compact ? 10 : 12
+                let travel = max(1, w - thumbD)
+                let thumbX = travel * norm
+
+                ZStack(alignment: .leading) {
+                    // Recessed dark track groove
+                    Capsule()
+                        .fill(Color.black.opacity(0.65))
+                        .frame(height: compact ? 3 : 3.5)
+                        .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
+
+                    // Active fill (bipolar from 0 or unipolar from left)
+                    if hasBipolarZero {
+                        let lo = min(zeroNorm, norm) * w
+                        let hi = max(zeroNorm, norm) * w
+                        Capsule()
+                            .fill(accent.opacity(0.85))
+                            .frame(width: max(2, hi - lo), height: compact ? 3 : 3.5)
+                            .offset(x: lo)
+                        // Subtle zero-center notch
+                        Rectangle()
+                            .fill(Color.white.opacity(0.32))
+                            .frame(width: 1, height: compact ? 7 : 8)
+                            .offset(x: zeroNorm * w)
+                    } else {
+                        Capsule()
+                            .fill(accent.opacity(0.85))
+                            .frame(width: max(2, thumbX + thumbD * 0.5), height: compact ? 3 : 3.5)
+                    }
+
+                    // Machined circular thumb
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(white: isHovering ? 0.95 : 0.84), Color(white: 0.58)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: thumbD, height: thumbD)
+                        .overlay(Circle().stroke(Color.black.opacity(0.65), lineWidth: 0.75))
+                        .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
+                        .offset(x: thumbX)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { g in
+                            let frac = max(0, min(1, Double((g.location.x - thumbD * 0.5) / travel)))
+                            value = range.lowerBound + frac * (range.upperBound - range.lowerBound)
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    value = defaultValue
+                }
+            }
+            .frame(height: compact ? 13 : 16)
+        }
+        .onHover { isHovering = $0 }
     }
 }
 
@@ -77,7 +238,7 @@ enum EditTool: String, CaseIterable, Identifiable {
         case .slip:        return "Y"
         case .envelope:    return "E"
         case .stretch:     return "S"
-        case .spectralBox: return "M"
+        case .spectralBox: return "B"
         }
     }
 
@@ -96,11 +257,11 @@ enum EditTool: String, CaseIterable, Identifiable {
 }
 
 enum SidebarTab: String, CaseIterable, Identifiable {
-    case files      = "Files"
+    case files      = "Media"
     case effects    = "FX Rack"
     case markers    = "Markers"
     case history    = "History"
-    case properties = "Props"
+    case properties = "Inspector"
     var id: String { rawValue }
 
     var icon: String {
@@ -109,27 +270,27 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .effects:    return "slider.horizontal.3"
         case .markers:    return "bookmark"
         case .history:    return "clock.arrow.circlepath"
-        case .properties: return "info.circle"
+        case .properties: return "slider.vertical.3"
         }
     }
 }
 
 enum BottomDockTab: String, CaseIterable, Identifiable {
     case mixer    = "Mixer"
-    case analysis = "Meters & Analysis"
+    case analysis = "Meters & Scope"
     var id: String { rawValue }
 }
 
 enum WorkspacePreset: String, CaseIterable, Identifiable {
-    case multitrack = "Default Multitrack"
-    case waveform   = "Waveform & Spectral"
-    case mastering  = "Mastering & Analysis"
-    case podcast    = "Podcast / Voice"
+    case multitrack = "Multitrack"
+    case waveform   = "Spectral Edit"
+    case mastering  = "Mastering"
+    case podcast    = "Voice / Podcast"
     var id: String { rawValue }
 }
 
 enum TimeDisplayFormat: String, CaseIterable, Identifiable {
-    case hmsMs   = "HMS + ms"
+    case hmsMs   = "Timecode"
     case bars    = "Bars : Beats"
     case samples = "Samples"
     var id: String { rawValue }

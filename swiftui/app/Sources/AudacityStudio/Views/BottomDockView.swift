@@ -1,230 +1,157 @@
 import SwiftUI
 
+/// Compact Final Cut Pro Status/Zoom Bar + Logic Pro Calibrated Mixing Console & Precision Analysis Dock
 struct BottomDockView: View {
     @Bindable var store: StudioStore
 
     var body: some View {
         VStack(spacing: 0) {
-            // Top: Adobe Audition Transport + Digital Emerald Timecode Bar (always visible!)
-            TransportBarView(store: store)
+            // Compact Studio Status, Selection Readout, Shuttle & Zoom Bar (always visible)
+            StudioStatusRibbon(store: store)
 
-            // Expandable Bottom Dock (Real-Time Multitrack Mixer OR Precision Meters/FFT/Phase Scope)
             if store.showBottomDock {
-                VStack(spacing: 0) {
-                    // Dock Tab Header
-                    HStack(spacing: 10) {
-                        ForEach(BottomDockTab.allCases) { tab in
-                            let active = store.activeBottomTab == tab
-                            Button {
-                                store.activeBottomTab = tab
-                            } label: {
-                                Text(tab.rawValue.uppercased())
-                                    .font(.system(size: 10, weight: .bold))
-                                    .tracking(0.7)
-                                    .foregroundStyle(active ? StudioTheme.auditionCyan : StudioTheme.textMuted)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(active ? StudioTheme.bgPanel : Color.clear, in: RoundedRectangle(cornerRadius: 4))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        Spacer()
-                        Text(store.statusMessage)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(StudioTheme.textSecondary)
-                            .lineLimit(1)
+                Group {
+                    switch store.activeBottomTab {
+                    case .mixer:
+                        MultitrackMixerView(store: store)
+                    case .analysis:
+                        PrecisionAnalysisDockView(store: store)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 28)
-                    .background(StudioTheme.bgVoid)
-                    .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
-
-                    Group {
-                        switch store.activeBottomTab {
-                        case .mixer:
-                            MultitrackMixerView(store: store)
-                        case .analysis:
-                            PrecisionAnalysisDockView(store: store)
-                        }
-                    }
-                    .frame(height: 215)
                 }
+                .frame(height: 220)
+                .background(StudioTheme.bgPanel)
             }
         }
-        .background(StudioTheme.bgPanel)
+        .background(StudioTheme.bgHeader)
         .overlay(alignment: .top) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
     }
 }
 
 // ============================================================================
-// Adobe Audition Transport & Emerald-Cyan Digital Timecode Bar
+// Compact Final Cut Pro / Logic Pro Bottom Utility & Zoom Strip
 // ============================================================================
 
-struct TransportBarView: View {
+private struct StudioStatusRibbon: View {
     @Bindable var store: StudioStore
 
     var body: some View {
-        HStack(spacing: 14) {
-            // Iconic Recessed Matte Digital Timecode Display
-            HStack(spacing: 8) {
-                Text(formatTimecode(store.transport.playhead, format: store.timeFormat, tempo: store.snapshot.tempo, sampleRate: store.snapshot.sampleRate))
-                    .font(.system(size: 19, weight: .bold, design: .monospaced))
-                    .foregroundStyle(store.transport.recording ? StudioTheme.recordRed : StudioTheme.timecodeGreen)
-                    .frame(minWidth: 122, alignment: .leading)
-
-                if store.transport.recording {
-                    Circle()
-                        .fill(StudioTheme.recordRed)
-                        .frame(width: 8, height: 8)
+        HStack(spacing: 12) {
+            // Segmented Dock Mode Switcher (Mixer | Meters & Scope)
+            HStack(spacing: 2) {
+                ForEach(BottomDockTab.allCases) { tab in
+                    let active = store.showBottomDock && store.activeBottomTab == tab
+                    Button {
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                            if store.activeBottomTab == tab && store.showBottomDock {
+                                store.showBottomDock = false
+                            } else {
+                                store.activeBottomTab = tab
+                                store.showBottomDock = true
+                            }
+                        }
+                    } label: {
+                        Text(tab.rawValue)
+                            .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .foregroundStyle(active ? .white : StudioTheme.textSecondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                active ? Color(white: 0.25) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(StudioTheme.border, lineWidth: 1))
+            .padding(2)
+            .background(StudioTheme.bgVoid.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
 
-            // Transport Buttons (Rewind, Stop, Play/Pause, Record, Loop, Monitor)
-            HStack(spacing: 5) {
-                transportBtn(icon: "backward.end.fill", active: false) { store.seek(to: 0) }
-                    .help("Return to Start (Home)")
-
-                transportBtn(icon: "stop.fill", active: false) { store.stopTransport() }
-                    .help("Stop")
-
-                transportBtn(
-                    icon: (store.transport.playing && !store.transport.paused) ? "pause.fill" : "play.fill",
-                    active: store.transport.playing && !store.transport.paused,
-                    activeColor: StudioTheme.meterGreen
-                ) { store.togglePlayPause() }
-                .help("Play / Pause (Space)")
-
-                transportBtn(
-                    icon: "record.circle.fill",
-                    active: store.transport.recording,
-                    activeColor: StudioTheme.recordRed
-                ) { store.toggleRecord() }
-                .help("Record (⇧R)")
-
-                transportBtn(
-                    icon: "repeat",
-                    active: store.loopEnabled,
-                    activeColor: StudioTheme.auditionCyan
-                ) { store.loopEnabled.toggle() }
-                .help("Loop Playback (L)")
-
-                transportBtn(
-                    icon: "mic.fill",
-                    active: store.transport.monitoring,
-                    activeColor: StudioTheme.auditionBlue
-                ) { store.toggleMonitoring() }
-                .help("Live Input Monitoring")
+            // Selection Range HUD
+            HStack(spacing: 10) {
+                rangePill("IN", store.snapshot.selection.t0)
+                rangePill("OUT", store.snapshot.selection.t1)
+                rangePill("LEN", store.snapshot.selection.duration)
             }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(StudioTheme.bgVoid.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+            // Subtle Status Message
+            Text(store.statusMessage)
+                .font(.system(size: 10.5))
+                .foregroundStyle(StudioTheme.textMuted)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
 
             // Playback Speed Shuttle
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 Text(String(format: "%.2fx", store.transport.speed))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(StudioTheme.textSecondary)
-                    .frame(width: 38, alignment: .trailing)
-                Slider(
+                    .frame(width: 36, alignment: .trailing)
+                LightroomSlider(
+                    title: "",
                     value: Binding(
                         get: { store.transport.speed },
                         set: { store.setPlaybackSpeed($0) }
                     ),
-                    in: 0.25...2.0
+                    range: 0.25...2.0,
+                    defaultValue: 1.0,
+                    accent: StudioTheme.auditionCyan,
+                    compact: true
                 )
-                .frame(width: 72)
-                .controlSize(.mini)
-                .onTapGesture(count: 2) { store.setPlaybackSpeed(1.0) }
+                .frame(width: 70)
             }
             .help("Playback Speed Shuttle (Double-click to reset 1.0x)")
 
-            Spacer(minLength: 8)
+            Rectangle().fill(StudioTheme.borderSubtle).frame(width: 0.75, height: 14)
 
-            // Selection Start / End / Duration Readout (Audition HUD)
-            HStack(spacing: 10) {
-                timeField("START", store.snapshot.selection.t0)
-                timeField("END", store.snapshot.selection.t1)
-                timeField("DUR", store.snapshot.selection.duration)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(StudioTheme.bgVoid.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(StudioTheme.borderSubtle, lineWidth: 1))
-
-            // Compact Live Master Stereo Output Meter + Resettable CLIP LED
-            HStack(spacing: 6) {
-                StudioLevelMeter(
-                    peakL: store.meters.master.peakL,
-                    peakR: store.meters.master.peakR,
-                    holdL: store.masterPeakHoldL,
-                    holdR: store.masterPeakHoldR,
-                    vertical: false
+            // Timeline Horizontal Zoom Control
+            HStack(spacing: 5) {
+                ProIconButton(systemName: "minus.magnifyingglass", size: 20, iconSize: 10, helpText: "Zoom Out (-)") {
+                    store.pixelsPerSecond = max(15, store.pixelsPerSecond * 0.75)
+                }
+                LightroomSlider(
+                    title: "",
+                    value: Binding(
+                        get: { Double(store.pixelsPerSecond) },
+                        set: { store.pixelsPerSecond = CGFloat($0) }
+                    ),
+                    range: 15...400,
+                    defaultValue: 95,
+                    accent: Color(white: 0.65),
+                    compact: true
                 )
-                .frame(width: 110, height: 16)
-
-                Button {
-                    store.masterClipped = false
-                } label: {
-                    Text("CLIP")
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(store.masterClipped ? .white : StudioTheme.textMuted)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
-                        .background(store.masterClipped ? StudioTheme.recordRed : StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 3))
+                .frame(width: 82)
+                ProIconButton(systemName: "plus.magnifyingglass", size: 20, iconSize: 10, helpText: "Zoom In (+)") {
+                    store.pixelsPerSecond = min(400, store.pixelsPerSecond * 1.33)
                 }
-                .buttonStyle(.plain)
-                .help("Click to reset Master Clip Indicator")
             }
-
-            // Timeline Horizontal Zoom Controls
-            HStack(spacing: 4) {
-                Button { store.pixelsPerSecond = max(15, store.pixelsPerSecond * 0.75) } label: {
-                    Image(systemName: "minus.magnifyingglass").font(.system(size: 11))
-                }
-                .buttonStyle(.plain)
-                Slider(value: $store.pixelsPerSecond, in: 15...400)
-                    .frame(width: 72)
-                    .controlSize(.mini)
-                Button { store.pixelsPerSecond = min(400, store.pixelsPerSecond * 1.33) } label: {
-                    Image(systemName: "plus.magnifyingglass").font(.system(size: 11))
-                }
-                .buttonStyle(.plain)
-            }
-            .foregroundStyle(StudioTheme.textSecondary)
         }
         .padding(.horizontal, 12)
-        .frame(height: 44)
+        .frame(height: 32)
         .background(StudioTheme.bgHeader)
         .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
     }
 
-    private func transportBtn(icon: String, active: Bool, activeColor: Color = StudioTheme.auditionCyan, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .bold))
-                .frame(width: 30, height: 26)
-                .foregroundStyle(active ? StudioTheme.bgVoid : StudioTheme.textPrimary)
-                .background(active ? activeColor : StudioTheme.bgElevated, in: RoundedRectangle(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(active ? activeColor : StudioTheme.border, lineWidth: 0.75))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func timeField(_ title: String, _ seconds: Double) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func rangePill(_ title: String, _ seconds: Double) -> some View {
+        HStack(spacing: 4) {
             Text(title)
-                .font(.system(size: 7.5, weight: .bold))
+                .font(.system(size: 8.5, weight: .semibold))
                 .foregroundStyle(StudioTheme.textMuted)
             Text(formatTimecode(seconds))
                 .font(.system(size: 10, weight: .medium, design: .monospaced))
-                .foregroundStyle(StudioTheme.textPrimary)
+                .monospacedDigit()
+                .foregroundStyle(StudioTheme.textSecondary)
         }
     }
 }
 
 // ============================================================================
-// Adobe Audition Real-Time Multitrack Mixer (Channel Strips + Master Bus)
+// Logic Pro Mixing Console (Calibrated Channel Strips + Pinned Master Bus)
 // ============================================================================
 
 private struct MultitrackMixerView: View {
@@ -232,41 +159,38 @@ private struct MultitrackMixerView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            // Scrollable Audio Track Channel Strips
             ScrollView(.horizontal, showsIndicators: true) {
                 HStack(spacing: 6) {
                     ForEach(store.snapshot.tracks.filter(\.isWave)) { track in
                         MixerChannelStripView(store: store, track: track)
                     }
 
-                    // Add track button right inside mixer
                     Button {
                         store.addWaveTrack(channels: 2)
                     } label: {
                         VStack(spacing: 6) {
                             Image(systemName: "plus.circle")
-                                .font(.system(size: 18))
+                                .font(.system(size: 17, weight: .light))
                             Text("Add Track")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 10, weight: .medium))
                         }
                         .foregroundStyle(StudioTheme.textMuted)
-                        .frame(width: 78, height: 196)
-                        .background(StudioTheme.bgVoid.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(StudioTheme.borderSubtle, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                        .frame(width: 78, height: 200)
+                        .background(StudioTheme.bgVoid.opacity(0.35), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(StudioTheme.borderSubtle, style: StrokeStyle(lineWidth: 1, dash: [4])))
                     }
                     .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, 9)
             }
 
             Rectangle().fill(StudioTheme.border).frame(width: 1)
 
-            // Pinned Studio MASTER Bus Strip
             MasterChannelStripView(store: store)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(StudioTheme.bgVoid.opacity(0.45))
+                .padding(.vertical, 9)
+                .background(StudioTheme.bgVoid.opacity(0.4))
         }
     }
 }
@@ -279,41 +203,45 @@ private struct MixerChannelStripView: View {
     private var reading: ChannelMeterReading {
         store.meters.tracks[String(track.id)] ?? ChannelMeterReading()
     }
+    private var isSelected: Bool { store.selectedTrackId == track.id }
 
     var body: some View {
-        VStack(spacing: 5) {
-            // Track Color Banner + Name
-            HStack(spacing: 4) {
-                Circle().fill(accent).frame(width: 6, height: 6)
+        VStack(spacing: 6) {
+            // Subtle Color Role Top Bar + Name
+            VStack(spacing: 0) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(accent)
+                    .frame(height: 2.5)
                 Text(track.name)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(StudioTheme.textPrimary)
                     .lineLimit(1)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 5)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(StudioTheme.bgHeader, in: RoundedRectangle(cornerRadius: 4))
+            .frame(maxWidth: .infinity)
+            .background(StudioTheme.bgVoid.opacity(0.55), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
-            // Mini FX Insert Slots (Audition Mixer Rack Preview!)
-            VStack(spacing: 2) {
+            // Audio FX Insert Slots (Logic Pro blue pills)
+            VStack(spacing: 2.5) {
                 let slots = track.rack?.slots ?? []
                 ForEach(0..<2, id: \.self) { i in
                     if i < slots.count {
                         Button {
                             store.openEffectEditor(slots[i].pluginId, trackId: track.id, slotIndex: slots[i].index)
                         } label: {
-                            HStack(spacing: 3) {
-                                Circle().fill(slots[i].active ? StudioTheme.auditionCyan : StudioTheme.textMuted).frame(width: 5, height: 5)
+                            HStack(spacing: 4) {
+                                Circle().fill(slots[i].active ? StudioTheme.auditionBlue : StudioTheme.textMuted).frame(width: 4.5, height: 4.5)
                                 Text(slots[i].name)
                                     .font(.system(size: 8.5, weight: .medium))
-                                    .foregroundStyle(StudioTheme.textPrimary)
+                                    .foregroundStyle(.white.opacity(0.9))
                                     .lineLimit(1)
                                 Spacer(minLength: 0)
                             }
-                            .padding(.horizontal, 4)
-                            .frame(height: 15)
-                            .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 3))
+                            .padding(.horizontal, 5)
+                            .frame(height: 16)
+                            .background(StudioTheme.auditionBlue.opacity(slots[i].active ? 0.25 : 0.08), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(StudioTheme.auditionBlue.opacity(0.35), lineWidth: 0.5))
                         }
                         .buttonStyle(.plain)
                     } else {
@@ -323,11 +251,11 @@ private struct MixerChannelStripView: View {
                             store.activeSidebarTab = .effects
                             store.showSidebar = true
                         } label: {
-                            Text("+ FX Slot")
-                                .font(.system(size: 8, design: .monospaced))
+                            Text("Audio FX")
+                                .font(.system(size: 8, weight: .medium))
                                 .foregroundStyle(StudioTheme.textMuted)
-                                .frame(maxWidth: .infinity, maxHeight: 15)
-                                .background(StudioTheme.bgVoid.opacity(0.4), in: RoundedRectangle(cornerRadius: 3))
+                                .frame(maxWidth: .infinity, maxHeight: 16)
+                                .background(StudioTheme.bgVoid.opacity(0.45), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }
@@ -335,7 +263,7 @@ private struct MixerChannelStripView: View {
             }
 
             // Rotary Pan Knob + M / S Buttons
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 StudioRotaryKnob(
                     value: Binding(
                         get: { Double(track.pan ?? 0) },
@@ -348,12 +276,12 @@ private struct MixerChannelStripView: View {
                 )
                 VStack(spacing: 3) {
                     miniBtn("M", active: track.mute ?? false, color: StudioTheme.muteOrange) { store.toggleMute(track.id) }
-                    miniBtn("S", active: track.solo ?? false, color: StudioTheme.soloYellow) { store.toggleSolo(track.id) }
+                    miniBtn("S", active: track.solo ?? false, color: StudioTheme.soloYellow, darkText: true) { store.toggleSolo(track.id) }
                 }
             }
 
-            // Vertical Studio dB Fader + Dual Stereo Meter
-            HStack(spacing: 8) {
+            // Calibrated Console Fader + Dual Segmented Stereo Meter
+            HStack(spacing: 7) {
                 VerticalStudioFader(
                     valueDb: Binding(
                         get: { Double(track.gainDb ?? 0) },
@@ -361,30 +289,46 @@ private struct MixerChannelStripView: View {
                     ),
                     accent: accent
                 )
-                .frame(width: 28, height: 84)
+                .frame(width: 30, height: 82)
 
                 StudioLevelMeter(peakL: reading.peakL, peakR: reading.peakR, vertical: true)
-                    .frame(width: 14, height: 84)
+                    .frame(width: 13, height: 82)
             }
 
             Text(String(format: "%+.1f dB", track.gainDb ?? 0))
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                .foregroundStyle(StudioTheme.timecodeGreen)
+                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(StudioTheme.textSecondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(StudioTheme.bgVoid.opacity(0.65), in: RoundedRectangle(cornerRadius: 3.5))
         }
-        .padding(6)
-        .frame(width: 96, height: 198)
-        .background(store.selectedTrackId == track.id ? StudioTheme.bgElevated : StudioTheme.bgPanel, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(store.selectedTrackId == track.id ? accent.opacity(0.75) : StudioTheme.border, lineWidth: 1))
+        .padding(7)
+        .frame(width: 100, height: 202)
+        .background(
+            LinearGradient(
+                colors: [isSelected ? Color(white: 0.175) : Color(white: 0.135), Color(white: 0.105)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(isSelected ? accent.opacity(0.65) : StudioTheme.borderLight, lineWidth: isSelected ? 1 : 0.5)
+        )
+        .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
         .onTapGesture { store.selectOnlyWaveTrack(track.id) }
     }
 
-    private func miniBtn(_ title: String, active: Bool, color: Color, action: @escaping () -> Void) -> some View {
+    private func miniBtn(_ title: String, active: Bool, color: Color, darkText: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                .font(.system(size: 8.5, weight: .bold, design: .rounded))
                 .frame(width: 22, height: 14)
-                .foregroundStyle(active ? StudioTheme.bgVoid : StudioTheme.textSecondary)
-                .background(active ? color : StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 3))
+                .foregroundStyle(active ? (darkText ? Color.black.opacity(0.85) : .white) : StudioTheme.textSecondary)
+                .background(active ? color : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 3.5, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5))
         }
         .buttonStyle(.plain)
     }
@@ -394,11 +338,12 @@ private struct MasterChannelStripView: View {
     @Bindable var store: StudioStore
 
     var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 6) {
             HStack {
-                Text("MASTER")
-                    .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(StudioTheme.auditionCyan)
+                Text("STEREO OUT")
+                    .font(.system(size: 9, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(StudioTheme.textPrimary)
                 Spacer()
                 Button {
                     store.rackTargetMaster = true
@@ -406,17 +351,17 @@ private struct MasterChannelStripView: View {
                     store.showSidebar = true
                 } label: {
                     Text("FX \(store.snapshot.masterRack.slots.count)")
-                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(StudioTheme.bgVoid)
+                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(StudioTheme.auditionCyan, in: RoundedRectangle(cornerRadius: 3))
+                        .padding(.vertical, 1.5)
+                        .background(StudioTheme.auditionBlue, in: RoundedRectangle(cornerRadius: 3.5))
                 }
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(StudioTheme.bgHeader, in: RoundedRectangle(cornerRadius: 4))
+            .padding(.vertical, 4)
+            .background(StudioTheme.bgVoid.opacity(0.65), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
 
             HStack(spacing: 10) {
                 VerticalStudioFader(
@@ -424,9 +369,9 @@ private struct MasterChannelStripView: View {
                         get: { Double(store.snapshot.masterGainDb) },
                         set: { store.setMasterGainDb(Float($0)) }
                     ),
-                    accent: StudioTheme.auditionCyan
+                    accent: StudioTheme.auditionBlue
                 )
-                .frame(width: 30, height: 132)
+                .frame(width: 32, height: 132)
 
                 StudioLevelMeter(
                     peakL: store.meters.master.peakL,
@@ -440,13 +385,28 @@ private struct MasterChannelStripView: View {
             }
 
             Text(String(format: "%+.1f dB", store.snapshot.masterGainDb))
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(StudioTheme.timecodeGreen)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(StudioTheme.bgVoid.opacity(0.75), in: RoundedRectangle(cornerRadius: 4))
         }
-        .padding(7)
-        .frame(width: 118, height: 198)
-        .background(StudioTheme.bgElevated, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(StudioTheme.auditionCyan.opacity(0.5), lineWidth: 1))
+        .padding(8)
+        .frame(width: 124, height: 202)
+        .background(
+            LinearGradient(
+                colors: [Color(white: 0.165), Color(white: 0.11)],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(StudioTheme.auditionBlue.opacity(0.45), lineWidth: 0.85)
+        )
+        .shadow(color: .black.opacity(0.4), radius: 4, y: 1)
     }
 }
 
@@ -464,37 +424,64 @@ private struct VerticalStudioFader: View {
     var body: some View {
         GeometryReader { geo in
             let h = geo.size.height
-            let capH: CGFloat = 16
+            let capH: CGFloat = 18
             let travel = max(1, h - capH)
             let yPos = travel * (1.0 - norm)
 
             ZStack(alignment: .top) {
-                // Fader rail groove
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.black.opacity(0.8))
-                    .frame(width: 5, height: h)
-                    .overlay(alignment: .bottom) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(accent.opacity(0.75))
-                            .frame(width: 3, height: max(0, h * norm))
+                // Calibrated console dB tick marks behind fader
+                Canvas { ctx, size in
+                    let marks: [Double] = [12, 6, 0, -6, -12, -24, -36, -48]
+                    for db in marks {
+                        let frac = 1.0 - (db - minDb) / (maxDb - minDb)
+                        let y = capH * 0.5 + travel * CGFloat(frac)
+                        let isZero = abs(db) < 0.1
+                        let tickW: CGFloat = isZero ? 11 : 6
+                        var p = Path()
+                        p.move(to: CGPoint(x: 1, y: y))
+                        p.addLine(to: CGPoint(x: 1 + tickW, y: y))
+                        p.move(to: CGPoint(x: size.width - 1 - tickW, y: y))
+                        p.addLine(to: CGPoint(x: size.width - 1, y: y))
+                        ctx.stroke(p, with: .color(Color.white.opacity(isZero ? 0.55 : 0.16)), lineWidth: isZero ? 1 : 0.65)
                     }
+                }
+                .allowsHitTesting(false)
 
-                // 0 dB unity tick mark
-                let zeroY = h * CGFloat(maxDb / (maxDb - minDb))
-                Rectangle()
-                    .fill(Color.white.opacity(0.45))
-                    .frame(width: 18, height: 1)
-                    .offset(y: zeroY)
+                // Recessed fader groove
+                Capsule()
+                    .fill(Color.black.opacity(0.85))
+                    .frame(width: 4, height: h)
+                    .overlay(alignment: .bottom) {
+                        Capsule()
+                            .fill(accent.opacity(0.7))
+                            .frame(width: 2.5, height: max(0, h * norm))
+                    }
+                    .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 0.5))
 
-                // Hardware fader cap
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(LinearGradient(colors: [Color(white: 0.42), Color(white: 0.22)], startPoint: .top, endPoint: .bottom))
+                // Machined brushed-aluminum Logic Pro fader cap
+                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color(white: 0.48), location: 0.0),
+                                .init(color: Color(white: 0.28), location: 0.44),
+                                .init(color: Color(white: 0.18), location: 0.50),
+                                .init(color: Color(white: 0.30), location: 0.56),
+                                .init(color: Color(white: 0.42), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
                     .frame(width: 24, height: capH)
                     .overlay {
-                        Rectangle().fill(Color.white.opacity(0.9)).frame(width: 16, height: 1.5)
+                        Rectangle().fill(Color.white.opacity(0.92)).frame(width: 18, height: 1.25)
                     }
-                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black.opacity(0.7), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.6), radius: 2, y: 1)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 3, style: .continuous)
+                            .strokeBorder(Color.black.opacity(0.75), lineWidth: 0.75)
+                    )
+                    .shadow(color: .black.opacity(0.7), radius: 2.5, y: 1.5)
                     .offset(y: yPos)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -514,7 +501,7 @@ private struct VerticalStudioFader: View {
 }
 
 // ============================================================================
-// Precision Meters + Live 60fps FFT Spectrum Analyzer + Stereo Phase Scope
+// Mastering Analysis Dock (RTA Spectrum + Lissajous Phase Scope + Master dBFS)
 // ============================================================================
 
 private struct PrecisionAnalysisDockView: View {
@@ -522,32 +509,35 @@ private struct PrecisionAnalysisDockView: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // 1. Live 60fps Real-Time Frequency Spectrum Analyzer (RTA)
-            VStack(alignment: .leading, spacing: 4) {
+            // 1. Live 60fps Real-Time Frequency Analyzer
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("REAL-TIME FREQUENCY ANALYSIS (RTA)")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(StudioTheme.auditionCyan)
+                    Text("REAL-TIME SPECTRUM (RTA)")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .tracking(0.8)
+                        .foregroundStyle(StudioTheme.textMuted)
                     Spacer()
-                    Button("Full Plot Spectrum…") { store.showPlotSpectrumSheet = true }
-                        .controlSize(.mini)
-                        .buttonStyle(.bordered)
+                    Button("Plot Spectrum…") { store.showPlotSpectrumSheet = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(StudioTheme.textPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
 
                 Canvas { ctx, size in
                     let bars = store.liveSpectrumDb
                     guard bars.count > 2 else { return }
 
-                    // Horizontal dB grid
                     for frac in [0.2, 0.4, 0.6, 0.8] {
                         var g = Path()
                         let y = size.height * frac
                         g.move(to: CGPoint(x: 0, y: y))
                         g.addLine(to: CGPoint(x: size.width, y: y))
-                        ctx.stroke(g, with: .color(Color.white.opacity(0.06)), lineWidth: 1)
+                        ctx.stroke(g, with: .color(Color.white.opacity(0.05)), lineWidth: 0.75)
                     }
 
-                    // Filled spectrum area + bright neon curve
                     var fillPath = Path()
                     var linePath = Path()
                     for (i, db) in bars.enumerated() {
@@ -567,45 +557,45 @@ private struct PrecisionAnalysisDockView: View {
                     fillPath.closeSubpath()
 
                     ctx.fill(fillPath, with: .linearGradient(
-                        Gradient(colors: [StudioTheme.auditionCyan.opacity(0.45), StudioTheme.auditionBlue.opacity(0.05)]),
+                        Gradient(colors: [StudioTheme.auditionCyan.opacity(0.35), StudioTheme.auditionBlue.opacity(0.04)]),
                         startPoint: .zero,
                         endPoint: CGPoint(x: 0, y: size.height)
                     ))
                     ctx.stroke(linePath, with: .color(StudioTheme.auditionCyan), lineWidth: 1.5)
                 }
-                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(StudioTheme.border, lineWidth: 1))
+                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.6))
             }
             .frame(maxWidth: .infinity)
 
-            // 2. Stereo Phase Correlation Meter + Lissajous Goniometer
-            VStack(alignment: .leading, spacing: 4) {
+            // 2. Stereo Phase Scope
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("PHASE SCOPE")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(StudioTheme.auditionCyan)
+                    Text("GONIOMETER")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .tracking(0.8)
+                        .foregroundStyle(StudioTheme.textMuted)
                     Spacer()
                     Text(String(format: "φ %+.2f", store.stereoCorrelation))
-                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(store.stereoCorrelation >= 0 ? StudioTheme.meterGreen : StudioTheme.recordRed)
                 }
 
                 Canvas { ctx, size in
                     let cx = size.width * 0.5
                     let cy = size.height * 0.5
-                    let r = min(cx, cy) - 6
+                    let r = min(cx, cy) - 7
 
-                    // Crosshair & circle
                     ctx.stroke(Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2)),
-                               with: .color(Color.white.opacity(0.1)), lineWidth: 1)
+                               with: .color(Color.white.opacity(0.08)), lineWidth: 0.75)
                     var axes = Path()
                     axes.move(to: CGPoint(x: cx - r, y: cy))
                     axes.addLine(to: CGPoint(x: cx + r, y: cy))
                     axes.move(to: CGPoint(x: cx, y: cy - r))
                     axes.addLine(to: CGPoint(x: cx, y: cy + r))
-                    ctx.stroke(axes, with: .color(Color.white.opacity(0.08)), lineWidth: 1)
+                    ctx.stroke(axes, with: .color(Color.white.opacity(0.06)), lineWidth: 0.75)
 
-                    // Mid/Side Lissajous plot
                     let count = min(256, min(store.scopeLeft.count, store.scopeRight.count))
                     var p = Path()
                     for i in 0..<count {
@@ -616,31 +606,31 @@ private struct PrecisionAnalysisDockView: View {
                         if i == 0 { p.move(to: CGPoint(x: x, y: y)) }
                         else { p.addLine(to: CGPoint(x: x, y: y)) }
                     }
-                    ctx.stroke(p, with: .color(StudioTheme.timecodeGreen.opacity(0.85)), lineWidth: 1.2)
+                    ctx.stroke(p, with: .color(StudioTheme.timecodeGreen.opacity(0.88)), lineWidth: 1.2)
                 }
-                .frame(width: 170)
-                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(StudioTheme.border, lineWidth: 1))
+                .frame(width: 174)
+                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.6))
 
-                // Phase correlation bar (-1 .. 0 .. +1)
                 GeometryReader { geo in
                     let norm = CGFloat((store.stereoCorrelation + 1.0) * 0.5)
                     ZStack(alignment: .leading) {
-                        RoundedRectangle(cornerRadius: 2).fill(StudioTheme.bgVoid)
-                        Rectangle()
+                        Capsule().fill(StudioTheme.bgVoid)
+                        Capsule()
                             .fill(store.stereoCorrelation >= 0 ? StudioTheme.meterGreen : StudioTheme.recordRed)
-                            .frame(width: 6)
-                            .offset(x: max(0, min(geo.size.width - 6, geo.size.width * norm - 3)))
+                            .frame(width: 8)
+                            .offset(x: max(0, min(geo.size.width - 8, geo.size.width * norm - 4)))
                     }
                 }
-                .frame(width: 170, height: 8)
+                .frame(width: 174, height: 6)
             }
 
-            // 3. Large Studio Master Precision Meters
-            VStack(alignment: .leading, spacing: 4) {
-                Text("MASTER dBFS")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(StudioTheme.auditionCyan)
+            // 3. Large Precision Master dBFS Meter
+            VStack(alignment: .leading, spacing: 5) {
+                Text("OUTPUT dBFS")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(StudioTheme.textMuted)
                 StudioLevelMeter(
                     peakL: store.meters.master.peakL,
                     peakR: store.meters.master.peakR,
@@ -650,11 +640,11 @@ private struct PrecisionAnalysisDockView: View {
                     showScale: true
                 )
                 .frame(width: 56)
-                .padding(6)
-                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(StudioTheme.border, lineWidth: 1))
+                .padding(7)
+                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.6))
             }
         }
-        .padding(10)
+        .padding(12)
     }
 }

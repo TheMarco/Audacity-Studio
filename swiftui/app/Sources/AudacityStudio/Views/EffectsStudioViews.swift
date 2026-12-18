@@ -316,19 +316,18 @@ struct EffectStudioSheetView: View {
                     get: { Double(intValues[p.key] ?? p.value?.intValue ?? Int(lo)) },
                     set: { intValues[p.key] = Int($0.rounded()); if isRealtime { pushParamsToEngine() } }
                 )
-                HStack {
-                    Text(p.displayName).font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    Text("\(Int(val.wrappedValue)) \(p.unit ?? "")")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(StudioTheme.timecodeGreen)
-                }
-                Slider(value: val, in: lo...hi, step: max(1, p.step ?? 1))
-                    .tint(StudioTheme.auditionCyan)
+                LightroomSlider(
+                    title: p.displayName,
+                    value: val,
+                    range: lo...hi,
+                    defaultValue: Double(p.default?.intValue ?? Int(lo)),
+                    accent: StudioTheme.auditionBlue,
+                    valueFormatter: { "\(Int($0.rounded())) \(p.unit ?? "")".trimmingCharacters(in: .whitespaces) }
+                )
 
             case "string":
                 HStack {
-                    Text(p.displayName).font(.system(size: 12, weight: .medium))
+                    Text(p.displayName).font(.system(size: 11.5, weight: .medium))
                     Spacer()
                     TextField("", text: Binding(
                         get: { stringValues[p.key] ?? p.value?.stringValue ?? "" },
@@ -345,20 +344,20 @@ struct EffectStudioSheetView: View {
                     get: { doubleValues[p.key] ?? p.value?.doubleValue ?? 0 },
                     set: { doubleValues[p.key] = $0; if isRealtime { pushParamsToEngine() } }
                 )
-                HStack {
-                    Text(p.displayName).font(.system(size: 12, weight: .medium))
-                    Spacer()
-                    Text(String(format: "%.2f %@", val.wrappedValue, p.unit ?? ""))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(StudioTheme.timecodeGreen)
-                }
-                Slider(value: val, in: lo...hi)
-                    .tint(StudioTheme.auditionCyan)
+                LightroomSlider(
+                    title: p.displayName,
+                    value: val,
+                    range: lo...hi,
+                    defaultValue: p.default?.doubleValue ?? 0,
+                    accent: StudioTheme.auditionBlue,
+                    valueFormatter: { String(format: "%.2f %@", $0, p.unit ?? "").trimmingCharacters(in: .whitespaces) }
+                )
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(StudioTheme.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
     }
 
     private func loadSchema() {

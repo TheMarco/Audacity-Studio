@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Lightroom & Final Cut Pro style dark obsidian Inspector, Media Pool, Effects Rack, Markers & History
 struct SidebarPanelsView: View {
     @Bindable var store: StudioStore
     @State private var fxSearch: String = ""
@@ -7,36 +8,45 @@ struct SidebarPanelsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Audition Panel Tabs
+            // Sleek Pro Inspector Tab Strip
             HStack(spacing: 2) {
                 ForEach(SidebarTab.allCases) { tab in
                     let active = store.activeSidebarTab == tab
                     Button {
-                        store.activeSidebarTab = tab
+                        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                            store.activeSidebarTab = tab
+                        }
                     } label: {
-                        VStack(spacing: 2) {
+                        VStack(spacing: 3) {
                             Image(systemName: tab.icon)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 11.5, weight: active ? .semibold : .regular))
                             Text(tab.rawValue)
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.system(size: 9.5, weight: active ? .semibold : .medium))
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .foregroundStyle(active ? StudioTheme.auditionCyan : StudioTheme.textSecondary)
-                        .background(active ? StudioTheme.bgPanel : Color.clear)
-                        .overlay(alignment: .top) {
+                        .padding(.vertical, 7)
+                        .foregroundStyle(active ? .white : StudioTheme.textMuted)
+                        .background(
+                            active ? Color.white.opacity(0.07) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .overlay(alignment: .bottom) {
                             if active {
-                                Rectangle().fill(StudioTheme.auditionCyan).frame(height: 2)
+                                Capsule()
+                                    .fill(StudioTheme.auditionBlue)
+                                    .frame(width: 22, height: 2)
+                                    .offset(y: 1)
                             }
                         }
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .background(StudioTheme.bgVoid)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+            .background(StudioTheme.bgHeader)
             .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
 
-            // Active Tab Body
             Group {
                 switch store.activeSidebarTab {
                 case .files:      filesPanel
@@ -53,46 +63,47 @@ struct SidebarPanelsView: View {
     }
 
     // ========================================================================
-    // 1. FILES / MEDIA POOL PANEL
+    // 1. MEDIA POOL (Final Cut Pro Browser style)
     // ========================================================================
 
     private var filesPanel: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("MEDIA POOL")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(StudioTheme.textMuted)
-                    .tracking(0.8)
-                Spacer()
+            sectionBar(title: "MEDIA POOL") {
                 Button { store.importAudioPanel() } label: {
                     Label("Import", systemImage: "plus")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(StudioTheme.textPrimary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
+                .buttonStyle(.plain)
             }
-            .padding(8)
-            .background(StudioTheme.bgElevated)
 
             ScrollView {
-                VStack(spacing: 4) {
+                VStack(spacing: 5) {
                     if store.mediaPool.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "waveform.badge.plus")
-                                .font(.system(size: 24))
+                                .font(.system(size: 24, weight: .light))
                                 .foregroundStyle(StudioTheme.textMuted)
-                            Text("Drop WAV, FLAC, MP3, AIFF, M4A, OGG or Opus files anywhere on the timeline")
+                            Text("Drop WAV, FLAC, MP3, AIFF, M4A, OGG or Opus files onto the timeline")
                                 .font(.system(size: 11))
                                 .foregroundStyle(StudioTheme.textSecondary)
                                 .multilineTextAlignment(.center)
                         }
-                        .padding(20)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 24)
+                        .frame(maxWidth: .infinity)
+                        .background(StudioTheme.bgVoid.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
                     } else {
                         ForEach(store.mediaPool) { item in
                             HStack(spacing: 8) {
                                 Image(systemName: "music.note")
+                                    .font(.system(size: 11))
                                     .foregroundStyle(StudioTheme.auditionCyan)
-                                VStack(alignment: .leading, spacing: 2) {
+                                VStack(alignment: .leading, spacing: 1) {
                                     Text(item.name)
                                         .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(StudioTheme.textPrimary)
@@ -103,61 +114,63 @@ struct SidebarPanelsView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer()
-                                Button {
+                                ProIconButton(systemName: "plus", size: 22, iconSize: 10, helpText: "Insert at Playhead") {
                                     store.importAudioURL(item.url, targetTrackId: store.selectedTrackId ?? -1, insertTime: store.transport.playhead)
-                                } label: {
-                                    Image(systemName: "plus.square")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(StudioTheme.auditionCyan)
                                 }
-                                .buttonStyle(.plain)
-                                .help("Insert onto Timeline at Playhead")
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 6)
-                            .background(StudioTheme.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(StudioTheme.bgElevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
                         }
                     }
 
-                    // Active Session Tracks Quick List
-                    Divider().padding(.vertical, 6)
+                    Rectangle().fill(StudioTheme.borderSubtle).frame(height: 0.75).padding(.vertical, 6)
+
                     HStack {
                         Text("SESSION TRACKS")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .tracking(0.8)
                             .foregroundStyle(StudioTheme.textMuted)
                         Spacer()
                     }
                     .padding(.horizontal, 4)
 
                     ForEach(store.snapshot.tracks.filter(\.isWave)) { tr in
-                        HStack(spacing: 6) {
-                            Circle()
+                        let selected = store.selectedTrackId == tr.id
+                        HStack(spacing: 7) {
+                            RoundedRectangle(cornerRadius: 1.5)
                                 .fill(StudioTheme.trackColor(tr.colorIndex))
-                                .frame(width: 7, height: 7)
+                                .frame(width: 3, height: 14)
                             Text(tr.name)
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(StudioTheme.textPrimary)
+                                .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? .white : StudioTheme.textPrimary)
                                 .lineLimit(1)
                             Spacer()
-                            Text("\(tr.clips?.count ?? 0) clips")
+                            Text("\(tr.clips?.count ?? 0)")
                                 .font(.system(size: 9.5, design: .monospaced))
                                 .foregroundStyle(StudioTheme.textMuted)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.black.opacity(0.3), in: Capsule())
                         }
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(store.selectedTrackId == tr.id ? StudioTheme.auditionBlue.opacity(0.2) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
-                        .onTapGesture {
-                            store.selectOnlyWaveTrack(tr.id)
-                        }
+                        .padding(.vertical, 6)
+                        .background(
+                            selected ? StudioTheme.auditionBlue.opacity(0.22) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture { store.selectOnlyWaveTrack(tr.id) }
                     }
                 }
-                .padding(8)
+                .padding(10)
             }
         }
     }
 
     // ========================================================================
-    // 2. ADOBE AUDITION EFFECTS RACK (Track / Master Bus Non-Destructive Chain + Browser)
+    // 2. LOGIC PRO / AUDITION EFFECTS RACK (Machined Slots + 93+ Plugin Browser)
     // ========================================================================
 
     private var effectsRackPanel: some View {
@@ -168,7 +181,7 @@ struct SidebarPanelsView: View {
         let targetTitle = store.rackTargetMaster ? "Master Bus" : (store.selectedTrack?.name ?? "Master Bus")
 
         return VStack(spacing: 0) {
-            // Track vs Master Bus Switcher + Master Power
+            // Segmented Track / Master Switch + Master Power
             HStack(spacing: 6) {
                 Picker("", selection: $store.rackTargetMaster) {
                     Text("Track FX").tag(false)
@@ -177,119 +190,164 @@ struct SidebarPanelsView: View {
                 .pickerStyle(.segmented)
                 .controlSize(.small)
 
-                Button {
+                ProIconButton(
+                    systemName: "power",
+                    isActive: rack.active,
+                    activeColor: StudioTheme.auditionBlue,
+                    size: 24,
+                    iconSize: 11,
+                    helpText: "Bypass / Enable Entire Rack"
+                ) {
                     store.toggleRealtimeRackActive(trackId: targetTrackId, active: !rack.active)
-                } label: {
-                    Image(systemName: "power")
-                        .font(.system(size: 11, weight: .bold))
-                        .frame(width: 24, height: 22)
-                        .foregroundStyle(rack.active ? StudioTheme.bgVoid : StudioTheme.textMuted)
-                        .background(rack.active ? StudioTheme.auditionCyan : StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 4))
                 }
-                .buttonStyle(.plain)
-                .help("Toggle Entire Effects Rack Power")
             }
-            .padding(8)
-            .background(StudioTheme.bgElevated)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(StudioTheme.bgHeader.opacity(0.65))
+            .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 0.75) }
 
             HStack {
-                Text("TARGET: \(targetTitle.uppercased())")
-                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(StudioTheme.auditionCyan)
+                Text(targetTitle.uppercased())
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(StudioTheme.textSecondary)
                     .lineLimit(1)
                 Spacer()
-                Text("\(rack.slots.count) / 16 slots")
+                Text("\(rack.slots.count) / 16")
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(StudioTheme.textMuted)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(StudioTheme.bgVoid.opacity(0.6))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
 
-            // Active Realtime Rack Slots
             ScrollView {
-                VStack(spacing: 4) {
-                    ForEach(rack.slots) { slot in
-                        HStack(spacing: 6) {
-                            // Slot Power LED
-                            Button {
-                                store.toggleRealtimeSlotActive(trackId: targetTrackId, slotIndex: slot.index, active: !slot.active)
-                            } label: {
-                                Circle()
-                                    .fill(slot.active ? StudioTheme.auditionCyan : StudioTheme.textMuted.opacity(0.35))
-                                    .frame(width: 9, height: 9)
-                                    .shadow(color: slot.active ? StudioTheme.auditionCyan.opacity(0.7) : .clear, radius: 3)
-                            }
-                            .buttonStyle(.plain)
-
-                            Text("\(slot.index + 1)")
-                                .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(StudioTheme.textMuted)
-                                .frame(width: 14)
-
-                            Button {
-                                store.openEffectEditor(slot.pluginId, trackId: targetTrackId, slotIndex: slot.index)
-                            } label: {
-                                HStack {
-                                    Text(slot.name)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(slot.active ? StudioTheme.textPrimary : StudioTheme.textMuted)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    Image(systemName: "slider.horizontal.3")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(StudioTheme.textSecondary)
-                                }
-                            }
-                            .buttonStyle(.plain)
-
-                            if slot.index > 0 {
+                VStack(spacing: 5) {
+                    if rack.slots.isEmpty {
+                        Text("No realtime inserts on \(targetTitle). Click '+ Rack' below to chain plugins.")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(StudioTheme.textMuted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(10)
+                            .background(StudioTheme.bgVoid.opacity(0.4), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    } else {
+                        ForEach(rack.slots) { slot in
+                            HStack(spacing: 7) {
+                                // Illuminated LED Power Dot
                                 Button {
-                                    store.moveRealtimeEffect(trackId: targetTrackId, from: slot.index, to: slot.index - 1)
+                                    store.toggleRealtimeSlotActive(trackId: targetTrackId, slotIndex: slot.index, active: !slot.active)
                                 } label: {
-                                    Image(systemName: "chevron.up").font(.system(size: 9))
+                                    Circle()
+                                        .fill(slot.active ? StudioTheme.auditionBlue : Color.white.opacity(0.18))
+                                        .frame(width: 8, height: 8)
+                                        .shadow(color: slot.active ? StudioTheme.auditionBlue.opacity(0.75) : .clear, radius: 4)
                                 }
                                 .buttonStyle(.plain)
-                                .foregroundStyle(StudioTheme.textMuted)
-                            }
 
-                            Button {
-                                store.removeRealtimeEffect(trackId: targetTrackId, slotIndex: slot.index)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.system(size: 9, weight: .bold))
+                                Text("\(slot.index + 1)")
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                                     .foregroundStyle(StudioTheme.textMuted)
+                                    .frame(width: 14)
+
+                                Button {
+                                    store.openEffectEditor(slot.pluginId, trackId: targetTrackId, slotIndex: slot.index)
+                                } label: {
+                                    HStack {
+                                        Text(slot.name)
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(slot.active ? StudioTheme.textPrimary : StudioTheme.textMuted)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Image(systemName: "slider.horizontal.3")
+                                            .font(.system(size: 10))
+                                            .foregroundStyle(StudioTheme.textSecondary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+
+                                if slot.index > 0 {
+                                    Button {
+                                        store.moveRealtimeEffect(trackId: targetTrackId, from: slot.index, to: slot.index - 1)
+                                    } label: {
+                                        Image(systemName: "chevron.up").font(.system(size: 9))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .foregroundStyle(StudioTheme.textMuted)
+                                }
+
+                                Button {
+                                    store.removeRealtimeEffect(trackId: targetTrackId, slotIndex: slot.index)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9, weight: .semibold))
+                                        .foregroundStyle(StudioTheme.textMuted)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
+                            .background(
+                                LinearGradient(
+                                    colors: [StudioTheme.bgElevated, Color(white: 0.125)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(slot.active ? StudioTheme.auditionBlue.opacity(0.4) : StudioTheme.borderSubtle, lineWidth: 0.65)
+                            )
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 6)
-                        .background(StudioTheme.bgElevated, in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(slot.active ? StudioTheme.auditionCyan.opacity(0.35) : StudioTheme.borderSubtle, lineWidth: 1))
                     }
 
-                    // Searchable Browser for ALL 93+ Audacity Built-in, AudioUnit, VST3 & Nyquist Plugins!
-                    Divider().padding(.vertical, 6)
+                    Rectangle().fill(StudioTheme.borderSubtle).frame(height: 0.75).padding(.vertical, 6)
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("ADD REALTIME / OFFLINE EFFECT (\(store.effects.count))")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(StudioTheme.textMuted)
+                    // Plugin Browser
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text("PLUGIN LIBRARY")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .tracking(0.8)
+                                .foregroundStyle(StudioTheme.textMuted)
+                            Spacer()
+                            Text("\(store.effects.count) available")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(StudioTheme.textMuted)
+                        }
 
-                        TextField("Search effects, AU, VST3, Nyquist…", text: $fxSearch)
-                            .textFieldStyle(.roundedBorder)
-                            .controlSize(.small)
+                        // Clean macOS search pill
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(StudioTheme.textMuted)
+                            TextField("Search effects, AU, VST3, Nyquist…", text: $fxSearch)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 11))
+                            if !fxSearch.isEmpty {
+                                Button { fxSearch = "" } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(StudioTheme.textMuted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(StudioTheme.bgVoid.opacity(0.7), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 4) {
                                 ForEach(["All", "Audacity", "AudioUnit", "VST3", "Nyquist"], id: \.self) { fam in
+                                    let active = fxFamilyFilter == fam
                                     Button(fam) { fxFamilyFilter = fam }
                                         .buttonStyle(.plain)
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .foregroundStyle(fxFamilyFilter == fam ? StudioTheme.bgVoid : StudioTheme.textSecondary)
-                                        .background(fxFamilyFilter == fam ? StudioTheme.auditionCyan : StudioTheme.bgVoid, in: Capsule())
+                                        .font(.system(size: 9.5, weight: active ? .semibold : .medium))
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3.5)
+                                        .foregroundStyle(active ? .white : StudioTheme.textSecondary)
+                                        .background(active ? StudioTheme.auditionBlue : Color.white.opacity(0.05), in: Capsule())
                                 }
                             }
                         }
@@ -301,7 +359,7 @@ struct SidebarPanelsView: View {
                                         .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(StudioTheme.textPrimary)
                                         .lineLimit(1)
-                                    Text("\(fx.family) • \(fx.category)")
+                                    Text("\(fx.family) · \(fx.category)")
                                         .font(.system(size: 9))
                                         .foregroundStyle(StudioTheme.textMuted)
                                         .lineLimit(1)
@@ -312,32 +370,30 @@ struct SidebarPanelsView: View {
                                         store.addRealtimeEffect(trackId: targetTrackId, pluginId: fx.id)
                                     }
                                     .buttonStyle(.plain)
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2.5)
-                                    .foregroundStyle(StudioTheme.bgVoid)
-                                    .background(StudioTheme.auditionCyan, in: RoundedRectangle(cornerRadius: 4))
-                                    .help("Insert into Real-Time Effects Rack")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .foregroundStyle(.white)
+                                    .background(StudioTheme.auditionBlue.opacity(0.85), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 }
                                 Button("Open") {
                                     store.openEffectEditor(fx.id)
                                 }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2.5)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
                                 .foregroundStyle(StudioTheme.textPrimary)
-                                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 4))
-                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(StudioTheme.border, lineWidth: 0.75))
-                                .help("Open Offline / Destructive Effect Editor")
+                                .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
                             }
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 5)
-                            .background(StudioTheme.bgVoid.opacity(0.45), in: RoundedRectangle(cornerRadius: 5))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5.5)
+                            .background(StudioTheme.bgVoid.opacity(0.4), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                     }
                 }
-                .padding(8)
+                .padding(10)
             }
         }
     }
@@ -353,7 +409,7 @@ struct SidebarPanelsView: View {
     }
 
     // ========================================================================
-    // 3. MARKERS PANEL (Adobe Audition Markers <-> AU3 LabelTrack)
+    // 3. MARKERS PANEL
     // ========================================================================
 
     private var markersPanel: some View {
@@ -362,98 +418,77 @@ struct SidebarPanelsView: View {
             .flatMap { tr in (tr.labels ?? []).map { (tr.id, $0) } }
 
         return VStack(spacing: 0) {
-            HStack {
-                Text("MARKERS (\(allLabels.count))")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(StudioTheme.textMuted)
-                Spacer()
-                Button { store.addMarker(title: "Marker \(allLabels.count + 1)") } label: {
-                    Image(systemName: "plus")
+            sectionBar(title: "MARKERS (\(allLabels.count))") {
+                HStack(spacing: 4) {
+                    ProIconButton(systemName: "plus", size: 22, iconSize: 10, helpText: "Add Marker (M)") {
+                        store.addMarker(title: "Marker \(allLabels.count + 1)")
+                    }
+                    ProIconButton(systemName: "square.and.arrow.up", size: 22, iconSize: 10, helpText: "Export Labels") {
+                        store.exportLabelsPanel()
+                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .help("Add Marker at Playhead / Selection (M)")
-
-                Button { store.exportLabelsPanel() } label: {
-                    Image(systemName: "square.and.arrow.up")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .help("Export Labels")
             }
-            .padding(8)
-            .background(StudioTheme.bgElevated)
 
             ScrollView {
-                VStack(spacing: 4) {
+                VStack(spacing: 5) {
                     if allLabels.isEmpty {
-                        Text("No markers yet. Press '+' to add a point or region marker.")
+                        Text("No markers yet. Press M or '+' to add a marker.")
                             .font(.system(size: 11))
                             .foregroundStyle(StudioTheme.textMuted)
                             .padding(16)
                     } else {
                         ForEach(allLabels, id: \.1.id) { (trackId, lbl) in
-                            HStack(spacing: 6) {
+                            HStack(spacing: 8) {
                                 Image(systemName: lbl.t1 > lbl.t0 ? "bracket.square" : "bookmark.fill")
                                     .font(.system(size: 10))
                                     .foregroundStyle(StudioTheme.soloYellow)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(lbl.title)
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(StudioTheme.textPrimary)
                                     Text("\(formatTimecode(lbl.t0)) – \(formatTimecode(lbl.t1))")
                                         .font(.system(size: 9.5, design: .monospaced))
+                                        .monospacedDigit()
                                         .foregroundStyle(StudioTheme.textMuted)
                                 }
                                 Spacer()
-                                Button {
+                                ProIconButton(systemName: "trash", size: 22, iconSize: 10, helpText: "Delete Marker") {
                                     store.deleteMarker(trackId: trackId, labelId: lbl.id)
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(StudioTheme.textMuted)
                                 }
-                                .buttonStyle(.plain)
                             }
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 9)
                             .padding(.vertical, 6)
-                            .background(StudioTheme.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
+                            .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                            .contentShape(Rectangle())
                             .onTapGesture {
                                 store.seek(to: lbl.t0)
-                                if lbl.t1 > lbl.t0 {
-                                    store.setSelection(t0: lbl.t0, t1: lbl.t1)
-                                }
+                                if lbl.t1 > lbl.t0 { store.setSelection(t0: lbl.t0, t1: lbl.t1) }
                             }
                         }
                     }
                 }
-                .padding(8)
+                .padding(10)
             }
         }
     }
 
     // ========================================================================
-    // 4. HISTORY PANEL (Audition Time-Travel Undo Stack <-> AU3 UndoManager)
+    // 4. HISTORY PANEL (Lightroom / Audition Time-Travel Undo Stack)
     // ========================================================================
 
     private var historyPanel: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("UNDO HISTORY")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(StudioTheme.textMuted)
-                Spacer()
-                Button("Undo") { store.undo() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(!store.snapshot.canUndo)
-                Button("Redo") { store.redo() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .disabled(!store.snapshot.canRedo)
+            sectionBar(title: "HISTORY") {
+                HStack(spacing: 4) {
+                    ProIconButton(systemName: "arrow.uturn.backward", size: 22, iconSize: 10, helpText: "Undo") { store.undo() }
+                        .disabled(!store.snapshot.canUndo)
+                        .opacity(store.snapshot.canUndo ? 1 : 0.35)
+                    ProIconButton(systemName: "arrow.uturn.forward", size: 22, iconSize: 10, helpText: "Redo") { store.redo() }
+                        .disabled(!store.snapshot.canRedo)
+                        .opacity(store.snapshot.canRedo ? 1 : 0.35)
+                }
             }
-            .padding(8)
-            .background(StudioTheme.bgElevated)
 
             ScrollView {
                 VStack(spacing: 2) {
@@ -463,142 +498,158 @@ struct SidebarPanelsView: View {
                         HStack(spacing: 8) {
                             Text("\(item.index)")
                                 .font(.system(size: 9.5, design: .monospaced))
-                                .foregroundStyle(isCurrent ? StudioTheme.bgVoid : StudioTheme.textMuted)
+                                .foregroundStyle(isCurrent ? .white.opacity(0.8) : StudioTheme.textMuted)
                                 .frame(width: 22, alignment: .trailing)
                             Text(item.label.isEmpty ? "Initial State" : item.label)
-                                .font(.system(size: 11, weight: isCurrent ? .bold : .regular))
-                                .foregroundStyle(isCurrent ? StudioTheme.bgVoid : (isFuture ? StudioTheme.textMuted : StudioTheme.textPrimary))
+                                .font(.system(size: 11, weight: isCurrent ? .semibold : .regular))
+                                .foregroundStyle(isCurrent ? .white : (isFuture ? StudioTheme.textMuted : StudioTheme.textPrimary))
                                 .lineLimit(1)
                             Spacer()
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(isCurrent ? StudioTheme.auditionCyan : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(
+                            isCurrent ? StudioTheme.auditionBlue.opacity(0.85) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
                         .contentShape(Rectangle())
-                        .onTapGesture {
-                            store.jumpToHistory(item.index)
-                        }
+                        .onTapGesture { store.jumpToHistory(item.index) }
                     }
                 }
-                .padding(8)
+                .padding(10)
             }
         }
     }
 
     // ========================================================================
-    // 5. PROPERTIES INSPECTOR (Selected Clip Time-Stretch / Pitch / Gain / Fades)
+    // 5. LIGHTROOM-STYLE CLIP & SESSION INSPECTOR
     // ========================================================================
 
     private var propertiesPanel: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 if let track = store.selectedTrack, let clip = store.selectedClip {
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("CLIP PROPERTIES")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundStyle(StudioTheme.auditionCyan)
-                                Spacer()
-                                Text(clip.name)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(StudioTheme.textPrimary)
-                                    .lineLimit(1)
-                            }
-
-                            LabeledContent("Start") {
-                                Text(formatTimecode(clip.start)).font(.system(size: 11, design: .monospaced))
-                            }
-                            LabeledContent("Duration") {
-                                Text(formatTimecode(clip.duration)).font(.system(size: 11, design: .monospaced))
-                            }
-
-                            Divider()
-
-                            // Real-Time Non-Destructive Time-Stretch (StaffPad / AU3)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text("Time Stretch")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                    Spacer()
-                                    Text(String(format: "%.0f%%", clip.stretchRatio * 100))
-                                        .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(StudioTheme.timecodeGreen)
-                                }
-                                Slider(
-                                    value: Binding(
-                                        get: { clip.stretchRatio },
-                                        set: { store.setClipStretch(trackId: track.id, clipId: clip.id, ratio: $0) }
-                                    ),
-                                    in: 0.25...4.0
-                                )
-                                .controlSize(.small)
-                            }
-
-                            // Real-Time Pitch Shift (Cents / Semitones)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text("Pitch Shift")
-                                        .font(.system(size: 10.5, weight: .medium))
-                                    Spacer()
-                                    Text(String(format: "%+.2f st", Double(clip.centShift) / 100.0))
-                                        .font(.system(size: 10.5, design: .monospaced))
-                                        .foregroundStyle(StudioTheme.timecodeGreen)
-                                }
-                                Slider(
-                                    value: Binding(
-                                        get: { Double(clip.centShift) },
-                                        set: { store.setClipPitch(trackId: track.id, clipId: clip.id, cents: Int($0.rounded())) }
-                                    ),
-                                    in: -1200...1200,
-                                    step: 50
-                                )
-                                .controlSize(.small)
-                            }
-
-                            HStack(spacing: 6) {
-                                Button("Fade In 0.5s") {
-                                    store.applyClipFadeIn(trackId: track.id, clipId: clip.id, duration: 0.5, curve: 1)
-                                }
-                                .controlSize(.mini)
-                                .buttonStyle(.bordered)
-                                Button("Fade Out 0.5s") {
-                                    store.applyClipFadeOut(trackId: track.id, clipId: clip.id, duration: 0.5, curve: 1)
-                                }
-                                .controlSize(.mini)
-                                .buttonStyle(.bordered)
-                            }
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("AUDIO CLIP")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .tracking(0.9)
+                                .foregroundStyle(StudioTheme.textMuted)
+                            Spacer()
+                            Text(clip.name)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(StudioTheme.textPrimary)
+                                .lineLimit(1)
                         }
-                        .padding(4)
+
+                        VStack(spacing: 6) {
+                            inspectorRow("Start", formatTimecode(clip.start))
+                            inspectorRow("Duration", formatTimecode(clip.duration))
+                        }
+
+                        Rectangle().fill(StudioTheme.borderSubtle).frame(height: 0.75)
+
+                        LightroomSlider(
+                            title: "Time Stretch",
+                            value: Binding(
+                                get: { clip.stretchRatio },
+                                set: { store.setClipStretch(trackId: track.id, clipId: clip.id, ratio: $0) }
+                            ),
+                            range: 0.25...4.0,
+                            defaultValue: 1.0,
+                            accent: StudioTheme.auditionBlue,
+                            valueFormatter: { String(format: "%.0f%%", $0 * 100) }
+                        )
+
+                        LightroomSlider(
+                            title: "Pitch Shift",
+                            value: Binding(
+                                get: { Double(clip.centShift) },
+                                set: { store.setClipPitch(trackId: track.id, clipId: clip.id, cents: Int($0.rounded())) }
+                            ),
+                            range: -1200...1200,
+                            defaultValue: 0.0,
+                            accent: StudioTheme.auditionCyan,
+                            valueFormatter: { String(format: "%+.2f st", $0 / 100.0) }
+                        )
+
+                        HStack(spacing: 6) {
+                            Button("Fade In 0.5s") {
+                                store.applyClipFadeIn(trackId: track.id, clipId: clip.id, duration: 0.5, curve: 1)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+
+                            Button("Fade Out 0.5s") {
+                                store.applyClipFadeOut(trackId: track.id, clipId: clip.id, duration: 0.5, curve: 1)
+                            }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                        }
                     }
+                    .padding(12)
+                    .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
                 } else {
-                    Text("Select a clip in the Multitrack timeline to inspect Time-Stretch, Pitch Shift, Fades, and Envelope settings.")
+                    Text("Select a clip in the timeline to adjust Time-Stretch, Pitch Shift, and Fades.")
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.textMuted)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(StudioTheme.bgVoid.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
 
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("SESSION FORMAT")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(StudioTheme.auditionCyan)
-                        LabeledContent("Sample Rate") {
-                            Text("\(Int(store.snapshot.sampleRate)) Hz").font(.system(size: 11, design: .monospaced))
-                        }
-                        LabeledContent("Tempo") {
-                            Text("\(Int(store.snapshot.tempo)) BPM (\(store.snapshot.timeSigUpper)/\(store.snapshot.timeSigLower))")
-                                .font(.system(size: 11, design: .monospaced))
-                        }
-                        LabeledContent("Noise Print") {
-                            Text(store.snapshot.hasNoiseProfile ? "Captured" : "None")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(store.snapshot.hasNoiseProfile ? StudioTheme.meterGreen : StudioTheme.textMuted)
-                        }
-                    }
-                    .padding(4)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("SESSION FORMAT")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .tracking(0.9)
+                        .foregroundStyle(StudioTheme.textMuted)
+                    inspectorRow("Sample Rate", "\(Int(store.snapshot.sampleRate)) Hz")
+                    inspectorRow("Tempo", "\(Int(store.snapshot.tempo)) BPM (\(store.snapshot.timeSigUpper)/\(store.snapshot.timeSigLower))")
+                    inspectorRow("Noise Print", store.snapshot.hasNoiseProfile ? "Captured" : "None",
+                                 valueColor: store.snapshot.hasNoiseProfile ? StudioTheme.meterGreen : StudioTheme.textMuted)
                 }
+                .padding(12)
+                .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
             }
             .padding(10)
+        }
+    }
+
+    private func sectionBar<Trailing: View>(title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack {
+            Text(title)
+                .font(.system(size: 9.5, weight: .semibold))
+                .tracking(0.9)
+                .foregroundStyle(StudioTheme.textMuted)
+            Spacer()
+            trailing()
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(StudioTheme.bgHeader.opacity(0.65))
+        .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 0.75) }
+    }
+
+    private func inspectorRow(_ key: String, _ val: String, valueColor: Color = StudioTheme.textPrimary) -> some View {
+        HStack {
+            Text(key)
+                .font(.system(size: 11))
+                .foregroundStyle(StudioTheme.textSecondary)
+            Spacer()
+            Text(val)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
         }
     }
 }

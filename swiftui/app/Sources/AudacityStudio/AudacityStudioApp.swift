@@ -7,6 +7,15 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        DispatchQueue.main.async {
+            for win in NSApp.windows {
+                win.titlebarAppearsTransparent = true
+                win.titleVisibility = .hidden
+                win.styleMask.insert(.fullSizeContentView)
+                win.backgroundColor = NSColor(white: 0.082, alpha: 1.0)
+            }
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 

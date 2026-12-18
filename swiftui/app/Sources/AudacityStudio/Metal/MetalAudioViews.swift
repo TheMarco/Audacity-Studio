@@ -29,7 +29,6 @@ final class MetalAudioContext {
         device = dev
         commandQueue = queue
 
-        // Load compiled metallib or compile AudioShaders.metal source cleanly (both SPM and .app bundle)
         var library: MTLLibrary? = nil
         if let url = Bundle.module.url(forResource: "AudioShaders", withExtension: "metal"),
            let src = try? String(contentsOf: url, encoding: .utf8) {
@@ -99,7 +98,7 @@ private struct SpectrogramUniforms {
 }
 
 private func colorToSIMD4(_ color: Color, alpha: Float = 1.0) -> SIMD4<Float> {
-    let ns = NSColor(color).usingColorSpace(.sRGB) ?? NSColor.cyan
+    let ns = NSColor(color).usingColorSpace(.sRGB) ?? NSColor.systemTeal
     return SIMD4<Float>(Float(ns.redComponent), Float(ns.greenComponent), Float(ns.blueComponent), alpha)
 }
 
@@ -121,7 +120,7 @@ struct MetalWaveformView: NSViewRepresentable {
         let view = MTKView()
         view.device = MetalAudioContext.shared.device
         view.colorPixelFormat = .bgra8Unorm
-        view.clearColor = MTLClearColor(red: 0.08, green: 0.095, blue: 0.115, alpha: 1.0)
+        view.clearColor = MTLClearColor(red: 0.065, green: 0.065, blue: 0.072, alpha: 1.0)
         view.isPaused = true
         view.enableSetNeedsDisplay = true
         view.layer?.isOpaque = true
@@ -154,9 +153,9 @@ struct MetalWaveformView: NSViewRepresentable {
         private var peakBuffer: MTLBuffer?
         private var columnCount: UInt32 = 0
         private var uniforms = WaveformUniforms(
-            peakColor: SIMD4(0.15, 0.85, 0.68, 0.82),
-            rmsColor: SIMD4(0.32, 0.96, 0.82, 0.96),
-            bgColor: SIMD4(0.08, 0.10, 0.12, 1.0),
+            peakColor: SIMD4(0.20, 0.72, 0.64, 0.74),
+            rmsColor: SIMD4(0.38, 0.88, 0.82, 0.92),
+            bgColor: SIMD4(0.065, 0.065, 0.072, 1.0),
             zeroLineColor: SIMD4(1, 1, 1, 0.14),
             columnCount: 0,
             gainScale: 1.0,
@@ -166,12 +165,17 @@ struct MetalWaveformView: NSViewRepresentable {
         private var lastHash: Int = 0
 
         func update(peaks: [Float], accent: Color, bg: Color, gain: Float, fadeIn: Float, fadeOut: Float) {
-            let base = colorToSIMD4(accent, alpha: 0.78)
-            let rms = SIMD4<Float>(min(1, base.x * 1.25 + 0.12), min(1, base.y * 1.2 + 0.12), min(1, base.z * 1.2 + 0.12), 0.95)
+            let base = colorToSIMD4(accent, alpha: 0.72)
+            let rms = SIMD4<Float>(
+                min(1, base.x * 1.18 + 0.16),
+                min(1, base.y * 1.18 + 0.16),
+                min(1, base.z * 1.18 + 0.16),
+                0.92
+            )
             uniforms.peakColor = base
             uniforms.rmsColor = rms
             uniforms.bgColor = colorToSIMD4(bg, alpha: 1.0)
-            uniforms.zeroLineColor = SIMD4<Float>(base.x, base.y, base.z, 0.25)
+            uniforms.zeroLineColor = SIMD4<Float>(base.x * 0.7 + 0.3, base.y * 0.7 + 0.3, base.z * 0.7 + 0.3, 0.25)
             uniforms.gainScale = gain
             uniforms.fadeInFrac = fadeIn
             uniforms.fadeOutFrac = fadeOut
@@ -227,7 +231,7 @@ struct MetalWaveformView: NSViewRepresentable {
 }
 
 // ============================================================================
-// Metal GPU Spectral Frequency Display (Adobe Audition Magma/Thermal STFT)
+// Metal GPU Spectral Frequency Display
 // ============================================================================
 
 struct MetalSpectrogramView: NSViewRepresentable {
@@ -235,7 +239,7 @@ struct MetalSpectrogramView: NSViewRepresentable {
     let texWidth: Int
     let texHeight: Int
     var colormap: Int = 0
-    var selectionNormalized: CGRect? = nil // x: 0..1, y: 0..1 (0=bottom low freq, 1=top high freq)
+    var selectionNormalized: CGRect? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -243,7 +247,7 @@ struct MetalSpectrogramView: NSViewRepresentable {
         let view = MTKView()
         view.device = MetalAudioContext.shared.device
         view.colorPixelFormat = .bgra8Unorm
-        view.clearColor = MTLClearColor(red: 0.04, green: 0.045, blue: 0.06, alpha: 1.0)
+        view.clearColor = MTLClearColor(red: 0.035, green: 0.035, blue: 0.04, alpha: 1.0)
         view.isPaused = true
         view.enableSetNeedsDisplay = true
         view.delegate = context.coordinator
@@ -334,7 +338,7 @@ struct MetalSpectrogramView: NSViewRepresentable {
 }
 
 // ============================================================================
-// Pro Studio Hardware Controls: Rotary Knob & Multi-Zone dB Level Meter
+// Machined Apple Pro Hardware Controls: Precision Rotary Dial & Segmented dB Meter
 // ============================================================================
 
 struct StudioRotaryKnob: View {
@@ -347,6 +351,7 @@ struct StudioRotaryKnob: View {
     var onEditingEnd: (() -> Void)? = nil
 
     @State private var dragStartVal: Double? = nil
+    @State private var isHovering: Bool = false
 
     private var normalized: Double {
         let span = max(1e-6, range.upperBound - range.lowerBound)
@@ -356,50 +361,71 @@ struct StudioRotaryKnob: View {
     var body: some View {
         VStack(spacing: 2) {
             ZStack {
-                // Track arc (-135 deg to +135 deg)
+                // Recessed outer dial ring track (-135° .. +135°)
                 Circle()
                     .trim(from: 0.125, to: 0.875)
-                    .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(Color.black.opacity(0.65), style: StrokeStyle(lineWidth: 3.0, lineCap: .round))
+                    .rotationEffect(.degrees(90))
+
+                Circle()
+                    .trim(from: 0.125, to: 0.875)
+                    .stroke(Color.white.opacity(0.11), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
                     .rotationEffect(.degrees(90))
 
                 // Active arc
                 if range.lowerBound < 0 && range.upperBound > 0 {
-                    // Bipolar pan/gain arc centered at 0.5
                     let center = (0.0 - range.lowerBound) / (range.upperBound - range.lowerBound)
                     let lo = min(center, normalized)
                     let hi = max(center, normalized)
                     Circle()
                         .trim(from: 0.125 + lo * 0.75, to: 0.125 + hi * 0.75)
-                        .stroke(accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .stroke(accent, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                         .rotationEffect(.degrees(90))
                 } else {
                     Circle()
                         .trim(from: 0.125, to: 0.125 + normalized * 0.75)
-                        .stroke(accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .stroke(accent, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                         .rotationEffect(.degrees(90))
                 }
 
-                // Brushed dial cap
+                // Brushed anodized aluminum dial cap (double-bezel)
                 Circle()
                     .fill(
-                        RadialGradient(
-                            colors: [Color(white: 0.28), Color(white: 0.13)],
-                            center: .topLeading,
-                            startRadius: 1,
-                            endRadius: size * 0.6
+                        AngularGradient(
+                            colors: [
+                                Color(white: 0.27),
+                                Color(white: 0.17),
+                                Color(white: 0.31),
+                                Color(white: 0.15),
+                                Color(white: 0.27)
+                            ],
+                            center: .center
                         )
                     )
-                    .padding(4)
-                    .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 0.75).padding(4))
+                    .padding(3.5)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(isHovering ? 0.34 : 0.22), Color.black.opacity(0.75)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.85
+                            )
+                            .padding(3.5)
+                    )
+                    .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
 
-                // Pointer notch
-                Rectangle()
-                    .fill(Color.white)
-                    .frame(width: 1.6, height: size * 0.26)
-                    .offset(y: -size * 0.19)
+                // Etched pointer line
+                Capsule()
+                    .fill(Color.white.opacity(0.95))
+                    .frame(width: 1.5, height: size * 0.24)
+                    .offset(y: -size * 0.20)
                     .rotationEffect(.degrees(-135 + normalized * 270))
             }
             .frame(width: size, height: size)
+            .onHover { isHovering = $0 }
             .gesture(
                 DragGesture(minimumDistance: 1)
                     .onChanged { g in
@@ -419,8 +445,9 @@ struct StudioRotaryKnob: View {
 
             if let label {
                 Text(label)
-                    .font(.system(size: 9, weight: .medium, design: .monospaced))
-                    .foregroundStyle(StudioTheme.textSecondary)
+                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(StudioTheme.textMuted)
                     .lineLimit(1)
             }
         }
@@ -438,7 +465,6 @@ struct StudioLevelMeter: View {
     var showScale: Bool = false
 
     private func dbToNorm(_ db: Float) -> CGFloat {
-        // Calibrated studio meter scale: -60 dB .. 0 dB
         let clamped = max(-60.0, min(0.0, db))
         return CGFloat((clamped + 60.0) / 60.0)
     }
@@ -446,18 +472,19 @@ struct StudioLevelMeter: View {
     var body: some View {
         if vertical {
             HStack(spacing: 2) {
-                meterColumn(peak: peakL, rms: rmsL, hold: holdL)
-                meterColumn(peak: peakR, rms: rmsR, hold: holdR)
+                meterColumn(peak: peakL, hold: holdL)
+                meterColumn(peak: peakR, hold: holdR)
                 if showScale {
+                    let ticks = ["0", "-6", "-12", "-24", "-48", "-∞"]
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(["0", "-6", "-12", "-24", "-48", "-∞"], id: \.self) { t in
+                        ForEach(Array(ticks.enumerated()), id: \.offset) { idx, t in
                             Text(t)
-                                .font(.system(size: 8, design: .monospaced))
+                                .font(.system(size: 7.5, weight: .medium, design: .monospaced))
                                 .foregroundStyle(StudioTheme.textMuted)
-                            if t != "-∞" { Spacer(minLength: 0) }
+                            if idx < ticks.count - 1 { Spacer(minLength: 0) }
                         }
                     }
-                    .frame(width: 22)
+                    .frame(width: 20)
                 }
             }
         } else {
@@ -468,32 +495,42 @@ struct StudioLevelMeter: View {
         }
     }
 
-    private func meterColumn(peak: Float, rms: Float, hold: Float) -> some View {
+    private func meterColumn(peak: Float, hold: Float) -> some View {
         GeometryReader { geo in
             let pFrac = dbToNorm(peak)
             let hFrac = dbToNorm(hold)
             ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.black.opacity(0.65))
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.black.opacity(0.75))
+                    .overlay(RoundedRectangle(cornerRadius: 2, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 0.5))
 
-                // Gradient bar clipped to peak height
+                // Logic Pro / Final Cut Pro smooth studio gradient bar
                 LinearGradient(
                     stops: [
                         .init(color: StudioTheme.meterGreen, location: 0.0),
-                        .init(color: StudioTheme.meterGreen, location: 0.72),
-                        .init(color: StudioTheme.meterYellow, location: 0.88),
+                        .init(color: StudioTheme.meterGreen, location: 0.70),
+                        .init(color: StudioTheme.meterYellow, location: 0.87),
                         .init(color: StudioTheme.meterRed, location: 1.0)
                     ],
                     startPoint: .bottom,
                     endPoint: .top
                 )
                 .frame(height: max(0, geo.size.height * pFrac))
-                .clipShape(RoundedRectangle(cornerRadius: 1.5))
+                .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
 
-                // Peak hold marker
+                // Subtle segmented LED overlay slits
+                Canvas { ctx, sz in
+                    var y: CGFloat = 3
+                    while y < sz.height {
+                        ctx.fill(Path(CGRect(x: 0, y: y, width: sz.width, height: 1)), with: .color(.black.opacity(0.32)))
+                        y += 4
+                    }
+                }
+                .allowsHitTesting(false)
+
                 if hold > -58 {
                     Rectangle()
-                        .fill(hold >= -1 ? StudioTheme.meterRed : Color.white.opacity(0.9))
+                        .fill(hold >= -1 ? StudioTheme.meterRed : Color.white.opacity(0.92))
                         .frame(height: 1.5)
                         .offset(y: -geo.size.height * hFrac + 1)
                 }
@@ -506,8 +543,10 @@ struct StudioLevelMeter: View {
             let pFrac = dbToNorm(peak)
             let hFrac = dbToNorm(hold)
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(Color.black.opacity(0.65))
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                    .fill(Color.black.opacity(0.75))
+                    .overlay(RoundedRectangle(cornerRadius: 1.5, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 0.5))
+
                 LinearGradient(
                     stops: [
                         .init(color: StudioTheme.meterGreen, location: 0.0),
@@ -519,11 +558,11 @@ struct StudioLevelMeter: View {
                     endPoint: .trailing
                 )
                 .frame(width: max(0, geo.size.width * pFrac))
-                .clipShape(RoundedRectangle(cornerRadius: 1.5))
+                .clipShape(RoundedRectangle(cornerRadius: 1.5, style: .continuous))
 
                 if hold > -58 {
                     Rectangle()
-                        .fill(hold >= -1 ? StudioTheme.meterRed : Color.white.opacity(0.9))
+                        .fill(hold >= -1 ? StudioTheme.meterRed : Color.white.opacity(0.92))
                         .frame(width: 2)
                         .offset(x: geo.size.width * hFrac - 1)
                 }

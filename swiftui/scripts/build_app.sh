@@ -16,7 +16,9 @@ if [ ! -f "${AU4_ROOT}/muse_deps/buildtools/manifest.cmake" ]; then
 fi
 if [ ! -f "${ENGINE_BUILD}/build.ninja" ]; then
     CMAKE_EXTRA_ARGS=()
-    if [ -d "${AU4_ROOT}/offline-deps" ]; then
+    if [ -n "${EXTDEPS_CACHE:-}" ] && [ -d "${EXTDEPS_CACHE}" ]; then
+        CMAKE_EXTRA_ARGS+=("-DEXTDEPS_CACHE=${EXTDEPS_CACHE}")
+    elif [ -d "${AU4_ROOT}/offline-deps" ]; then
         CMAKE_EXTRA_ARGS+=("-DEXTDEPS_CACHE=${AU4_ROOT}/offline-deps")
     fi
     cmake -S "${ENGINE_SRC}" -B "${ENGINE_BUILD}" -G Ninja \
@@ -37,10 +39,10 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources/share"
 
 cp "${SWIFT_BIN_DIR}/AudacityStudio" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"
 
-# Copy SwiftPM resource bundle (contains AudioShaders.metal)
+# Copy SwiftPM resource bundle (contains compiled default.metallib) to Contents/Resources ONLY
+# (Putting bundles in Contents/MacOS violates Apple codesign / notarization layout rules)
 if [ -d "${SWIFT_BIN_DIR}/AudacityStudio_AudacityStudio.bundle" ]; then
     cp -R "${SWIFT_BIN_DIR}/AudacityStudio_AudacityStudio.bundle" "${APP_BUNDLE}/Contents/Resources/"
-    cp -R "${SWIFT_BIN_DIR}/AudacityStudio_AudacityStudio.bundle" "${APP_BUNDLE}/Contents/MacOS/"
 fi
 
 # Copy AudacityEngine and all runtime dylib dependencies
