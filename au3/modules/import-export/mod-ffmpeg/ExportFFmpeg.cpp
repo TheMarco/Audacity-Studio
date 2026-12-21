@@ -480,6 +480,15 @@ ExportFFmpeg::CreateOptionsEditor(int format, ExportOptionsEditor::Listener* lis
 {
     switch (AdjustFormatIndex(format)) {
     case FMT_M4A:
+        if (mFFmpeg) {
+            const auto codec = mFFmpeg->CreateEncoder(mFFmpeg->GetAVCodecID(AUDACITY_AV_CODEC_ID_AAC));
+            if (codec && codec->GetSupportedSamplerates()) {
+                auto rates = ToSampleRateList(codec->GetSupportedSamplerates());
+                // Match the AAC rate restriction in FFmpegExportProcessor.
+                rates.erase(std::find(rates.begin(), rates.end(), 7350), rates.end());
+                return std::make_unique<PlainExportOptionsEditor>(AACOptions, std::move(rates), listener);
+            }
+        }
         return std::make_unique<PlainExportOptionsEditor>(AACOptions, listener);
     case FMT_AC3:
         return std::make_unique<PlainExportOptionsEditor>(
@@ -513,10 +522,11 @@ int ExportFFmpeg::GetFormatCount() const
 
 FormatInfo ExportFFmpeg::GetFormatInfo(int index) const
 {
-    if (index >= 0 && index < mFormatInfos.size()) {
-        return mFormatInfos[index];
-    }
-    return mFormatInfos[FMT_OTHER];
+    // Unsupported codecs are skipped. FMT_OTHER is always the last entry,
+    // but its enum value can be past the end of the filtered list.
+    auto info = index >= 0 && index < mFormatInfos.size() ? mFormatInfos[index] : mFormatInfos.back();
+    info.available = bool(mFFmpeg);
+    return info;
 }
 
 bool ExportFFmpeg::CheckFileName(wxFileName& WXUNUSED(filename), int WXUNUSED(format)) const
@@ -770,9 +780,14 @@ bool FFmpegExporter::Init(const char* shortname,
         AddTags(metadata);
     }
 
-    // Write headers to the output file.
-    int err
-        =mFFmpeg->avformat_write_header(mEncFormatCtx->GetWrappedValue(), nullptr);
+    // Keep the MP4 edit list on the sample grid, including very short clips.
+    AVDictionaryWrapper muxOptions(*mFFmpeg);
+    if (mSubFormat == FMT_M4A) {
+        muxOptions.Set("movie_timescale", mSampleRate);
+    }
+    auto* options = muxOptions.Release();
+    const int err = mFFmpeg->avformat_write_header(mEncFormatCtx->GetWrappedValue(), &options);
+    mFFmpeg->av_dict_free(&options);
 
     if (err < 0) {
         //: %1 is the file path, %2 is the error code
@@ -782,6 +797,12 @@ bool FFmpegExporter::Init(const char* shortname,
                               .Translation());
     }
 
+    if (mSubFormat == FMT_WMA2) {
+        // The WMA decoder discards its first overlap block. Prime it with
+        // silence so that even a sub-frame export keeps the start of the mix.
+        std::vector<int16_t> priming(mDefaultFrameSize * mChannels);
+        return EncodeAudioFrame(priming.data(), mDefaultFrameSize);
+    }
     return true;
 }
 
@@ -1161,6 +1182,10 @@ int FFmpegExporter::EncodeAudio(AVPacketWrapper& pkt, int16_t* audio_samples, in
         }
 
         frame->SetSamplesCount(nb_samples);
+        // The codec time base is 1 / sample rate. With real input timestamps
+        // the encoder can mark priming samples before the first audible frame.
+        frame->SetPresentationTimestamp(mSubmittedSamples);
+        mSubmittedSamples += nb_samples;
         frame->SetFormat(mEncAudioCodecCtx->GetSampleFmt());
         frame->SetChannelLayout(mEncAudioCodecCtx->GetChannelLayout());
 
@@ -1207,10 +1232,10 @@ int FFmpegExporter::EncodeAudio(AVPacketWrapper& pkt, int16_t* audio_samples, in
                     ((int16_t*)(frame->GetData(ch)))[i] = audio_samples[ch + i * channelsCount];
                     break;
                 case AUDACITY_AV_SAMPLE_FMT_S32:
-                    ((int32_t*)(frame->GetData(0)))[ch + i * channelsCount] = audio_samples[ch + i * channelsCount] << 16;
+                    ((int32_t*)(frame->GetData(0)))[ch + i * channelsCount] = audio_samples[ch + i * channelsCount] * 65536;
                     break;
                 case AUDACITY_AV_SAMPLE_FMT_S32P:
-                    ((int32_t*)(frame->GetData(ch)))[i] = audio_samples[ch + i * channelsCount] << 16;
+                    ((int32_t*)(frame->GetData(ch)))[i] = audio_samples[ch + i * channelsCount] * 65536;
                     break;
                 case AUDACITY_AV_SAMPLE_FMT_FLT:
                     ((float*)(frame->GetData(0)))[ch + i * channelsCount] = audio_samples[ch + i * channelsCount] / 32767.0;
@@ -1256,7 +1281,7 @@ int FFmpegExporter::EncodeAudio(AVPacketWrapper& pkt, int16_t* audio_samples, in
             mEncAudioCodecCtx->GetWrappedValue(), pkt.GetWrappedValue(),
             frame ? frame->GetWrappedValue() : nullptr, &got_output);
 
-        if (ret == 0) {
+        if (ret == 0 && got_output) {
             WritePacket(pkt);
         }
     }
@@ -1269,13 +1294,21 @@ int FFmpegExporter::EncodeAudio(AVPacketWrapper& pkt, int16_t* audio_samples, in
         throw ExportException(wxString::FromUTF8(au3::trc("import-export", "FFmpeg : ERROR - encoding frame failed").c_str()));
     }
 
-    pkt.ResetTimestamps(); // We don't set frame timestamps thus don't trust the AVPacket timestamps
-
     return got_output;
 }
 
 bool FFmpegExporter::Finalize()
 {
+    // Fixed-block codecs need actual PCM to finish their last analysis
+    // window. Draining packets alone cuts off the end of a full block.
+    const int padding = mSubFormat == FMT_WMA2 ? mDefaultFrameSize : (mSubFormat == FMT_AC3 ? 256 : 0);
+    if (padding > 0) {
+        std::vector<int16_t> silence(padding * mChannels);
+        if (!EncodeAudioFrame(silence.data(), padding)) {
+            return false;
+        }
+    }
+
     // Flush the audio FIFO and encoder.
     for (;;) {
         std::unique_ptr<AVPacketWrapper> pkt = mFFmpeg->CreateAVPacketWrapper();
@@ -1332,7 +1365,9 @@ bool FFmpegExporter::Finalize()
         if (encodeResult < 0) {
             // TODO: more precise message
             throw ExportErrorException("FFmpeg:837");
-        } else if (encodeResult == 0) {
+        } else if (nFifoBytes == 0 && encodeResult == 0) {
+            // A delayed encoder may accept the partial frame without emitting
+            // a packet. Always send the null frame before ending the drain.
             break;
         }
     }
@@ -1407,7 +1442,7 @@ bool FFmpegExportProcessor::Initialize(AudacityProject& project,
 
     if (!FFmpegFunctions::Load()) {
         throw ExportException(wxString::FromUTF8(au3::trc("import-export",
-                                                          "Properly configured FFmpeg is required to proceed.\nYou can configure it at Preferences > General.")
+                                                          "This format requires FFmpeg. Install a compatible version and restart the app, or export as WAV or FLAC.")
                                                  .c_str()));
     }
     // subformat index may not correspond directly to fmts[] index, convert it

@@ -1,5 +1,10 @@
 #include "engine_internal.h"
 
+#include <cstring>
+#include <limits>
+#include <type_traits>
+#include "au3-project-history/ProjectHistory.h"
+
 #include "au3-audio-io/AudioIO.h"
 #include "au3-audio-unit/AudioUnitEffectBase.h"
 #include "au3-audio-unit/AudioUnitEffectsModule.h"
@@ -68,6 +73,7 @@
 #include "truncatesilence/truncatesilenceeffect.h"
 
 #include <QDir>
+#include <cstring>
 #include <QFileInfo>
 #include <algorithm>
 #include <set>
@@ -80,6 +86,18 @@ namespace {
 // ============================================================================
 // Category Mapping (Audition-style clean studio categories)
 // ============================================================================
+
+// AU3 also has EffectTypeHidden. Map explicitly to the Studio catalog
+// values used by Generate, Effects, Analyze, and the macro editor.
+int studioEffectType(EffectType type) {
+    switch (type) {
+        case EffectTypeGenerate: return 1;
+        case EffectTypeProcess: return 2;
+        case EffectTypeAnalyze: return 3;
+        case EffectTypeTool: return 4;
+        default: return 0;
+    }
+}
 
 std::string categoryForGroup(EffectGroup g, EffectType t) {
     if (t == EffectTypeGenerate) return "Generate";
@@ -102,6 +120,10 @@ std::string categoryForGroup(EffectGroup g, EffectType t) {
 // ============================================================================
 // SettingsVisitor <-> JSON Introspection (automatic UI schema for ALL effects!)
 // ============================================================================
+
+// wxConfig's int reader asserts at INT_MAX when effects reload their
+// parameters (including the Repeat count) from CommandParameters.
+static constexpr int maxConfigInt = std::numeric_limits<int>::max() - 1;
 
 class JsonSchemaVisitor final : public ConstSettingsVisitor {
 public:
@@ -164,7 +186,8 @@ private:
         p.AddMember("value", var, alloc);
         p.AddMember("default", vdef, alloc);
         p.AddMember("min", vmin, alloc);
-        p.AddMember("max", vmax, alloc);
+        p.AddMember("max", std::min(vmax, maxConfigInt), alloc);
+        if (vmax > 1000000) p.AddMember("numericText", true, alloc);
         p.AddMember("step", vscl > 0 ? vscl : 1, alloc);
         params.PushBack(p, alloc);
     }
@@ -181,51 +204,71 @@ private:
     }
 };
 
+// JSON encoders can send the same integer as 8 or 8.0. Never use
+// RapidJSON GetInt() on an arbitrary number, or silently skip invalid keys.
 class JsonApplyVisitor final : public SettingsVisitor {
 public:
-    explicit JsonApplyVisitor(const rapidjson::Document& d) : doc(d) {}
+    JsonApplyVisitor(const rapidjson::Document& d, bool write) : doc(d), write(write) {}
+
+    bool complete() const { return valid && matched == doc.MemberCount(); }
 
     void Define(bool& var, const wxChar* key, bool, bool, bool, bool) override {
-        std::string k = wxToUtf8(wxString(key));
-        if (doc.HasMember(k.c_str()) && doc[k.c_str()].IsBool()) var = doc[k.c_str()].GetBool();
+        if (const auto* v = lookup(key)) {
+            if (!v->IsBool()) valid = false;
+            else if (write) var = v->GetBool();
+        }
     }
-    void Define(size_t& var, const wxChar* key, int, int vmin, int vmax, int) override {
-        std::string k = wxToUtf8(wxString(key));
-        if (doc.HasMember(k.c_str()) && doc[k.c_str()].IsNumber())
-            var = static_cast<size_t>(std::clamp(doc[k.c_str()].GetInt(), vmin, vmax));
+    void Define(size_t& var, const wxChar* key, int, int low, int high, int) override {
+        number(var, key, std::max(0, low), std::min(high, maxConfigInt));
     }
-    void Define(int& var, const wxChar* key, int, int vmin, int vmax, int) override {
-        std::string k = wxToUtf8(wxString(key));
-        if (doc.HasMember(k.c_str()) && doc[k.c_str()].IsNumber())
-            var = std::clamp(doc[k.c_str()].GetInt(), vmin, vmax);
+    void Define(int& var, const wxChar* key, int, int low, int high, int) override {
+        number(var, key, low, std::min(high, maxConfigInt));
     }
-    void Define(float& var, const wxChar* key, float, float vmin, float vmax, float) override {
-        std::string k = wxToUtf8(wxString(key));
-        if (doc.HasMember(k.c_str()) && doc[k.c_str()].IsNumber())
-            var = std::clamp(static_cast<float>(doc[k.c_str()].GetDouble()), vmin, vmax);
+    void Define(float& var, const wxChar* key, float, float low, float high, float) override {
+        number(var, key, low, high);
     }
-    void Define(double& var, const wxChar* key, float, float vmin, float vmax, float) override {
-        std::string k = wxToUtf8(wxString(key));
-        if (doc.HasMember(k.c_str()) && doc[k.c_str()].IsNumber())
-            var = std::clamp(doc[k.c_str()].GetDouble(), double(vmin), double(vmax));
+    void Define(double& var, const wxChar* key, float, float low, float high, float) override {
+        number(var, key, low, high);
     }
-    void Define(double& var, const wxChar* key, double, double vmin, double vmax, double) override {
-        std::string k = wxToUtf8(wxString(key));
-        if (doc.HasMember(k.c_str()) && doc[k.c_str()].IsNumber())
-            var = std::clamp(doc[k.c_str()].GetDouble(), vmin, vmax);
+    void Define(double& var, const wxChar* key, double, double low, double high, double) override {
+        number(var, key, low, high);
     }
     void Define(wxString& var, const wxChar* key, wxString, wxString, wxString, wxString) override {
-        std::string k = wxToUtf8(wxString(key));
-        if (doc.HasMember(k.c_str()) && doc[k.c_str()].IsString())
-            var = utf8ToWx(doc[k.c_str()].GetString());
+        if (const auto* v = lookup(key)) {
+            if (!v->IsString()) valid = false;
+            else if (write) var = utf8ToWx(v->GetString());
+        }
     }
-    void DefineEnum(int& var, const wxChar* key, int, const EnumValueSymbol[], size_t nStrings) override {
-        std::string k = wxToUtf8(wxString(key));
-        if (doc.HasMember(k.c_str()) && doc[k.c_str()].IsNumber())
-            var = std::clamp(doc[k.c_str()].GetInt(), 0, static_cast<int>(nStrings) - 1);
+    void DefineEnum(int& var, const wxChar* key, int, const EnumValueSymbol[], size_t count) override {
+        number(var, key, 0, static_cast<double>(count) - 1);
+    }
+
+private:
+    const rapidjson::Value* lookup(const wxChar* key) {
+        const auto it = doc.FindMember(wxToUtf8(wxString(key)).c_str());
+        if (it == doc.MemberEnd()) return nullptr;
+        ++matched;
+        return &it->value;
+    }
+
+    template<typename T>
+    void number(T& out, const wxChar* key, double low, double high) {
+        if (const auto* v = lookup(key)) {
+            if (!v->IsNumber()) { valid = false; return; }
+            const double n = v->GetDouble();
+            if (!std::isfinite(n) || n < low || n > high
+                || (std::is_integral_v<T> && std::trunc(n) != n)) {
+                valid = false;
+                return;
+            }
+            if (write) out = static_cast<T>(n);
+        }
     }
 
     const rapidjson::Document& doc;
+    bool write;
+    size_t matched = 0;
+    bool valid = true;
 };
 
 class SimpleEffectIdResolver final : public IEffectIdResolver {
@@ -256,7 +299,7 @@ public:
 std::unique_ptr<AudioUnitEffectsModule> g_auModule;
 std::unique_ptr<VST3EffectsModule> g_vst3Module;
 std::unique_ptr<NyquistEffectsModule> g_nyqModule;
-std::string g_lastNyquistOutput;
+std::string g_lastEffectMessage;
 
 // Global hooks installed once for RealtimeEffectState & Nyquist
 std::unique_ptr<RealtimeEffectState::EffectFactory::Scope> g_rtFactoryHook;
@@ -277,7 +320,7 @@ void addEffectEntry(EngineState& st, const std::string& id, std::shared_ptr<Effe
     entry->vendor = wxToUtf8(plugin->GetVendor().StrippedTranslation());
     if (entry->vendor.empty()) entry->vendor = family;
     entry->family = family;
-    entry->effectType = static_cast<int>(plugin->GetType());
+    entry->effectType = studioEffectType(plugin->GetType());
     entry->category = categoryForGroup(plugin->GetGroup(), plugin->GetType());
     entry->realtime = (plugin->RealtimeSupport() != EffectDefinitionInterface::RealtimeSince::Never);
     entry->supportsSpectral = (plugin->GetGroup() == EffectGroup::SpectralTools)
@@ -296,18 +339,18 @@ void addEffectEntry(EngineState& st, const std::string& id, std::shared_ptr<Effe
 
 } // namespace
 
-void appendNyquistMessage(const std::string& msg) {
+void appendEffectMessage(const std::string& msg) {
     if (msg.empty()) return;
-    if (!g_lastNyquistOutput.empty()) g_lastNyquistOutput += "\n";
-    g_lastNyquistOutput += msg;
+    if (!g_lastEffectMessage.empty()) g_lastEffectMessage += "\n";
+    g_lastEffectMessage += msg;
 }
 
 const std::string& getLastEffectMessage() {
-    return g_lastNyquistOutput;
+    return g_lastEffectMessage;
 }
 
 void clearLastEffectMessage() {
-    g_lastNyquistOutput.clear();
+    g_lastEffectMessage.clear();
 }
 
 void initializePluginProviders(EngineState& st) {
@@ -338,7 +381,7 @@ void initializePluginProviders(EngineState& st) {
     // Capture Nyquist debug/prompt output for SwiftUI Nyquist Prompt panel
     g_nyqDebugHook = std::make_unique<NyquistBase::ShowDebugOutputHook::Scope>(
         [](const TranslatableString&, const TranslatableString& msg) {
-            g_lastNyquistOutput = msg.translated().toStdString();
+            g_lastEffectMessage = msg.translated().toStdString();
         }
     );
 
@@ -483,7 +526,7 @@ void registerAllBuiltinAndExternalEffects(EngineState& st) {
                             entry->name = ep->GetName().translated().toStdString();
                             entry->vendor = wxToUtf8(ep->GetVendor().StrippedTranslation());
                             entry->family = "AudioUnit";
-                            entry->effectType = static_cast<int>(ep->GetType());
+                            entry->effectType = studioEffectType(ep->GetType());
                             entry->category = "AudioUnit (" + (entry->vendor.empty() ? "Apple" : entry->vendor) + ")";
                             entry->realtime = (ep->RealtimeSupport() != EffectDefinitionInterface::RealtimeSince::Never);
                             entry->hasNativeUI = true;
@@ -517,7 +560,7 @@ void registerAllBuiltinAndExternalEffects(EngineState& st) {
                             entry->name = ep->GetName().translated().toStdString();
                             entry->vendor = wxToUtf8(ep->GetVendor().StrippedTranslation());
                             entry->family = "VST3";
-                            entry->effectType = static_cast<int>(ep->GetType());
+                            entry->effectType = studioEffectType(ep->GetType());
                             entry->category = "VST3 (" + (entry->vendor.empty() ? "Plugin" : entry->vendor) + ")";
                             entry->realtime = (ep->RealtimeSupport() != EffectDefinitionInterface::RealtimeSince::Never);
                             entry->hasNativeUI = true;
@@ -614,18 +657,21 @@ std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings
     // Parameters
     if (auto* nyq = dynamic_cast<NyquistBase*>(plugin)) {
         rapidjson::Value arr(rapidjson::kArrayType);
-        const auto& nyqSettings = NyquistBase::GetSettings(settings);
-        const auto& ctrls = nyqSettings.controls;
-        for (const auto& c : ctrls) {
+        // File-based scripts process mControls. NyquistSettings.controls
+        // belongs to the separate prompt dialog and is normally empty.
+        for (const auto& c : nyq->mControls) {
+            if (c.type == NYQ_CTRL_TEXT) continue; // static explanatory text
             rapidjson::Value p(rapidjson::kObjectType);
             p.AddMember("key", jsonStr(wxToUtf8(c.var), alloc), alloc);
             p.AddMember("label", jsonStr(wxToUtf8(c.name), alloc), alloc);
             p.AddMember("unit", jsonStr(wxToUtf8(c.label), alloc), alloc);
+            if (c.type == NYQ_CTRL_INT_TEXT || c.type == NYQ_CTRL_FLOAT_TEXT || c.type == NYQ_CTRL_TIME)
+                p.AddMember("numericText", true, alloc);
             if (c.type == NYQ_CTRL_INT || c.type == NYQ_CTRL_INT_TEXT) {
                 p.AddMember("type", jsonStr("int", alloc), alloc);
                 p.AddMember("value", static_cast<int>(std::round(c.val)), alloc);
                 p.AddMember("min", static_cast<int>(std::round(c.low)), alloc);
-                p.AddMember("max", static_cast<int>(std::round(c.high)), alloc);
+                p.AddMember("max", static_cast<int>(std::min(std::round(c.high), double(maxConfigInt))), alloc);
                 p.AddMember("step", 1, alloc);
             } else if (c.type == NYQ_CTRL_CHOICE) {
                 p.AddMember("type", jsonStr("enum", alloc), alloc);
@@ -635,7 +681,7 @@ std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings
                     opts.PushBack(jsonStr(wxToUtf8(ch.StrippedTranslation()), alloc), alloc);
                 }
                 p.AddMember("options", opts, alloc);
-            } else if (c.type == NYQ_CTRL_STRING || c.type == NYQ_CTRL_FILE || c.type == NYQ_CTRL_TEXT) {
+            } else if (c.type == NYQ_CTRL_STRING || c.type == NYQ_CTRL_FILE) {
                 p.AddMember("type", jsonStr("string", alloc), alloc);
                 p.AddMember("value", jsonStr(wxToUtf8(c.valStr), alloc), alloc);
             } else {
@@ -750,6 +796,12 @@ std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings
     } else {
         JsonSchemaVisitor visitor(alloc);
         plugin->VisitSettings(visitor, settings);
+        if (dynamic_cast<FindClippingBase*>(plugin)) {
+            for (auto& p : visitor.params.GetArray()) {
+                const bool start = std::strcmp(p["key"].GetString(), "Duty Cycle Start") == 0;
+                p.AddMember("label", jsonStr(start ? "Clipped samples to start" : "Unclipped samples to stop", alloc), alloc);
+            }
+        }
         doc.AddMember("params", visitor.params, alloc);
     }
 
@@ -759,29 +811,34 @@ std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings
     return std::string(sb.GetString(), sb.GetSize());
 }
 
-bool applyJsonParamsToEffect(EffectPlugin* plugin, EffectSettings& settings, const std::string&, const std::string& json) {
-    if (!plugin || json.empty()) return false;
-    rapidjson::Document doc;
-    doc.Parse(json.c_str());
-    if (doc.HasParseError() || !doc.IsObject()) return false;
-
-    // Optional generator duration override
-    if (doc.HasMember("__duration") && doc["__duration"].IsNumber()) {
-        double dur = doc["__duration"].GetDouble();
-        if (dur > 0.0 && std::isfinite(dur)) {
-            settings.extra.SetDuration(dur);
-        }
-    }
-
+static bool applyEffectValues(EffectPlugin* plugin, EffectSettings& settings, const rapidjson::Document& doc,
+                              bool validateOnly) {
+    if (doc.ObjectEmpty()) return true;
+    size_t matched = 0;
     if (auto* nyq = dynamic_cast<NyquistBase*>(plugin)) {
-        auto& nyqSettings = NyquistBase::GetSettings(settings);
-        for (auto& c : nyqSettings.controls) {
+        auto controls = nyq->mControls;
+        for (auto& c : controls) {
+            if (c.type == NYQ_CTRL_TEXT) continue;
             std::string k = wxToUtf8(c.var);
             if (!doc.HasMember(k.c_str())) continue;
             const auto& v = doc[k.c_str()];
-            if (v.IsNumber()) c.val = v.GetDouble();
-            else if (v.IsString()) c.valStr = utf8ToWx(v.GetString());
+            ++matched;
+            if (c.type == NYQ_CTRL_STRING || c.type == NYQ_CTRL_FILE) {
+                if (!v.IsString()) return false;
+                c.valStr = utf8ToWx(v.GetString());
+            } else {
+                if (!v.IsNumber()) return false;
+                const double value = v.GetDouble();
+                if ((c.type == NYQ_CTRL_INT || c.type == NYQ_CTRL_INT_TEXT || c.type == NYQ_CTRL_CHOICE)
+                    && (value != std::trunc(value) || value > maxConfigInt)) return false;
+                if (c.type == NYQ_CTRL_CHOICE) {
+                    if (value < 0 || value >= c.choices.size()) return false;
+                } else if (value < c.low || value > c.high) return false;
+                c.val = value;
+            }
         }
+        if (matched != doc.MemberCount()) return false;
+        if (!validateOnly) nyq->mControls = std::move(controls);
         return true;
     }
 
@@ -802,10 +859,11 @@ bool applyJsonParamsToEffect(EffectPlugin* plugin, EffectSettings& settings, con
             wxString pname = pi.mName.value_or(wxString::Format(wxT("<%x>"), paramID));
             auSettings.values[paramID].emplace(auSettings.Intern(pname), static_cast<AudioUnitParameterValue>(val));
             any = true;
+            ++matched;
             return true;
         });
         if (any) auSettings.mPresetNumber.reset();
-        return true;
+        return matched == doc.MemberCount();
     }
 
     if (auto* vstEff = dynamic_cast<VST3EffectBase*>(plugin)) {
@@ -823,33 +881,58 @@ bool applyJsonParamsToEffect(EffectPlugin* plugin, EffectSettings& settings, con
                     norm = v.GetBool() ? 1.0 : 0.0;
                 } else if (v.IsNumber()) {
                     if (vp.type == VST3ParameterExtraction::ParamType::Dropdown && vp.enumValues.size() > 1) {
-                        int idx = std::clamp(v.GetInt(), 0, static_cast<int>(vp.enumValues.size()) - 1);
-                        norm = static_cast<double>(idx) / static_cast<double>(vp.enumValues.size() - 1);
+                        const double idx = v.GetDouble();
+                        if (idx != std::trunc(idx) || idx < 0 || idx >= vp.enumValues.size()) return false;
+                        norm = idx / static_cast<double>(vp.enumValues.size() - 1);
                     } else {
                         norm = std::clamp(vp.toNormalized(v.GetDouble()), 0.0, 1.0);
                     }
                 } else {
                     continue;
                 }
+                if (!std::isfinite(norm)) return false;
                 VST3ParameterExtraction::setParameterValue(vstInst, vp.id, norm, nullptr);
+                ++matched;
                 any = true;
             }
             if (any) vstInst->GetWrapper().StoreSettings(settings);
-            return true;
+            return matched == doc.MemberCount();
         }
         return false;
     }
 
-    JsonApplyVisitor visitor(doc);
-    bool ok = plugin->VisitSettings(visitor, settings);
-    if (ok) {
-        // Trigger AU3 CapturedParameters::PostSet hooks (e.g., ToneGenBase::PostSet syncing freq1/amp1)
-        CommandParameters parms;
-        if (plugin->SaveSettings(settings, parms)) {
-            plugin->LoadSettings(parms, settings);
-        }
+    // Some legacy effects keep parameters on the plug-in object itself.
+    // Validate the entire update before touching even the first field.
+    JsonApplyVisitor check(doc, false);
+    if (!plugin->VisitSettings(check, settings) || !check.complete()) return false;
+    if (validateOnly) return true;
+    JsonApplyVisitor visitor(doc, true);
+    if (!plugin->VisitSettings(visitor, settings) || !visitor.complete()) return false;
+    // Preserve AU3 post-set hooks (e.g. Tone synchronizes both endpoints).
+    CommandParameters parms;
+    return !plugin->SaveSettings(settings, parms) || plugin->LoadSettings(parms, settings);
+}
+
+static bool updateEffectParams(EffectPlugin* plugin, EffectSettings& settings, const std::string& json,
+                               bool validateOnly = false) {
+    if (!plugin || json.empty()) return false;
+    rapidjson::Document doc;
+    doc.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseFullPrecisionFlag>(json.c_str());
+    if (doc.HasParseError() || !doc.IsObject()) return false;
+    for (const auto& member : doc.GetObject()) {
+        const auto& value = member.value;
+        if (value.IsString() && std::strlen(value.GetString()) != value.GetStringLength()) return false;
     }
-    return ok;
+    EffectSettings candidate = settings;
+    if (auto it = doc.FindMember("__duration"); it != doc.MemberEnd()) {
+        if (plugin->GetType() != EffectTypeGenerate || !it->value.IsNumber() || it->value.GetDouble() <= 0)
+            return false;
+        candidate.extra.SetDuration(it->value.GetDouble());
+        doc.RemoveMember(it);
+    }
+    if (!applyEffectValues(plugin, candidate, doc, validateOnly)) return false;
+    if (!validateOnly) settings = std::move(candidate);
+    return true;
 }
 
 } // namespace au_studio
@@ -920,8 +1003,36 @@ bool au_effect_set_params_json(const char* plugin_id, const char* params_json) {
         if (it == st.effects.end()) return false;
         auto* plugin = resolveEffectById(st, id);
         if (!plugin) return false;
-        return applyJsonParamsToEffect(plugin, it->second->settings, it->second->family, params_json);
+        const bool ok = updateEffectParams(plugin, it->second->settings, params_json);
+        if (!ok) st.setError("Invalid parameters for " + id);
+        return ok;
     } AU_CATCH_ALL_RET(false)
+}
+
+static bool loadPreset(EffectPlugin& plugin, EffectSettings& settings, const wxString& name) {
+    if (name.empty()) return false;
+    if (name == wxT("Factory Defaults")) {
+        // Amplify's interactive reset measures inputTracks(), which is only
+        // valid inside DoEffect. Restore the values seeded at registration.
+        if (dynamic_cast<au::effects::AmplifyEffect*>(&plugin))
+            return plugin.LoadUserPreset(FactoryDefaultsGroup(), settings).has_value();
+        return plugin.LoadFactoryDefaults(settings).has_value();
+    }
+    const auto presets = plugin.GetFactoryPresets();
+    for (size_t i = 0; i < presets.size(); ++i)
+        if (presets[i] == name)
+            return plugin.LoadFactoryPreset(static_cast<int>(i), settings).has_value();
+    return plugin.LoadUserPreset(UserPresetsGroup(name), settings).has_value();
+}
+
+static bool savePreset(EffectPlugin& plugin, const EffectSettings& settings, const wxString& name) {
+    // A slash creates a nested registry group that the picker cannot list.
+    // Factory entries always take precedence over same-named user entries.
+    if (wxString(name).Trim().empty() || name.Contains(wxT("/")) || name == wxT("Factory Defaults"))
+        return false;
+    for (const auto& preset : plugin.GetFactoryPresets())
+        if (preset == name) return false;
+    return plugin.SaveUserPreset(UserPresetsGroup(name), settings);
 }
 
 bool au_effect_load_preset(const char* plugin_id, const char* preset_name) {
@@ -935,17 +1046,7 @@ bool au_effect_load_preset(const char* plugin_id, const char* preset_name) {
         auto* plugin = resolveEffectById(st, id);
         if (!plugin) return false;
 
-        wxString target = utf8ToWx(preset_name);
-        if (target == wxT("Factory Defaults")) {
-            return plugin->LoadFactoryDefaults(it->second->settings).has_value();
-        }
-        auto presets = plugin->GetFactoryPresets();
-        for (size_t i = 0; i < presets.size(); ++i) {
-            if (presets[i] == target) {
-                return plugin->LoadFactoryPreset(static_cast<int>(i), it->second->settings).has_value();
-            }
-        }
-        return plugin->LoadUserPreset(UserPresetsGroup(target), it->second->settings).has_value();
+        return loadPreset(*plugin, it->second->settings, utf8ToWx(preset_name));
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -959,13 +1060,18 @@ bool au_effect_save_preset(const char* plugin_id, const char* preset_name) {
         if (it == st.effects.end()) return false;
         auto* plugin = resolveEffectById(st, id);
         if (!plugin) return false;
-        return plugin->SaveUserPreset(UserPresetsGroup(utf8ToWx(preset_name)), it->second->settings);
+        return savePreset(*plugin, it->second->settings, utf8ToWx(preset_name));
     } AU_CATCH_ALL_RET(false)
 }
 
 static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, EffectSettings& settings,
-                                   int64_t targetTrackId, double t0, double t1, double f0, double f1, bool isNoiseProfile) {
+                                   int64_t targetTrackId, double t0, double t1, double f0, double f1, bool isNoiseProfile,
+                                   const std::vector<int64_t>* group = nullptr) {
     if (!st.project || !plugin) return false;
+    if (!std::isfinite(t0) || !std::isfinite(t1) || !std::isfinite(f0) || !std::isfinite(f1)) {
+        st.setError("Effect range must be finite");
+        return false;
+    }
     // P0.5 FIX: Stop playback before destructive track mutation so AudioIO can never read freed blocks!
     if (!isNoiseProfile && plugin->GetType() != EffectTypeAnalyze) {
         stopStreamAndReset(st);
@@ -981,17 +1087,18 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
         std::vector<std::pair<int64_t, bool>> saved;
         bool active = false;
         explicit TrackSelectionGuard(EngineState& s) : state(s) {}
-        void isolate(TrackList& tl, int64_t tid) {
-            if (tid < 0) return;
+        void isolate(TrackList& tl, const std::vector<int64_t>& ids) {
             active = true;
             for (Track* t : tl) {
                 int64_t id = static_cast<int64_t>(t->GetId());
                 saved.emplace_back(id, t->GetSelected());
-                t->SetSelected(id == tid);
+                t->SetSelected(std::find(ids.begin(), ids.end(), id) != ids.end());
             }
         }
-        ~TrackSelectionGuard() {
+        ~TrackSelectionGuard() { restore(); }
+        void restore() {
             if (active) {
+                active = false;
                 for (auto& [id, wasSel] : saved) {
                     if (Track* t = state.findTrack(id)) t->SetSelected(wasSel);
                 }
@@ -999,15 +1106,29 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
         }
     };
     TrackSelectionGuard selGuard(st);
-    if (targetTrackId >= 0) {
-        if (!st.findWaveTrack(targetTrackId)) {
-            st.setError("Target track not found");
-            return false;
+    if (targetTrackId >= 0 && !st.findWaveTrack(targetTrackId)) {
+        st.setError("Target track not found");
+        return false;
+    }
+    if (group) {
+        if (group->empty()) return false;
+        for (const auto id : *group) {
+            if (!st.findWaveTrack(id)) {
+                st.setError("Target track is no longer available");
+                return false;
+            }
         }
-        selGuard.isolate(list, targetTrackId);
+        selGuard.isolate(list, *group);
+    } else if (targetTrackId >= 0) {
+        if (!isNoiseProfile) ProjectHistory::Get(*st.project).ModifyState(false);
+        selGuard.isolate(list, {targetTrackId});
     }
 
-    // Ensure at least one WaveTrack exists for generators
+    // Keep Studio's default stereo track only if generation succeeded.
+    std::shared_ptr<WaveTrack> created;
+    auto cleanup = finally([&] {
+        if (created && created->GetOwner()) list.Remove(*created);
+    });
     if (plugin->GetType() == EffectTypeGenerate) {
         bool hasSelectedWave = !list.Selected<WaveTrack>().empty();
         if (!hasSelectedWave) {
@@ -1017,16 +1138,18 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
                 wt->SetName(plugin->GetName().translated().toStdString().c_str());
                 wt->SetSelected(true);
                 list.Add(wt);
+                created = wt;
             } else {
                 (*list.Any<WaveTrack>().begin())->SetSelected(true);
             }
         }
         if (t1 <= t0) {
-            double dur = settings.extra.GetDuration();
-            if (dur <= 0.0) dur = 5.0;
-            t1 = t0 + dur;
+            // An insertion at a cursor must not replace the next clip.
+            t1 = t0;
+            if (settings.extra.GetDuration() <= 0) settings.extra.SetDuration(5.0);
+        } else {
+            settings.extra.SetDuration(t1 - t0);
         }
-        settings.extra.SetDuration(t1 - t0);
     } else {
         // For Process / Analyze: ensure selection & selected tracks exist
         if (list.Selected<WaveTrack>().empty()) {
@@ -1059,7 +1182,21 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
     auto finder = EffectBase::DefaultInstanceFinder(*plugin);
     bool ok = plugin->DoEffect(settings, finder, rate, &list, &factory, region,
                                EffectManager::kConfigured, nullptr);
-    if (ok && !isNoiseProfile) {
+    selGuard.restore();
+    if (auto* scan = dynamic_cast<FindClippingBase*>(plugin); ok && scan && !scan->RegionsFound()) {
+        appendEffectMessage("No clipping detected.");
+        return true;
+    }
+    if (auto* nyq = dynamic_cast<NyquistBase*>(plugin)) {
+        if (!ok) {
+            const auto error = nyq->GetLastError();
+            st.setError(error.empty() ? "Nyquist effect failed" : error);
+        }
+        // Reports such as Measure RMS do not modify the project.
+        if (EffectManager::Get().GetSkipStateFlag()) return ok;
+    }
+    if (ok) created.reset();
+    if (ok && !isNoiseProfile && !group) {
         std::string ename = plugin->GetName().translated().toStdString();
         st.pushUndo("Applied " + ename, ename);
     }
@@ -1085,8 +1222,8 @@ bool au_effect_apply_targeted(const char* plugin_id, int64_t track_id, double t0
             return false;
         }
         if (params_json && params_json[0]) {
-            if (!applyJsonParamsToEffect(plugin, it->second->settings, it->second->family, params_json)) {
-                st.setError("Invalid effect parameter JSON");
+            if (!updateEffectParams(plugin, it->second->settings, params_json)) {
+                st.setError("Invalid parameters for " + id);
                 return false;
             }
         }
@@ -1148,18 +1285,18 @@ char* au_nyquist_run_prompt(const char* code, double t0, double t1, double f0, d
         return jsonToCString(doc);
     }
 
-    g_lastNyquistOutput.clear();
+    g_lastEffectMessage.clear();
     try {
         NyquistBase prompt(NYQUIST_WORKER_ID);
         prompt.SetCommand(utf8ToWx(code));
         auto settings = prompt.MakeSettings();
         bool ok = executeEffectOnProject(st, &prompt, settings, -1, t0, t1, f0, f1, false);
         doc.AddMember("ok", ok, alloc);
-        doc.AddMember("output", jsonStr(g_lastNyquistOutput, alloc), alloc);
+        doc.AddMember("output", jsonStr(g_lastEffectMessage, alloc), alloc);
         doc.AddMember("error", jsonStr(ok ? "" : st.lastError, alloc), alloc);
     } catch (const std::exception& e) {
         doc.AddMember("ok", false, alloc);
-        doc.AddMember("output", jsonStr(g_lastNyquistOutput, alloc), alloc);
+        doc.AddMember("output", jsonStr(g_lastEffectMessage, alloc), alloc);
         doc.AddMember("error", jsonStr(e.what(), alloc), alloc);
     }
     return jsonToCString(doc);
@@ -1188,7 +1325,8 @@ int64_t au_rtfx_add(int64_t track_id, const char* plugin_id) {
         if (!st.project || !plugin_id) return -1;
 
         std::string pid(plugin_id);
-        if (!resolveEffectById(st, pid)) {
+        auto* plugin = resolveEffectById(st, pid);
+        if (!plugin || plugin->RealtimeSupport() == EffectDefinitionInterface::RealtimeSince::Never) {
             st.setError("Realtime effect not found: " + pid);
             return -1;
         }
@@ -1241,6 +1379,7 @@ bool au_rtfx_move(int64_t track_id, int from_index, int to_index) {
         if (!list) return false;
         size_t count = list->GetStatesCount();
         if (from_index < 0 || to_index < 0 || size_t(from_index) >= count || size_t(to_index) >= count) return false;
+        if (from_index == to_index) return true;
         list->MoveEffect(static_cast<size_t>(from_index), static_cast<size_t>(to_index));
         st.pushUndo("Reordered Realtime Effects", "Reorder FX");
         return true;
@@ -1254,17 +1393,10 @@ bool au_rtfx_set_slot_active(int64_t track_id, int slot_index, bool active) {
         auto* list = rackForTrackId(st, track_id);
         if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
         auto state = list->GetStateAt(static_cast<size_t>(slot_index));
-        auto access = state->GetAccess();
-        if (access) {
-            access->ModifySettings([active](EffectSettings& s) {
-                s.extra.SetActive(active);
-                return nullptr;
-            });
-            access->Flush();
-        } else {
-            state->SetActive(active);
-        }
-        st.markDirty();
+        if (!state->GetEffect()) return false;
+        if (state->IsEnabled() == active) return true;
+        state->SetActive(active);
+        st.pushUndo(active ? "Enabled Realtime Effect" : "Bypassed Realtime Effect", "Toggle FX");
         return true;
     } AU_CATCH_ALL_RET(false)
 }
@@ -1275,8 +1407,9 @@ bool au_rtfx_set_rack_active(int64_t track_id, bool active) {
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         auto* list = rackForTrackId(st, track_id);
         if (!list) return false;
+        if (list->IsActive() == active) return true;
         list->SetActive(active);
-        st.markDirty();
+        st.pushUndo(active ? "Enabled Effects Rack" : "Bypassed Effects Rack", "Toggle Rack");
         return true;
     } AU_CATCH_ALL_RET(false)
 }
@@ -1305,14 +1438,12 @@ bool au_rtfx_set_params_json(int64_t track_id, int slot_index, const char* param
         std::string pid = wxToUtf8(state->GetID());
         auto* plugin = resolveEffectById(st, pid);
         if (!plugin) return false;
-        std::string fam = st.effects.count(pid) ? st.effects[pid]->family : "Audacity";
-
         auto access = state->GetAccess();
         if (access) {
             bool applied = false;
             auto liveInst = state->GetInstance();
             access->ModifySettings([&](EffectSettings& s) -> std::unique_ptr<EffectInstance::Message> {
-                applied = applyJsonParamsToEffect(plugin, s, fam, params_json);
+                applied = updateEffectParams(plugin, s, params_json);
                 if (applied) {
                     if (auto* auInst = dynamic_cast<AudioUnitInstance*>(liveInst.get())) {
                         auInst->StoreSettings(*plugin, AudioUnitWrapper::GetSettings(s));
@@ -1328,6 +1459,17 @@ bool au_rtfx_set_params_json(int64_t track_id, int slot_index, const char* param
     } AU_CATCH_ALL_RET(false)
 }
 
+// Closing the parameter sheet also flushes its controls. Avoid a history
+// entry and a save prompt if the committed values did not change.
+static std::optional<wxString> committedParams(RealtimeEffectState& state) {
+    CommandParameters params;
+    wxString text;
+    const auto* plugin = state.GetEffect();
+    if (plugin && plugin->SaveSettings(state.GetSettings(), params) && params.GetParameters(text))
+        return text;
+    return std::nullopt;
+}
+
 bool au_rtfx_flush_params(int64_t track_id, int slot_index) {
     try {
         auto& st = EngineState::get();
@@ -1336,8 +1478,10 @@ bool au_rtfx_flush_params(int64_t track_id, int slot_index) {
         if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
         auto state = list->GetStateAt(static_cast<size_t>(slot_index));
         if (auto access = state->GetAccess()) {
+            const auto before = committedParams(*state);
             access->Flush();
-            st.markDirty();
+            if (!before || before != committedParams(*state))
+                st.pushUndo("Edited Realtime Effect", "Edit FX");
             return true;
         }
         return false;
@@ -1359,24 +1503,10 @@ bool au_rtfx_load_preset(int64_t track_id, int slot_index, const char* preset_na
         auto access = state->GetAccess();
         if (!access) return false;
         bool loaded = false;
+        const auto before = committedParams(*state);
         auto liveInst = state->GetInstance();
         access->ModifySettings([&](EffectSettings& s) {
-            if (target == wxT("Factory Defaults")) {
-                loaded = plugin->LoadFactoryDefaults(s).has_value();
-            } else {
-                auto presets = plugin->GetFactoryPresets();
-                bool matchedFactory = false;
-                for (size_t i = 0; i < presets.size(); ++i) {
-                    if (presets[i] == target) {
-                        loaded = plugin->LoadFactoryPreset(static_cast<int>(i), s).has_value();
-                        matchedFactory = true;
-                        break;
-                    }
-                }
-                if (!matchedFactory) {
-                    loaded = plugin->LoadUserPreset(UserPresetsGroup(target), s).has_value();
-                }
-            }
+            loaded = loadPreset(*plugin, s, target);
             if (loaded) {
                 if (auto* auInst = dynamic_cast<AudioUnitInstance*>(liveInst.get())) {
                     auInst->StoreSettings(*plugin, AudioUnitWrapper::GetSettings(s));
@@ -1388,7 +1518,8 @@ bool au_rtfx_load_preset(int64_t track_id, int slot_index, const char* preset_na
         });
         if (loaded) {
             access->Flush();
-            st.markDirty();
+            if (!before || before != committedParams(*state))
+                st.pushUndo("Loaded Realtime Effect Preset", "Load FX Preset");
         }
         return loaded;
     } AU_CATCH_ALL_RET(false)
@@ -1404,7 +1535,7 @@ bool au_rtfx_save_preset(int64_t track_id, int slot_index, const char* preset_na
         std::string pid = wxToUtf8(state->GetID());
         auto* plugin = resolveEffectById(st, pid);
         if (!plugin) return false;
-        return plugin->SaveUserPreset(UserPresetsGroup(utf8ToWx(preset_name)), state->GetSettings());
+        return savePreset(*plugin, state->GetSettings(), utf8ToWx(preset_name));
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -1422,120 +1553,191 @@ char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
     auto& alloc = out.GetAllocator();
     rapidjson::Value logArr(rapidjson::kArrayType);
 
-    if (!macro_json || !macro_json[0]) {
+    const auto reject = [&](const std::string& reason) {
+        st.setError(reason);
         out.AddMember("ok", false, alloc);
+        logArr.PushBack(jsonStr("FAILED: " + reason, alloc), alloc);
         out.AddMember("log", logArr, alloc);
         return jsonToCString(out);
-    }
+    };
+    const auto validString = [](const rapidjson::Value& v) {
+        return v.IsString() && v.GetStringLength() && std::strlen(v.GetString()) == v.GetStringLength();
+    };
+    const auto isExport = [](const std::string& cmd) {
+        return cmd == "ExportWAV" || cmd == "ExportFLAC" || cmd == "ExportMP3";
+    };
 
-    rapidjson::Document macroDoc;
-    macroDoc.Parse(macro_json);
-    if (macroDoc.HasParseError() || !macroDoc.IsArray()) {
-        out.AddMember("ok", false, alloc);
-        logArr.PushBack(jsonStr("Invalid macro JSON array", alloc), alloc);
-        out.AddMember("log", logArr, alloc);
-        return jsonToCString(out);
+    rapidjson::Document macroDoc, filesDoc;
+    if (!macro_json || macroDoc.Parse(macro_json).HasParseError() || !macroDoc.IsArray() || macroDoc.Empty())
+        return reject("Provide a nonempty array of macro steps.");
+    std::vector<std::string> serializedParams;
+    for (const auto& step : macroDoc.GetArray()) {
+        if (!step.IsObject() || !step.HasMember("command") || !validString(step["command"])
+            || (step.HasMember("params") && !step["params"].IsObject()))
+            return reject("Invalid macro command or parameter object.");
+        const std::string cmd = step["command"].GetString();
+        if (!isExport(cmd) && !st.effects.count(cmd)) return reject("Unknown macro command: " + cmd);
+        // Validate later steps before an earlier destructive step can run.
+        // Serialize once, even when applying the macro to many files.
+        auto& params = serializedParams.emplace_back();
+        if (!isExport(cmd) && step.HasMember("params") && !step["params"].ObjectEmpty()) {
+            rapidjson::StringBuffer sb;
+            rapidjson::Writer<rapidjson::StringBuffer> writer(sb);
+            step["params"].Accept(writer);
+            params.assign(sb.GetString(), sb.GetSize());
+            auto* plugin = resolveEffectById(st, cmd);
+            if (!plugin || !updateEffectParams(plugin, st.effects.at(cmd)->settings, params, true))
+                return reject("Invalid parameters for " + cmd);
+        }
+    }
+    // Only a null batch argument means the active project. An empty/malformed
+    // batch must never turn into destructive processing of the open document.
+    if (batch_files_json) {
+        if (filesDoc.Parse(batch_files_json).HasParseError() || !filesDoc.IsArray() || filesDoc.Empty())
+            return reject("Provide a nonempty array of batch file paths.");
+        for (const auto& file : filesDoc.GetArray())
+            if (!validString(file)) return reject("Invalid batch file path.");
     }
 
     auto runStepsOnCurrentProject = [&](const std::string& fileLabel) -> bool {
-        bool allOk = true;
         for (rapidjson::SizeType i = 0; i < macroDoc.Size(); ++i) {
             const auto& step = macroDoc[i];
-            if (!step.IsObject() || !step.HasMember("command") || !step["command"].IsString()) continue;
             std::string cmd = step["command"].GetString();
-            std::string paramsStr;
-            if (step.HasMember("params") && step["params"].IsObject()) {
-                rapidjson::StringBuffer sb;
-                rapidjson::Writer<rapidjson::StringBuffer> w(sb);
-                step["params"].Accept(w);
-                paramsStr = std::string(sb.GetString(), sb.GetSize());
-            }
+            const auto& paramsStr = serializedParams[i];
 
+            st.lastError.clear();
             bool ok = false;
-            if (cmd == "ExportWAV" || cmd == "ExportFLAC" || cmd == "ExportMP3") {
-                std::string fmt = (cmd == "ExportFLAC") ? "FLAC" : (cmd == "ExportMP3" ? "MP3" : "WAV");
-                std::string ext = (cmd == "ExportFLAC") ? "flac" : (cmd == "ExportMP3" ? "mp3" : "wav");
-                std::string outPath;
-                if (fileLabel.empty()) {
-                    outPath = st.dataDir + "/macro_output." + ext;
-                } else {
-                    wxFileName fn(utf8ToWx(fileLabel));
-                    std::string dir = wxToUtf8(fn.GetPath());
-                    std::string stem = wxToUtf8(fn.GetName());
-                    outPath = (dir.empty() ? "" : (dir + "/")) + stem + "_processed." + ext;
+            std::string outPath;
+            if (isExport(cmd)) {
+                const auto fmt = cmd.substr(6);
+                const auto ext = cmd == "ExportFLAC" ? "flac" : (cmd == "ExportMP3" ? "mp3" : "wav");
+                const QFileInfo input(QString::fromStdString(fileLabel));
+                const auto dir = fileLabel.empty() ? st.dataDir : input.absolutePath().toStdString();
+                const auto stem = fileLabel.empty() ? "macro_output" : input.completeBaseName().toStdString() + "_processed";
+                std::set<std::string> usedNames;
+                outPath = uniqueExportPath(usedNames, stem, dir, ext);
+                int channels = 2;
+                if (!fileLabel.empty()) {
+                    auto sources = TrackList::Get(*st.project).Any<WaveTrack>();
+                    if (!sources.empty() && std::next(sources.begin()) == sources.end())
+                        channels = static_cast<int>((*sources.begin())->NChannels());
                 }
-                ok = au_export_audio(outPath.c_str(), fmt.c_str(), 0.0, 2, false, 0.0, 0.0, nullptr);
+                ok = au_export_audio(outPath.c_str(), fmt.c_str(), 0.0, channels, false, 0.0, 0.0, nullptr);
             } else {
                 ok = au_effect_apply(cmd.c_str(), 0.0, 0.0, -1.0, -1.0, paramsStr.c_str());
             }
-            logArr.PushBack(jsonStr((ok ? "OK: " : "FAILED: ") + cmd + (fileLabel.empty() ? "" : (" [" + fileLabel + "]")), alloc), alloc);
-            if (!ok) allOk = false;
+            const auto context = fileLabel.empty() ? "" : (" [" + fileLabel + "]");
+            logArr.PushBack(jsonStr((ok ? "OK: " : "FAILED: ") + cmd + context
+                                    + (ok && !outPath.empty() ? " → " + outPath : "")
+                                    + (!ok && !st.lastError.empty() ? " — " + st.lastError : ""), alloc), alloc);
+            if (!ok) return false;
         }
-        return allOk;
+        return true;
     };
 
     bool overallOk = true;
-    if (batch_files_json && batch_files_json[0]) {
-        rapidjson::Document filesDoc;
-        filesDoc.Parse(batch_files_json);
-        if (!filesDoc.HasParseError() && filesDoc.IsArray() && !filesDoc.Empty()) {
-            // P0.9 FIX: Isolate batch processing in a temporary AudacityProject so the user's open
-            // session, tracks, and undo history are NEVER destroyed!
-            stopStreamAndReset(st);
-            struct BatchProjectRestoreGuard {
-                EngineState& s;
-                std::shared_ptr<AudacityProject> savedProject;
-                std::string savedPath;
-                std::unordered_map<int64_t, int> savedTrackColors;
-                std::unordered_map<int64_t, int> savedClipColors;
-                int savedNextColor;
-                double savedT0, savedT1, savedF0, savedF1, savedPlayhead;
-
-                explicit BatchProjectRestoreGuard(EngineState& stRef)
-                    : s(stRef)
-                    , savedProject(stRef.project)
-                    , savedPath(stRef.currentProjectPath)
-                    , savedTrackColors(stRef.trackColors)
-                    , savedClipColors(stRef.clipColors)
-                    , savedNextColor(stRef.nextColorIndex)
-                    , savedT0(stRef.selT0), savedT1(stRef.selT1)
-                    , savedF0(stRef.selF0), savedF1(stRef.selF1)
-                    , savedPlayhead(stRef.playheadFallback) {
-                    s.project.reset();
-                }
-                ~BatchProjectRestoreGuard() {
-                    if (s.project) {
-                        UndoManager::Get(*s.project).ClearStates();
-                        ProjectFileIO::Get(*s.project).CloseProject();
-                        s.project.reset();
-                    }
-                    s.project = std::move(savedProject);
-                    s.currentProjectPath = std::move(savedPath);
-                    s.trackColors = std::move(savedTrackColors);
-                    s.clipColors = std::move(savedClipColors);
-                    s.nextColorIndex = savedNextColor;
-                    s.selT0 = savedT0; s.selT1 = savedT1;
-                    s.selF0 = savedF0; s.selF1 = savedF1;
-                    s.playheadFallback = savedPlayhead;
-                }
-            };
-            BatchProjectRestoreGuard batchGuard(st);
-
-            for (rapidjson::SizeType f = 0; f < filesDoc.Size(); ++f) {
-                if (!filesDoc[f].IsString()) continue;
-                std::string path = filesDoc[f].GetString();
-                ensureProjectOpen(st, 48000.0);
-                if (au_import_file(path.c_str(), -1, 0.0)) {
-                    if (!runStepsOnCurrentProject(path)) overallOk = false;
-                } else {
-                    logArr.PushBack(jsonStr("FAILED Import: " + path, alloc), alloc);
-                    overallOk = false;
-                }
+    if (batch_files_json) {
+        // P0.9 FIX: Isolate batch processing in a temporary AudacityProject so the user's open
+        // session, tracks, and undo history are NEVER destroyed!
+        stopStreamAndReset(st);
+        struct BatchProjectRestoreGuard {
+            EngineState& s;
+            std::shared_ptr<AudacityProject> savedProject;
+            std::string savedPath;
+            int savedNextColor;
+            bool savedLoop;
+            double savedLoopStart, savedLoopEnd, savedSpeed, savedClipboardDuration;
+            std::vector<Track::Holder> savedClipboard;
+            double savedT0, savedT1, savedF0, savedF1, savedPlayhead;
+            explicit BatchProjectRestoreGuard(EngineState& stRef)
+                : s(stRef)
+                , savedProject(stRef.project)
+                , savedPath(stRef.currentProjectPath)
+                , savedNextColor(stRef.nextColorIndex)
+                , savedLoop(stRef.loopEnabled)
+                , savedLoopStart(stRef.loopStart), savedLoopEnd(stRef.loopEnd)
+                , savedSpeed(stRef.playbackSpeed)
+                , savedClipboardDuration(stRef.clipboardDuration)
+                , savedClipboard(std::move(stRef.clipboardTracks))
+                , savedT0(stRef.selT0), savedT1(stRef.selT1)
+                , savedF0(stRef.selF0), savedF1(stRef.selF1)
+                , savedPlayhead(stRef.playheadFallback) {
+                s.project.reset();
             }
-            out.AddMember("ok", overallOk, alloc);
-            out.AddMember("log", logArr, alloc);
-            return jsonToCString(out);
+            ~BatchProjectRestoreGuard() {
+                closeProject(s);
+                s.project = std::move(savedProject);
+                s.currentProjectPath = std::move(savedPath);
+                s.nextColorIndex = savedNextColor;
+                s.loopEnabled = savedLoop;
+                s.loopStart = savedLoopStart;
+                s.loopEnd = savedLoopEnd;
+                s.playbackSpeed = savedSpeed;
+                s.clipboardDuration = savedClipboardDuration;
+                s.clipboardTracks = std::move(savedClipboard);
+                s.syncMasterGain();
+                s.selT0 = savedT0; s.selT1 = savedT1;
+                s.selF0 = savedF0; s.selF1 = savedF1;
+                s.playheadFallback = savedPlayhead;
+            }
+        };
+        BatchProjectRestoreGuard batchGuard(st);
+        // A step can omit parameters, using the current dialog values. Start
+        // every file with the same values, even when a later step sets them
+        // explicitly or a previous file failed. Legacy built-ins also store
+        // parameters on the plugin object, outside EffectSettings.
+        struct BatchEffect {
+            RegisteredEffectEntry& entry;
+            EffectSettings settings;
+            CommandParameters parameters;
+            bool legacy;
+            explicit BatchEffect(RegisteredEffectEntry& effect)
+                : entry(effect), settings(effect.settings)
+                , legacy((effect.family == "Audacity" || effect.family == "Nyquist")
+                         && effect.plugin->SaveSettings(settings, parameters))
+            {}
+            bool restore() {
+                entry.settings = settings;
+                return !legacy || entry.plugin->LoadSettings(parameters, entry.settings);
+            }
+        };
+        std::map<std::string, BatchEffect> effects;
+        for (const auto& step : macroDoc.GetArray()) {
+            const std::string cmd = step["command"].GetString();
+            if (isExport(cmd)) continue;
+            if (!resolveEffectById(st, cmd)) return reject("Could not load " + cmd);
+            effects.try_emplace(cmd, *st.effects.at(cmd));
         }
+        for (rapidjson::SizeType f = 0; f < filesDoc.Size(); ++f) {
+            std::string path = filesDoc[f].GetString();
+            ensureProjectOpen(st, 48000.0);
+            if (au_import_file(path.c_str(), -1, 0.0)) {
+                // Match each batch document to its source before processing
+                // or exporting. A fixed project rate resampled even a no-op.
+                for (auto* wt : TrackList::Get(*st.project).Any<WaveTrack>()) {
+                    ProjectRate::Get(*st.project).SetRate(wt->GetRate());
+                    break;
+                }
+                bool restored = true;
+                {
+                    auto reset = finally([&] {
+                        for (auto& [id, effect] : effects) {
+                            try {
+                                if (!effect.restore()) restored = false;
+                            } catch (...) { restored = false; }
+                        }
+                    });
+                    if (!runStepsOnCurrentProject(path)) overallOk = false;
+                }
+                if (!restored) return reject("Could not restore effect settings after " + path);
+            } else {
+                logArr.PushBack(jsonStr("FAILED Import: " + path + " — " + st.lastError, alloc), alloc);
+                overallOk = false;
+            }
+        }
+        out.AddMember("ok", overallOk, alloc);
+        out.AddMember("log", logArr, alloc);
+        return jsonToCString(out);
     }
 
     overallOk = runStepsOnCurrentProject("");
@@ -1546,3 +1748,21 @@ char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
 }
 
 } // extern "C"
+
+bool au_studio::applyLoudnessStep(EngineState& st, const std::string& id, const std::string& params,
+                                const std::vector<int64_t>& tracks, double t0, double t1) {
+    // Some legacy effects store parameters on the plugin object itself.
+    // A fresh EffectSettings alone would change the user's Amplify dialog.
+    std::unique_ptr<EffectPlugin> instance;
+    if (id == "builtin:Amplify") instance = std::make_unique<au::effects::AmplifyEffect>();
+    else if (id == "builtin:Limiter") instance = std::make_unique<au::effects::LimiterEffect>();
+    else return false;
+    auto* plugin = instance.get();
+    auto settings = plugin->MakeSettings();
+    if (!updateEffectParams(plugin, settings, params)
+        || !executeEffectOnProject(st, plugin, settings, -1, t0, t1, -1, -1, false, &tracks)) {
+        st.setError("Unable to apply " + id);
+        return false;
+    }
+    return true;
+}

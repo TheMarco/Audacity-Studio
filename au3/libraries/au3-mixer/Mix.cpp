@@ -183,7 +183,7 @@ Mixer::Mixer(
 
     if (mMasterEffects && !mMasterEffects->empty()) {
         mDownmixStage = std::make_unique<DownmixStage>(
-            std::move(downmixSources), mNumChannels, mBufferSize, ApplyVolume::MapChannels
+            std::move(downmixSources), mNumChannels, mBufferSize, mApplyVolume
             );
 
         AudioGraph::Source* pDownstream = mDownmixStage.get();
@@ -242,7 +242,9 @@ Mixer::NeedsDither(bool needsDither, double rate) const
             needsDither = true;
         } else if (mApplyVolume == ApplyVolume::Mixdown
                    && !mHasMixerSpec
-                   && sequence.NChannels() > 1 && mNumChannels == 1) {
+                   && mNumChannels == 1
+                   && (sequence.NChannels() > 1
+                       || sequence.GetChannelVolume(0) != sequence.GetChannelVolume(1))) {
             needsDither = true;
         } else if (mApplyVolume != ApplyVolume::Discard) {
             /// TODO: more-than-two-channels
@@ -315,7 +317,8 @@ size_t Mixer::Process(const size_t maxToProcess)
     }
 
     if (mOutRate > 0.0) {
-        mTime += static_cast<double>(*maxOut) / mOutRate;
+        const auto duration = static_cast<double>(*maxOut) / mOutRate;
+        mTime += backwards ? -duration : duration;
     }
 
     if (backwards) {
@@ -329,6 +332,12 @@ size_t Mixer::Process(const size_t maxToProcess)
                       ? (mHighQuality ? gHighQualityDither : gLowQualityDither)
                       : DitherType::none;
     for (size_t c = 0; c < mNumChannels; ++c) {
+        if (mOutputGain != 1.0f) {
+            float* samples = &mTemp.GetWritePosition(c);
+            for (size_t i = 0; i < *maxOut; ++i) {
+                samples[i] *= mOutputGain;
+            }
+        }
         CopySamples(mTemp.GetReadPosition(c), floatSample,
                     (mInterleaved
                      ? mBuffer[0].ptr() + (c * SAMPLE_SIZE(mFormat))

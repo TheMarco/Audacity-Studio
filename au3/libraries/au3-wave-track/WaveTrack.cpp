@@ -85,25 +85,27 @@ WaveTrack::IntervalHolder GetRenderedCopy(
 
     const auto originalPlayStartTime = interval.GetPlayStartTime();
     const auto originalPlayEndTime = interval.GetPlayEndTime();
+    const auto originalTrimLeft = interval.GetTrimLeft();
+    const auto originalTrimRight = interval.GetTrimRight();
     const auto stretchRatio = interval.GetStretchRatio();
 
     auto success = false;
     Finally Do { [&] {
             if (!success) {
-                interval.TrimLeftTo(originalPlayStartTime);
-                interval.TrimRightTo(originalPlayEndTime);
+                interval.SetTrimLeft(originalTrimLeft);
+                interval.SetTrimRight(originalTrimRight);
             }
         } };
 
     // Leave 1 second of raw, unstretched audio before and after visible region
     // to give the algorithm a chance to be in a steady state when reaching the
     // play boundaries.
-    const auto tmpPlayStartTime
-        =std::max(interval.GetSequenceStartTime(), originalPlayStartTime - stretchRatio);
-    const auto tmpPlayEndTime
-        =std::min(interval.GetSequenceEndTime(), originalPlayEndTime + stretchRatio);
-    interval.TrimLeftTo(tmpPlayStartTime);
-    interval.TrimRightTo(tmpPlayEndTime);
+    // Work with the actual trim durations. A tempo change can put the
+    // sequence offset between samples, so subtracting it from a snapped
+    // timeline boundary can produce a negative source sample index.
+    interval.SetTrimLeft(originalTrimLeft - stretchRatio);
+    interval.SetTrimRight(originalTrimRight - stretchRatio);
+    const auto tmpPlayStartTime = interval.GetPlayStartTime();
 
     constexpr auto sourceDurationToDiscard = 0.;
     constexpr auto blockSize = 1024;
@@ -118,10 +120,11 @@ WaveTrack::IntervalHolder GetRenderedCopy(
     StaffPadTimeAndPitch stretcher { interval.GetRate(), numChannels,
                                      stretcherSource, std::move(params) };
 
-    // Post-rendering sample counts, i.e., stretched units
-    const auto totalNumOutSamples
-        =sampleCount { interval.GetVisibleSampleCount().as_double()
-                       * stretchRatio };
+    // The displayed boundaries are quantized separately to the track grid.
+    // Truncating raw samples times ratio can shorten the rendered clip and
+    // leave a one-frame gap when an effect (e.g. Reverse) moves it.
+    const auto totalNumOutSamples = sampleCount {
+        std::llround(interval.GetPlayDuration() * interval.GetRate()) };
 
     sampleCount numOutSamples { 0 };
     AudioContainer container(blockSize, numChannels);
@@ -159,6 +162,7 @@ WaveTrack::IntervalHolder GetRenderedCopy(
     dstEnvelope->CollapseRegion(0, originalPlayStartTime, samplePeriod);
     dstEnvelope->SetOffset(originalPlayStartTime);
     dst->SetEnvelope(move(dstEnvelope));
+    dst->SetColorIndex(interval.GetColorIndex());
 
     success = true;
 
@@ -617,10 +621,8 @@ bool WaveTrack::LinkConsistencyFix(const bool doFix)
         if (next == nullptr) {
             //next track is absent or not a wave track, fix and report error
             if (doFix) {
-                wxLogWarning(L"Right track %s is expected to be a WaveTrack."
-                             "\n Removing link from left wave track %s.",
-                             next->GetName(), GetName());
-                SetLinkType(LinkType::None);
+                wxLogWarning(L"Missing right track. Removing link from left wave track %s.", GetName());
+                SetLinkType(linkType = LinkType::None);
             }
             err = true;
         } else if (doFix) {
@@ -1227,7 +1229,7 @@ void WaveTrack::FinishCopy(
     // placeholder clip representing that whitespace
     // PRL:  Only if we want the track for pasting into other tracks.  Not if
     // it goes directly into a project as in the Duplicate command.
-    if (forClipboard && GetEndTime() + 1.0 / GetRate() < t1 - t0) {
+    if (forClipboard && TimeToLongSamples(GetEndTime()) < TimeToLongSamples(t1 - t0)) {
         auto placeholder = CreateClip();
         placeholder->SetIsPlaceholder(true);
         placeholder->InsertSilence(0, (t1 - t0) - GetEndTime());
@@ -1353,11 +1355,10 @@ void WaveTrack::ClearAndPasteAtSameTempo(
     const double dur = std::min(t1 - t0, srcEndTime);
     const auto joinEnds = merge && std::abs((srcEndTime - srcStartTime) - dur) < LongSamplesToTime(1);
 
-    // If duration is 0, then it's just a plain paste
+    // A zero-width replacement is an insertion. Make room even if generated
+    // audio is a separate clip, or it will overlap the existing right side.
     if (dur == 0.0) {
-        // use Weak-guarantee
-        constexpr bool moveClips = false;
-        PasteWaveTrack(t0, src, merge, moveClips);
+        PasteWaveTrackAtSameTempo(t0, src, merge, true /* moveClips */);
         return;
     }
 
@@ -1450,9 +1451,9 @@ void WaveTrack::ClearAndPasteAtSameTempo(
     // Now, clear the selection
     track.HandleClear(t0, t1, addCutLines, split, moveClips, clearByTrimming);
 
-    const auto pasteDelta = srcEndTime - (t1 - t0);
-    if (std::abs(pasteDelta) >= LongSamplesToTime(1)) {
-        track.ShiftBy(t1, pasteDelta);
+    const auto pasteDelta = TimeToLongSamples(srcEndTime) - (TimeToLongSamples(t1) - TimeToLongSamples(t0));
+    if (pasteDelta != 0) {
+        track.ShiftBy(t1, LongSamplesToTime(pasteDelta));
     }
 
     // And paste in the new data
@@ -1863,7 +1864,7 @@ void WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, boo
           && pitchAndSpeedMatch && merge;
 
     const auto rate = track.GetRate();
-    if (insertDuration != 0 && insertDuration < 1.0 / rate) {
+    if (insertDuration != 0 && track.TimeToLongSamples(insertDuration) == 0) {
         // PRL:  I added this check to avoid violations of preconditions in other WaveClip and Sequence
         // methods, but allow the value 0 so I don't subvert the purpose of commit
         // 739422ba70ceb4be0bb1829b6feb0c5401de641e which causes append-recording always to make
@@ -1881,8 +1882,11 @@ void WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, boo
         //else if there is a clip at t0 insert new clip inside it and ...
 
         // ... move everything to the right
+        const auto insertion = track.TimeToLongSamples(t0);
         for (const auto& clip : track.Intervals()) {
-            if (clip->GetPlayStartTime() > t0 - (1.0 / rate)) {
+            // Compare frame numbers. Subtracting one sample in floating point
+            // can also shift the last frame just before the insertion.
+            if (track.TimeToLongSamples(clip->GetPlayStartTime()) >= insertion) {
                 clip->ShiftBy(insertDuration);
             }
         }
@@ -2109,9 +2113,12 @@ void WaveTrack::InsertSilence(double t, double len)
         THROW_INCONSISTENCY_EXCEPTION;
     }
 
+    t = SnapToSample(t);
+    len = SnapToSample(len);
+    if (len == 0) return;
     auto&& clips = Intervals();
-    if (clips.empty()) {
-        // Special case if there is no clip yet
+    if (clips.empty() || t >= GetEndTime()) {
+        // End-of-track silence needs a clip to extend the project duration.
         auto clip = CreateClip(0);
         clip->InsertSilence(0, len);
         // use No-fail-guarantee
@@ -2130,7 +2137,7 @@ void WaveTrack::InsertSilence(double t, double len)
 
         // use No-fail-guarantee
         for (const auto&& clip : clips) {
-            if (clip->BeforePlayRegion(t)) {
+            if (clip->AtOrBeforePlayRegion(t)) {
                 clip->ShiftBy(len);
             }
         }
@@ -3454,9 +3461,11 @@ bool WaveTrack::SplitsSomeClip(double t) const
 /*! @excsafety{Weak} */
 auto WaveTrack::SplitAt(double t) -> std::pair<IntervalHolder, IntervalHolder>
 {
+    // Test the actual edit position. A click less than half a frame
+    // inside the clip can snap back to its edge.
+    t = SnapToSample(t);
     for (const auto&& c : Intervals()) {
         if (c->SplitsPlayRegion(t)) {
-            t = SnapToSample(t);
             auto newClip = CopyClip(*c, true);
             c->TrimRightTo(t);// put t on a sample
             newClip->TrimLeftTo(t);

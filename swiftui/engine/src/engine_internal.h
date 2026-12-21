@@ -2,6 +2,7 @@
 
 #include "audacity_engine.h"
 #include "loudness_bs1770.h"
+#include "scope_buffer.h"
 
 #include <QCoreApplication>
 #include <QString>
@@ -38,12 +39,19 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 namespace au_studio {
+
+// AU3's WaveTrack XML reader accepts rates in this range.
+inline bool validSampleRate(double rate) {
+    return rate >= 1.0 && rate <= 1000000.0;
+}
 
 // ============================================================================
 // String & JSON Helpers
@@ -110,8 +118,6 @@ struct ChannelMeterValues {
 
 class EngineMeterSender final : public IMeterSender {
 public:
-    static constexpr size_t kScopeCapacity = 32768; // power of 2 (~682ms @ 48kHz for zero-drop LUFS polling)
-    static constexpr size_t kScopeMask = kScopeCapacity - 1;
     static constexpr size_t kMaxTrackSlots = AU_MAX_TRACK_METERS;
 
     struct AtomicMeterSlot {
@@ -153,12 +159,6 @@ public:
         }
     };
 
-    EngineMeterSender() {
-        m_scopeL.assign(kScopeCapacity, 0.0f);
-        m_scopeR.assign(kScopeCapacity, 0.0f);
-        m_pendingL.assign(kScopeCapacity, 0.0f);
-    }
-
     // Call from main thread BEFORE AudioIO::StartStream to pre-register track IDs & channel counts!
     void prepareTracks(const std::vector<std::pair<int64_t, bool>>& trackStereoList);
 
@@ -172,20 +172,14 @@ public:
     int readScopeSamples(float* outL, float* outR, int maxFrames);
     size_t drainNewScopeSamples(uint64_t& cursor, std::vector<float>& outL, std::vector<float>& outR, double& outSampleRate);
     double currentSampleRate() const noexcept { return m_sampleRate.load(std::memory_order_relaxed); }
+    uint64_t scopePosition() const noexcept { return m_scope.position(); }
 
 private:
     AtomicMeterSlot m_master{};
     AtomicMeterSlot m_trackSlots[kMaxTrackSlots]{};
     std::atomic<int> m_trackSlotCount{ 0 };
 
-    // Lock-free SPSC aligned stereo scope ring:
-    // Channel 0 stages L into m_pendingL; Channel 1 commits BOTH L+R atomically into m_scopeL/R
-    // (or mono commits immediately), guaranteeing L & R are ALWAYS from the exact same callback!
-    std::vector<float> m_scopeL;
-    std::vector<float> m_scopeR;
-    std::vector<float> m_pendingL;
-    size_t m_pendingLFrames = 0;
-    std::atomic<uint64_t> m_scopeCommitted{ 0 };
+    ScopeBuffer m_scope;
     std::atomic<double> m_sampleRate{ 48000.0 };
 };
 
@@ -251,7 +245,8 @@ public:
     bool Flush() noexcept override;
 
     std::string exportAllJson() const;
-    bool importJson(const std::string& json);
+    bool importJson(const std::string& json, bool persist = false);
+    bool applyEntries(const rapidjson::Value& entries, bool persist);
 
 protected:
     void DoBeginGroup(const wxString& prefix) override;
@@ -260,6 +255,7 @@ protected:
 private:
     std::string fullKey(const wxString& key) const;
     void loadFromDisk();
+    bool saveEntries(const std::map<std::string, std::string>& entries) const;
 
     mutable std::mutex m_mutex;
     std::string m_filePath;
@@ -309,12 +305,10 @@ struct EngineState {
     // Live ITU-R BS.1770-4 / EBU R128 loudness & 4x True Peak meter (fed lock-free from playbackMeter)
     LoudnessMeterBS1770 liveLoudness;
     uint64_t liveLoudnessCursor = 0;
+    bool liveLoudnessIncomplete = false;
     std::vector<float> liveLoudnessScratchL;
     std::vector<float> liveLoudnessScratchR;
 
-    // Track visual metadata (color index per trackId, clip color index per clipId)
-    std::unordered_map<int64_t, int> trackColors;
-    std::unordered_map<int64_t, int> clipColors;
     int nextColorIndex = 0;
 
     // Selection (mirrors ViewInfo::selectedRegion)
@@ -328,26 +322,37 @@ struct EngineState {
         std::chrono::steady_clock::time_point time;
         unsigned long long consumedSamples = 0;
     };
-    float masterGainDb = 0.0f;
+    float masterGainDb() const;
+    void setMasterGainDb(float gain);
+    void syncMasterGain() const;
     double playbackSpeed = 1.0;
     bool loopEnabled = false;
     double loopStart = 0.0;
     double loopEnd = 0.0;
     double playheadFallback = 0.0;
     int activeStreamToken = -1;
-    bool isRecording = false;
+    struct RecordingTake {
+        std::shared_ptr<WaveTrack> track;
+        std::shared_ptr<WaveClip> clip;
+        bool createdTrack;
+    };
+    std::optional<RecordingTake> recordingTake;
+    bool prepareRecordingTake(double start, bool newTrack, int channels, int64_t targetId);
+    void finishRecordingTake(bool commit);
     std::optional<PlaybackClockTarget> playbackClockTarget;
     unsigned long long consumedSamplesSoFar = 0;
     uint64_t transportGeneration = 0;
     // Anti-double-jump seek guard while PortAudio commits SeekStream asynchronously
     double pendingSeekTarget = -1.0;
     std::chrono::steady_clock::time_point pendingSeekUntil{};
-    std::vector<std::shared_ptr<WaveTrack>> recordingTracks;
     // Retain WaveTrack shared_ptrs for the duration of active playback so StretchingSequence's
     // `const PlayableSequence& mSequence` reference can NEVER dangle!
     std::vector<std::shared_ptr<const WaveTrack>> retainedPlaybackTracks;
 
-    // Internal clipboard (cloned tracks)
+    // Sample blocks share the current database until we leave that project.
+    std::shared_ptr<AudacityProject> clipboardProject;
+    void detachClipboard();
+    void clearClipboard();
     std::vector<Track::Holder> clipboardTracks;
     double clipboardDuration = 0.0;
 
@@ -371,6 +376,10 @@ struct EngineState {
     Track* findTrack(int64_t trackId);
     std::shared_ptr<WaveClip> findClip(WaveTrack* track, int64_t clipId);
     void pushUndo(const std::string& description, const std::string& shortDesc);
+    void pushMixerUndo(const std::string& control, int64_t trackId);
+    void restoreHistory(unsigned int index);
+    void resetRecoveryTimer();
+    void flushPendingRecovery();
     void markDirty();
     void collapseSelectionAt(double t);
     void syncSelectionFromViewInfo();
@@ -410,10 +419,19 @@ void shutdownPluginProviders();
 EffectPlugin* resolveEffectById(EngineState& state, const std::string& id);
 EffectSettings* resolveEffectSettings(EngineState& state, const std::string& id);
 std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings& settings, const std::string& family);
-bool applyJsonParamsToEffect(EffectPlugin* plugin, EffectSettings& settings, const std::string& family, const std::string& json);
+// Applies a step inside a caller-owned history transaction using fresh settings.
+bool applyLoudnessStep(EngineState& state, const std::string& id, const std::string& params,
+                     const std::vector<int64_t>& tracks, double t0, double t1);
 void ensureProjectOpen(EngineState& state, double sampleRate);
+void closeProject(EngineState& state);
+std::string uniqueExportPath(std::set<std::string>& usedLowerNames, const std::string& rawStem,
+                             const std::string& dir, const std::string& ext);
+void initializeTrackTempo(AudacityProject& project);
+TrackListHolder& savedTracks(AudacityProject& project);
+bool setTrackColor(Track& track, int color);
+int trackColor(Track& track, int fallback);
 void stopStreamAndReset(EngineState& state);
-void appendNyquistMessage(const std::string& msg);
+void appendEffectMessage(const std::string& msg);
 const std::string& getLastEffectMessage();
 void clearLastEffectMessage();
 

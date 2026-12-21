@@ -1,6 +1,10 @@
 import SwiftUI
 import AppKit
 
+enum StudioVersion {
+    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.0.3"
+}
+
 // ============================================================================
 // Safe AppKit Cursor Rect Modifier (Zero NSCursor.push/pop Stack Leaks!)
 // ============================================================================
@@ -440,7 +444,8 @@ struct SelectionModel: Codable, Equatable {
     var f0: Double = -1
     var f1: Double = -1
 
-    var hasTimeRange: Bool { t1 > t0 + 1e-4 }
+    // A nonempty selection must never fall through to a whole-clip action.
+    var hasTimeRange: Bool { t1 > t0 }
     var hasSpectralRange: Bool { f0 >= 0 && f1 > f0 }
     var duration: Double { max(0, t1 - t0) }
 }
@@ -494,6 +499,24 @@ struct ClipModel: Codable, Identifiable, Equatable {
     var colorIndex: Int
     var version: Int64
     var envelope: [EnvelopePointModel]
+    var envelopeStartGain: Double?
+    var envelopeEndGain: Double?
+    var envelopeExponential: Bool?
+
+    var visibleEnvelope: ArraySlice<EnvelopePointModel> {
+        let first = envelope.firstIndex { $0.t >= start } ?? envelope.endIndex
+        return envelope[first...].prefix { $0.t <= end }
+    }
+
+    func envelopeDragTime(_ point: EnvelopePointModel, to time: Double, rate: Double) -> Double {
+        let gap = 1 / max(1, rate)
+        let i = point.index
+        var lo = start
+        var hi = end
+        if i > 0 { lo = max(lo, envelope[i - 1].t + gap) }
+        if i + 1 < envelope.count { hi = min(hi, envelope[i + 1].t - gap) }
+        return min(max(hi, point.t), max(min(lo, point.t), time))
+    }
 }
 
 struct EnvelopePointModel: Codable, Identifiable, Equatable {
@@ -541,6 +564,7 @@ struct EffectParamDescriptor: Codable, Identifiable {
     var key: String
     var label: String?
     var unit: String?
+    var numericText: Bool?
     var type: String        // "bool", "int", "double", "enum", "string"
     var value: AnyCodableValue?
     var `default`: AnyCodableValue?
@@ -620,7 +644,14 @@ struct ExportFormatModel: Codable, Identifiable, Hashable {
     var description: String
     var maxChannels: Int
     var extensions: [String]
+    var sampleRates: [Double]?
     var id: String { "\(formatId)_\(description)" }
+
+    func availableRates(projectRate: Double) -> [Double] {
+        if let rates = sampleRates, !rates.isEmpty { return rates.sorted() }
+        return Array(Set([8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100,
+                          48000, 88200, 96000, 176400, 192000, projectRate])).sorted()
+    }
 }
 
 struct AudioDeviceInfo: Codable, Identifiable, Hashable {
@@ -643,7 +674,11 @@ struct AudioDeviceConfig: Codable {
     var recordingDevice: String = ""
     var latencyMs: Double = 100
     var latencyCorrectionMs: Double = -130
+    var automaticLatencyCompensation: Bool = true
     var recordChannels: Int = 2
+    // Commit these preferences in the same write as the device selection.
+    var recordOverdub: Bool?
+    var recordNewTrack: Bool?
 }
 
 struct TransportState: Codable {
@@ -680,6 +715,7 @@ struct PlotSpectrumData: Codable {
 }
 
 struct ContrastResult: Codable {
+    var valid: Bool = false
     var fgRmsDb: Double = -120
     var bgRmsDb: Double = -120
     var diffDb: Double = 0

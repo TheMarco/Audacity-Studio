@@ -40,6 +40,7 @@ final class AudioTileCache {
         let clipId: Int64
         let version: Int64
         let channel: Int
+        let sampleRate: Double
         let fftSize: Int
         let scaleMode: Int
         let height: Int
@@ -61,6 +62,9 @@ final class AudioTileCache {
 
     private var waveTiles: [WaveformTileKey: CachedBuffer] = [:]
     private var specTiles: [SpectrogramTileKey: CachedBuffer] = [:]
+    // Keep the most recent assembled texture for redraws of the same view.
+    // A 1024 x 384 float image is at most 1.5 MiB within the cache budget.
+    private var lastSpectrogram: SpectrogramSliceResult?
     private var totalBytes: Int = 0
     private let maxBytes: Int = 48 * 1024 * 1024 // 48 MB strict cap
     private var accessClock: UInt64 = 1
@@ -69,6 +73,7 @@ final class AudioTileCache {
     func invalidateAll() {
         waveTiles.removeAll(keepingCapacity: true)
         specTiles.removeAll(keepingCapacity: true)
+        lastSpectrogram = nil
         totalBytes = 0
         cacheEpoch &+= 1
     }
@@ -90,7 +95,7 @@ final class AudioTileCache {
         let q0 = max(minBound, t0)
         let q1 = min(maxBound, t1)
         let cols = max(16, min(2048, targetColumns))
-        guard q1 > q0 + 1e-7 else {
+        guard t0.isFinite, t1.isFinite, q1 > q0 + 1e-7, (q1 - q0).isFinite else {
             return WaveformSliceResult(peaks: [], revision: 0)
         }
 
@@ -100,7 +105,7 @@ final class AudioTileCache {
 
         // Choose finest LOD whose column duration <= desiredColDur * 1.15
         let targetTileDur = desiredColDur * Double(tileCols)
-        var lod = 0
+        var lod = -6  // Keep individual samples visible at high zoom.
         while lod < Self.maxLod {
             let nextDur = Self.baseTileDurationSec * pow(2.0, Double(lod + 1))
             if nextDur <= targetTileDur * 1.15 {
@@ -117,8 +122,11 @@ final class AudioTileCache {
         let origin = minBound
         let rel0 = max(0.0, q0 - origin)
         let rel1 = max(rel0 + 1e-7, q1 - origin)
-        let firstTile = Int64(floor(rel0 / tileDur))
-        let lastTile = Int64(floor(rel1 / tileDur))
+        guard let firstTile = Int64(exactly: floor(rel0 / tileDur)),
+              let lastTile = Int64(exactly: floor(rel1.nextDown / tileDur)),
+              firstTile <= lastTile, lastTile - firstTile <= 1024 else {
+            return WaveformSliceResult(peaks: [], revision: 0)
+        }
 
         var tileBuffers: [(Int64, [Float])] = []
         tileBuffers.reserveCapacity(Int(max(1, lastTile - firstTile + 1)))
@@ -131,8 +139,8 @@ final class AudioTileCache {
         revHasher.combine(channel)
         revHasher.combine(lod)
         revHasher.combine(cols)
-        revHasher.combine(Int64((q0 * 10000.0).rounded()))
-        revHasher.combine(Int64((q1 * 10000.0).rounded()))
+        revHasher.combine(q0)
+        revHasher.combine(q1)
 
         for ti in firstTile...lastTile {
             let key = WaveformTileKey(
@@ -196,7 +204,7 @@ final class AudioTileCache {
         let q0 = max(0.0, t0)
         let q1 = max(q0, t1)
         let cols = max(16, min(2048, targetColumns))
-        guard q1 > q0 + 1e-7 else {
+        guard t0.isFinite, t1.isFinite, q1 > q0 + 1e-7, (q1 - q0).isFinite else {
             return WaveformSliceResult(peaks: [], revision: 0)
         }
 
@@ -205,8 +213,8 @@ final class AudioTileCache {
         for c in (track.clips ?? []) {
             trackVerHasher.combine(c.id)
             trackVerHasher.combine(c.version)
-            trackVerHasher.combine(Int64((c.start * 10000.0).rounded()))
-            trackVerHasher.combine(Int64((c.end * 10000.0).rounded()))
+            trackVerHasher.combine(c.start)
+            trackVerHasher.combine(c.end)
         }
         let trackVersion = Int64(trackVerHasher.finalize())
 
@@ -214,7 +222,7 @@ final class AudioTileCache {
         let desiredColDur = span / Double(cols)
         let tileCols = Self.waveformTileColumns
         let targetTileDur = desiredColDur * Double(tileCols)
-        var lod = 0
+        var lod = -6  // Keep individual samples visible at high zoom.
         while lod < Self.maxLod {
             let nextDur = Self.baseTileDurationSec * pow(2.0, Double(lod + 1))
             if nextDur <= targetTileDur * 1.15 {
@@ -226,8 +234,11 @@ final class AudioTileCache {
 
         let tileDur = Self.baseTileDurationSec * pow(2.0, Double(lod))
         let colDurInTile = tileDur / Double(tileCols)
-        let firstTile = Int64(floor(q0 / tileDur))
-        let lastTile = Int64(floor(q1 / tileDur))
+        guard let firstTile = Int64(exactly: floor(q0 / tileDur)),
+              let lastTile = Int64(exactly: floor(q1.nextDown / tileDur)),
+              firstTile <= lastTile, lastTile - firstTile <= 1024 else {
+            return WaveformSliceResult(peaks: [], revision: 0)
+        }
 
         var tileBuffers: [(Int64, [Float])] = []
         tileBuffers.reserveCapacity(Int(max(1, lastTile - firstTile + 1)))
@@ -240,8 +251,8 @@ final class AudioTileCache {
         revHasher.combine(channel)
         revHasher.combine(lod)
         revHasher.combine(cols)
-        revHasher.combine(Int64((q0 * 10000.0).rounded()))
-        revHasher.combine(Int64((q1 * 10000.0).rounded()))
+        revHasher.combine(q0)
+        revHasher.combine(q1)
 
         for ti in firstTile...lastTile {
             let key = WaveformTileKey(
@@ -313,7 +324,8 @@ final class AudioTileCache {
 
             var mn: Float = 1.0
             var mx: Float = -1.0
-            var rms: Float = 0.0
+            var energy = 0.0
+            var weight = 0.0
             var hasSample = false
 
             let tIdxStart = Int64(floor(cStartRel / tileDur))
@@ -334,16 +346,21 @@ final class AudioTileCache {
                     let base = s * 3
                     let vMin = buf[base]
                     let vMax = buf[base + 1]
-                    let vRms = buf[base + 2]
+                    // Peak values use extrema. RMS combines energy, including
+                    // partial overlaps at the edges of a display column.
+                    let overlap = min(localEnd, Double(s + 1) * colDurInTile)
+                        - max(localStart, Double(s) * colDurInTile)
+                    guard overlap > 0 else { continue }
+                    let vRms = Double(buf[base + 2])
+                    energy += vRms * vRms * overlap
+                    weight += overlap
                     if !hasSample {
                         mn = vMin
                         mx = vMax
-                        rms = vRms
                         hasSample = true
                     } else {
                         if vMin < mn { mn = vMin }
                         if vMax > mx { mx = vMax }
-                        if vRms > rms { rms = vRms }
                     }
                 }
             }
@@ -351,7 +368,7 @@ final class AudioTileCache {
             if hasSample {
                 out[c * 3] = mn
                 out[c * 3 + 1] = mx
-                out[c * 3 + 2] = rms
+                out[c * 3 + 2] = Float(sqrt(energy / weight))
             }
         }
 
@@ -376,14 +393,15 @@ final class AudioTileCache {
     ) -> SpectrogramSliceResult {
         let w = max(32, min(1024, width))
         let h = max(48, min(384, height))
-        guard t1 > t0 + 1e-6 else {
+        guard t0.isFinite, t1.isFinite, (t1 - t0).isFinite,
+              sampleRate.isFinite, sampleRate > 0, t1 > t0 + 1e-6 else {
             return SpectrogramSliceResult(pixels: [], width: 0, height: 0, revision: 0)
         }
 
         let tileW = 256
         let desiredColDur = (t1 - t0) / Double(w)
         let targetTileDur = desiredColDur * Double(tileW)
-        var lod = 0
+        var lod = -3
         while lod < Self.maxLod {
             let nextDur = 0.25 * pow(2.0, Double(lod + 1))
             if nextDur <= targetTileDur * 1.25 {
@@ -397,8 +415,11 @@ final class AudioTileCache {
         let origin = clip?.start ?? 0.0
         let rel0 = max(0.0, t0 - origin)
         let rel1 = max(rel0 + 1e-6, t1 - origin)
-        let firstTile = Int64(floor(rel0 / tileDur))
-        let lastTile = Int64(floor(rel1 / tileDur))
+        guard let firstTile = Int64(exactly: floor(rel0 / tileDur)),
+              let lastTile = Int64(exactly: floor(rel1.nextDown / tileDur)),
+              firstTile <= lastTile, lastTile - firstTile <= 64 else {
+            return SpectrogramSliceResult(pixels: [], width: 0, height: 0, revision: 0)
+        }
         let cid = clip?.id ?? -1
         let ver = clip?.version ?? Int64(generation)
 
@@ -416,8 +437,14 @@ final class AudioTileCache {
         revHasher.combine(w)
         revHasher.combine(h)
         revHasher.combine(lod)
-        revHasher.combine(Int64((t0 * 1000.0).rounded()))
-        revHasher.combine(Int64((t1 * 1000.0).rounded()))
+        revHasher.combine(sampleRate)
+        revHasher.combine(t0)
+        revHasher.combine(t1)
+        revHasher.combine(origin)
+        let hash = UInt64(bitPattern: Int64(revHasher.finalize()))
+        let revision = hash == 0 ? 1 : hash
+        if let hit = lastSpectrogram, hit.revision == revision { return hit }
+        var complete = true
 
         for ti in firstTile...lastTile {
             let key = SpectrogramTileKey(
@@ -425,6 +452,7 @@ final class AudioTileCache {
                 clipId: cid,
                 version: ver,
                 channel: channel,
+                sampleRate: sampleRate,
                 fftSize: fftSize,
                 scaleMode: scaleMode,
                 height: h,
@@ -461,32 +489,57 @@ final class AudioTileCache {
                 }
                 if ok {
                     storeSpecTile(key: key, data: fetched)
+                } else {
+                    complete = false
                 }
                 buf = fetched
             }
             tiles.append((ti, buf))
-            revHasher.combine(ti)
         }
 
-        // Stitch fixed STFT tiles into requested `w x h` texture buffer
+        // For each output column, hold the maximum over every contributing
+        // source column. Nearest-neighbor sampling can hide short transients.
+        // Traverse rows contiguously instead of striding by an entire image.
+        let scale = Double(tileW) / tileDur
+        let start = (rel0 - Double(firstTile) * tileDur) * scale
+        let step = (rel1 - rel0) * scale / Double(w)
+        let finalColumn = tiles.count * tileW - 1
         var out = [Float](repeating: 0, count: w * h)
-        let span = rel1 - rel0
-        let colDurInTile = tileDur / Double(tileW)
-
-        for x in 0..<w {
-            let colRel = rel0 + (Double(x) + 0.5) / Double(w) * span
-            let ti = Int64(floor(colRel / tileDur))
-            let offsetIdx = Int(ti - firstTile)
-            guard offsetIdx >= 0 && offsetIdx < tiles.count else { continue }
-            let buf = tiles[offsetIdx].1
-            let localX = max(0, min(tileW - 1, Int(floor((colRel - Double(ti) * tileDur) / colDurInTile))))
+        for (index, tile) in tiles.enumerated() {
+            let offset = index * tileW
+            var ranges: [(x: Int, lower: Int, upper: Int)] = []
+            for x in 0..<w {
+                let a = start + Double(x) * step
+                let b = start + Double(x + 1) * step
+                let lo = min(finalColumn, max(0, Int(floor(a))))
+                let hi = min(finalColumn, max(lo, Int(b.nextDown)))
+                if hi < offset || lo >= offset + tileW { continue }
+                ranges.append((x, max(0, lo - offset), min(tileW - 1, hi - offset)))
+            }
+            let pixels = tile.1
             for y in 0..<h {
-                out[y * w + x] = buf[y * tileW + localX]
+                let src = y * tileW
+                let dst = y * w
+                for range in ranges {
+                    var peak = pixels[src + range.lower]
+                    if range.upper > range.lower {
+                        for col in (range.lower + 1)...range.upper {
+                            peak = max(peak, pixels[src + col])
+                        }
+                    }
+                    out[dst + range.x] = max(out[dst + range.x], peak)
+                }
             }
         }
 
-        let revision = UInt64(bitPattern: Int64(revHasher.finalize()))
-        return SpectrogramSliceResult(pixels: out, width: w, height: h, revision: revision == 0 ? 1 : revision)
+        let result = SpectrogramSliceResult(pixels: out, width: w, height: h, revision: complete ? revision : 0)
+        if complete {
+            totalBytes -= (lastSpectrogram?.pixels.count ?? 0) * MemoryLayout<Float>.stride
+            lastSpectrogram = result
+            totalBytes += out.count * MemoryLayout<Float>.stride
+            evictIfNeeded()
+        }
+        return result
     }
 
     // MARK: - Byte-Budgeted LRU Eviction

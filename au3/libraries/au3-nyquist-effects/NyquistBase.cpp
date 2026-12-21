@@ -460,6 +460,7 @@ int NyquistBase::SetLispVarsFromParameters(
 // Effect Implementation
 bool NyquistBase::Init()
 {
+    mLastError.clear();
     // When Nyquist Prompt spawns an effect GUI, Init() is called for Nyquist
     // Prompt, and then again for the spawned (mExternal) effect.
 
@@ -627,7 +628,7 @@ bool NyquistBase::Process(EffectInstance&, EffectSettings& settings)
     mOutputDuration = 0;
     mCount = 0;
     const auto scale
-        =(GetType() == EffectTypeProcess ? 0.5 : 1.0) / GetNumWaveGroups();
+        =(GetType() == EffectTypeProcess ? 0.5 : 1.0) / std::max(1.0, double(GetNumWaveGroups()));
 
     mStop = false;
     mBreak = false;
@@ -1434,7 +1435,7 @@ bool NyquistBase::ProcessOne(
         // If not returning audio from process effect,
         // return first result then stop (disables preview)
         // but allow all output from Nyquist Prompt.
-        const auto isOk = !GetType() != EffectTypeProcess || mIsPrompt;
+        const auto isOk = GetType() != EffectTypeProcess || mIsPrompt || mExternal;
 
         // Assume the string has already been translated within the Lisp runtime
         // if necessary, by one of the gettext functions defined below, before it
@@ -1581,15 +1582,13 @@ bool NyquistBase::ProcessOne(
     }
 
     {
-        if (GetType() != EffectTypeGenerate && mT0 + mOutputDuration < mT1) {
-            mCurChannelGroup->Clear(mT0 + mOutputDuration, mT1, true /* moveClips */);
-        }
         PasteTimeWarper warper { mT1, mT0 + tempTrack->GetEndTime() };
-        auto pProject = FindProject();
         const bool mergeClips = (mMergeClips < 0)
                                 ? GetType() != EffectTypeGenerate
                                 : mMergeClips > 0;
-        mCurChannelGroup->ClearAndPaste(mT0, mT0 + mOutputDuration, *tempTrack, mRestoreSplits, mergeClips, &warper);
+        // Clear only the input range. ClearAndPaste moves subsequent audio
+        // by the difference between input and output durations.
+        mCurChannelGroup->ClearAndPaste(mT0, mT1, *tempTrack, mRestoreSplits, mergeClips, &warper);
     }
 
     // If we were first in the group adjust non-selected group tracks
@@ -2177,7 +2176,7 @@ bool NyquistBase::Parse(
     }
 
     if (len >= 3 && tokens[0] == wxT("control")) {
-        NyqControl ctrl;
+        NyqControl ctrl{};
 
         if (len == 3 && tokens[1] == wxT("text")) {
             ctrl.var = tokens[1];
@@ -2465,7 +2464,8 @@ int NyquistBase::NyxContext::GetCallback(
     std::memcpy(buffer, src, len * sizeof(float));
 
     if (ch == 0) {
-        double progress = mScale * ((start + len) / mCurLen.as_double());
+        const double progress = mCurLen > 0
+            ? mScale * std::min(1.0, (start + len) / mCurLen.as_double()) : 0.0;
         if (progress > mProgressIn) {
             mProgressIn = progress;
         }
@@ -2492,7 +2492,10 @@ int NyquistBase::NyxContext::PutCallback(
     return GuardedCall<int>(
         [&] {
         if (channel == 0) {
-            double progress = mScale * ((float)(start + len) / totlen);
+            // Generators may stream output of unknown length. Still poll
+            // for cancellation without dividing by an absent estimate.
+            const double progress = totlen > 0
+                ? mScale * std::min(1.0, double(start + len) / totlen) : 0.0;
             if (progress > mProgressOut) {
                 mProgressOut = progress;
             }

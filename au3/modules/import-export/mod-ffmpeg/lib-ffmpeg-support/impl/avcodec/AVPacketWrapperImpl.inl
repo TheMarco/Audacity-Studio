@@ -184,7 +184,7 @@ public:
       if (mAVPacket == nullptr)
          return;
 
-      mFFmpeg.av_rescale_q(mAVPacket->pts, { bq.num, bq.den }, { cq.num, cq.den });
+      mAVPacket->pts = mFFmpeg.av_rescale_q(mAVPacket->pts, { bq.num, bq.den }, { cq.num, cq.den });
    }
    void RescaleDecompressionTimestamp(AudacityAVRational bq, AudacityAVRational cq)
    noexcept override
@@ -192,7 +192,7 @@ public:
       if (mAVPacket == nullptr)
          return;
 
-      mFFmpeg.av_rescale_q(mAVPacket->dts, { bq.num, bq.den }, { cq.num, cq.den });
+      mAVPacket->dts = mFFmpeg.av_rescale_q(mAVPacket->dts, { bq.num, bq.den }, { cq.num, cq.den });
    }
    void RescaleDuration(AudacityAVRational bq, AudacityAVRational cq)
    noexcept override
@@ -200,7 +200,7 @@ public:
       if (mAVPacket == nullptr)
          return;
 
-      mFFmpeg.av_rescale_q(mAVPacket->duration, { bq.num, bq.den }, { cq.num, cq.den });
+      mAVPacket->duration = mFFmpeg.av_rescale_q(mAVPacket->duration, { bq.num, bq.den }, { cq.num, cq.den });
    }
 };
 

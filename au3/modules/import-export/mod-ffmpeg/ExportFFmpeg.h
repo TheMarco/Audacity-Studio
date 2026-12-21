@@ -102,6 +102,7 @@ private:
 
     std::unique_ptr<AVOutputFormatWrapper> mEncFormatDesc;      // describes our output file to libavformat
     int mDefaultFrameSize {};
+    int64_t mSubmittedSamples {};
     std::unique_ptr<AVStreamWrapper> mEncAudioStream; // the output audio stream (may remain NULL)
     int mEncAudioFifoOutBufSize {};
 

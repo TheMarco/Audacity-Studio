@@ -931,16 +931,20 @@ private struct LiveLoudnessMeterCard: View {
                 // Big Integrated LUFS + True Peak readout
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("INTEGRATED")
+                        Text(telemetry.lufsIncomplete ? "INTEGRATED · PARTIAL" : "INTEGRATED")
                             .font(.system(size: 8.5, weight: .semibold))
                             .tracking(0.4)
-                            .foregroundStyle(StudioTheme.textMuted)
+                            .foregroundStyle(telemetry.lufsIncomplete ? StudioTheme.meterYellow : StudioTheme.textMuted)
+                            .help(telemetry.lufsIncomplete
+                                ? "The live meter missed playback samples. Use Analyze for the full mix or reset the meter and replay."
+                                : "Integrated loudness since the last reset")
                         HStack(alignment: .firstTextBaseline, spacing: 3) {
                             Text(fmtLufs(telemetry.lufsIntegrated))
                                 .font(.system(size: 18, weight: .bold, design: .monospaced))
                                 .monospacedDigit()
                                 .lineLimit(1)
-                                .foregroundStyle(telemetry.lufsHasSignal ? StudioTheme.timecodeGreen : StudioTheme.textMuted)
+                                .foregroundStyle(telemetry.lufsIncomplete ? StudioTheme.meterYellow :
+                                    (telemetry.lufsHasSignal ? StudioTheme.timecodeGreen : StudioTheme.textMuted))
                             Text("LUFS")
                                 .font(.system(size: 9, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(StudioTheme.textMuted)
@@ -973,7 +977,7 @@ private struct LiveLoudnessMeterCard: View {
                     let w = geo.size.width
                     let clampedDelta = max(-12.0, min(12.0, telemetry.lufsHasSignal ? delta : -12.0))
                     let norm = CGFloat((clampedDelta + 12.0) / 24.0)
-                    let inSpec = telemetry.lufsHasSignal && abs(delta) <= 1.0 && !tpOver
+                    let inSpec = telemetry.lufsHasSignal && !telemetry.lufsIncomplete && abs(delta) <= 1.0 && !tpOver
                     let pillColor: Color = tpOver ? StudioTheme.recordRed : (inSpec ? StudioTheme.meterGreen : (delta > 1.0 ? StudioTheme.meterYellow : StudioTheme.auditionCyan))
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.07))

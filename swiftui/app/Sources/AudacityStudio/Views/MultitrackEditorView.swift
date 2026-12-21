@@ -1084,7 +1084,7 @@ private struct TrackHeaderView: View {
                     Button("Split Stereo Track to 2 Mono Tracks") { store.splitStereo(track.id) }
                     Button("Swap Stereo Channels") { store.swapChannels(track.id) }
                 }
-                Button("Join All Clips on Track") { store.joinClips(trackId: track.id) }
+                Button("Join All Clips on Track") { store.joinClips(trackId: track.id, entireTrack: true) }
                 Menu("Track Color") {
                     ForEach(0..<StudioTheme.trackColors.count, id: \.self) { ci in
                         Button("Color \(ci + 1)") { store.setTrackColor(track.id, colorIndex: ci) }
@@ -1635,6 +1635,7 @@ private struct MultitrackClipView: View {
                     EnvelopeOverlayView(
                         store: store,
                         trackId: track.id,
+                        sampleRate: track.sampleRate ?? store.snapshot.sampleRate,
                         clip: clip,
                         width: clipWidth,
                         height: wfTotalH,
@@ -1803,6 +1804,7 @@ private struct MultitrackClipView: View {
 private struct EnvelopeOverlayView: View {
     @Bindable var store: StudioStore
     let trackId: Int64
+    let sampleRate: Double
     let clip: ClipModel
     let width: CGFloat
     let height: CGFloat
@@ -1817,31 +1819,54 @@ private struct EnvelopeOverlayView: View {
         if draggingIndex == pt.index, let preview = dragPreviewPos {
             return preview
         }
-        let u = (pt.t - clip.start) / max(0.001, clip.duration)
+        let u = clip.duration > 0 ? (pt.t - clip.start) / clip.duration : 0
         let x = CGFloat(max(0, min(1, u))) * width
         let y = CGFloat(1.0 - max(0, min(1, pt.val / maxGain))) * height
         return CGPoint(x: x, y: y)
     }
 
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Path { path in
-                let defaultY = CGFloat(1.0 - (1.0 / maxGain)) * height
-                if clip.envelope.isEmpty {
-                    path.move(to: CGPoint(x: 0, y: defaultY))
-                    path.addLine(to: CGPoint(x: width, y: defaultY))
-                } else {
-                    let pts = clip.envelope.map(pointPos).sorted { $0.x < $1.x }
-                    path.move(to: CGPoint(x: 0, y: pts.first?.y ?? defaultY))
-                    for p in pts { path.addLine(to: p) }
-                    path.addLine(to: CGPoint(x: width, y: pts.last?.y ?? defaultY))
+    private func dragTime(_ point: EnvelopePointModel, x: CGFloat) -> Double {
+        let time = clip.start + Double(x / max(1, width)) * clip.duration
+        return clip.envelopeDragTime(point, to: time, rate: sampleRate)
+    }
+
+    private func drawEnvelope(_ points: ArraySlice<EnvelopePointModel>, in path: inout Path) {
+        // Only actual control points get handles. The trim edges use the
+        // interpolated gains even when every handle is outside the clip.
+        var previous = CGPoint(x: 0, y: (1 - (clip.envelopeStartGain ?? 1) / maxGain) * height)
+        if points.startIndex == 0, let first = points.first { previous.y = pointPos(first).y }
+        path.move(to: previous)
+        func segment(to next: CGPoint) {
+            let length = next.x - previous.x
+            let a = height - previous.y
+            let b = height - next.y
+            if clip.envelopeExponential == true, length > 2, a > 0, b > 0, abs(a - b) > 1 {
+                let steps = min(32, Int(ceil(length / 2)))
+                let factor = pow(b / a, 1 / Double(steps))
+                var level = a
+                for i in 1..<steps {
+                    level *= factor
+                    path.addLine(to: CGPoint(x: previous.x + length * CGFloat(i) / CGFloat(steps), y: height - level))
                 }
             }
+            path.addLine(to: next)
+            previous = next
+        }
+        for point in points { segment(to: pointPos(point)) }
+        let endY = points.endIndex == clip.envelope.endIndex && !points.isEmpty
+            ? previous.y : (1 - (clip.envelopeEndGain ?? 1) / maxGain) * height
+        segment(to: CGPoint(x: width, y: endY))
+    }
+
+    var body: some View {
+        let points = clip.visibleEnvelope
+        ZStack(alignment: .topLeading) {
+            Path { path in drawEnvelope(points, in: &path) }
             .stroke(StudioTheme.soloYellow.opacity(interactive ? 0.92 : 0.60), lineWidth: interactive ? 1.5 : 1.0)
             .allowsHitTesting(false)
 
             if interactive {
-                ForEach(clip.envelope) { pt in
+                ForEach(points) { pt in
                     let pos = pointPos(pt)
                     ZStack {
                         Circle()
@@ -1862,15 +1887,15 @@ private struct EnvelopeOverlayView: View {
                         DragGesture(minimumDistance: 3, coordinateSpace: .named("envOverlay"))
                             .onChanged { val in
                                 draggingIndex = pt.index
+                                let time = dragTime(pt, x: val.location.x)
                                 dragPreviewPos = CGPoint(
-                                    x: max(0, min(width, val.location.x)),
+                                    x: clip.duration > 0 ? (time - clip.start) / clip.duration * width : 0,
                                     y: max(0, min(height, val.location.y))
                                 )
                             }
                             .onEnded { val in
-                                let clampedX = max(0, min(width, val.location.x))
                                 let clampedY = max(0, min(height, val.location.y))
-                                let newT = clip.start + Double(clampedX / max(1, width)) * clip.duration
+                                let newT = dragTime(pt, x: val.location.x)
                                 let newGain = (1.0 - Double(clampedY / max(1, height))) * maxGain
                                 draggingIndex = nil
                                 dragPreviewPos = nil

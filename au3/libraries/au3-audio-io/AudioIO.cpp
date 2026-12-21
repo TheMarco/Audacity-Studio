@@ -3231,44 +3231,43 @@ void AudioIoCallback::SendVuOutputMeterData(const float* outputMeterFloats, unsi
 void AudioIoCallback::PushInputMeterValues(const IMeterSenderPtr& sender, const float* values, unsigned long frames,
                                            const TimePoint& dacTime)
 {
-    if (frames == 0) {
+    if (frames == 0 || !values || !mNumCaptureChannels) {
         return;
     }
 
-    // Update meter tracks
-    auto sptr = values;
+    size_t sourceChannel = 0;
     for (const auto& sequence : mCaptureSequences) {
-        auto nChannels = sequence->NChannels();
         const int64_t id = sequence->GetRecordableSequenceId();
-        for (size_t ch = 0; ch < nChannels; ch++) {
-            // Map track channel to input channel, wrapping if track has more channels than input
-            size_t inputCh = ch % mNumCaptureChannels;
-            sender->push(ch, { sptr + inputCh, frames, mNumCaptureChannels, dacTime }, IMeterSender::TrackId { id });
+        for (size_t ch = 0; ch < sequence->NChannels(); ++ch, ++sourceChannel) {
+            const auto inputCh = sourceChannel % mNumCaptureChannels;
+            sender->push(ch, { values + inputCh, frames, mNumCaptureChannels, dacTime }, IMeterSender::TrackId { id });
         }
     }
 
-    // Update main meter
-    // If the input source has more than 2 channels it will be splitted on multiple mono sequences
     if (mNumCaptureChannels <= 2) {
         for (size_t ch = 0; ch < mNumCaptureChannels; ++ch) {
-            sender->push(ch, { sptr + ch, frames, mNumCaptureChannels, dacTime });
+            sender->push(ch, { values + ch, frames, mNumCaptureChannels, dacTime });
         }
     } else {
-        constexpr size_t maxMainTrackChannels = 2;
-        const auto mainTrackInput = stackAllocate(float, frames * maxMainTrackChannels);
-        std::memset(mainTrackInput, 0, frames * maxMainTrackChannels * sizeof(float));
-
+        // Monitoring may have no capture sequences. Walk the actual hardware
+        // stride and retain the strongest signed signal on each side.
+        constexpr size_t sides = 2;
+        const auto mainTrackInput = stackAllocate(float, frames * sides);
         for (size_t i = 0; i < frames; ++i) {
-            for (size_t seqNum = 0; seqNum < mCaptureSequences.size(); seqNum++) {
-                const auto channel = seqNum % maxMainTrackChannels;
-                mainTrackInput[channel * frames + i] = std::max(
-                    mainTrackInput[channel * frames + i], *sptr);
-                sptr++;
+            const auto* input = values + i * mNumCaptureChannels;
+            auto* output = mainTrackInput + i * sides;
+            output[0] = input[0];
+            output[1] = input[1];
+            for (size_t ch = sides; ch < mNumCaptureChannels; ++ch) {
+                auto& peak = output[ch % sides];
+                if (std::abs(input[ch]) > std::abs(peak)) {
+                    peak = input[ch];
+                }
             }
         }
 
-        for (size_t ch = 0; ch < maxMainTrackChannels; ++ch) {
-            sender->push(ch, { mainTrackInput + ch * frames, frames, 1, dacTime });
+        for (size_t ch = 0; ch < sides; ++ch) {
+            sender->push(ch, { mainTrackInput + ch, frames, sides, dacTime });
         }
     }
 }

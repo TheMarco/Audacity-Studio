@@ -5,6 +5,26 @@ add_library( ${TARGET} STATIC )
 get_property(_nyq GLOBAL PROPERTY nyquist_SOURCE_DIR)
 set(NYQUIST_ROOT ${_nyq}/nyquist)
 
+# Nyquist r331 relies on signed shifts wrapping for long symbol names and
+# does pointer arithmetic on empty pools on first use. Build corrected local
+# copies so other consumers of the dependency cache are unaffected.
+set(nyq_src "${NYQUIST_ROOT}/nyquist")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${nyq_src}/xlisp/xlsym.c" "${nyq_src}/nyqsrc/falloc.c" "${nyq_src}/nyqsrc/falloc.h")
+file(READ "${nyq_src}/xlisp/xlsym.c" xlsym)
+string(REPLACE "(i << 2)" "(int)((unsigned int)i << 2)" xlsym "${xlsym}")
+file(CONFIGURE OUTPUT xlsym.c CONTENT "${xlsym}" @ONLY)
+
+configure_file("${nyq_src}/nyqsrc/falloc.c" falloc.c COPYONLY)
+file(READ "${nyq_src}/nyqsrc/falloc.h" falloc)
+foreach(pool pool spool)
+    string(REPLACE "(${pool}p + (size) <= ${pool}end)"
+        "(${pool}p && (size_t)(${pool}end - ${pool}p) >= (size))" falloc "${falloc}")
+    string(REPLACE "(${pool}p + (size) + DEBUG_MEM_INFO_SIZE <= ${pool}end)"
+        "(${pool}p && (size_t)(${pool}end - ${pool}p) >= (size) + DEBUG_MEM_INFO_SIZE)" falloc "${falloc}")
+endforeach()
+file(CONFIGURE OUTPUT falloc.h CONTENT "${falloc}" @ONLY)
+
 set( SOURCES
    PRIVATE
       # libnyquist
@@ -47,7 +67,7 @@ set( SOURCES
       ${NYQUIST_ROOT}/nyquist/nyqsrc/debug.c
       ${NYQUIST_ROOT}/nyquist/nyqsrc/downsample.c
       ${NYQUIST_ROOT}/nyquist/nyqsrc/f0.cpp
-      ${NYQUIST_ROOT}/nyquist/nyqsrc/falloc.c
+      ${CMAKE_CURRENT_BINARY_DIR}/falloc.c
       ${NYQUIST_ROOT}/nyquist/nyqsrc/ffilterkit.c
       ${NYQUIST_ROOT}/nyquist/nyqsrc/fft.c
       ${NYQUIST_ROOT}/nyquist/nyqsrc/handlers.c
@@ -255,7 +275,7 @@ set( SOURCES
       ${NYQUIST_ROOT}/nyquist/xlisp/xlread.c
       ${NYQUIST_ROOT}/nyquist/xlisp/xlstr.c
       ${NYQUIST_ROOT}/nyquist/xlisp/xlsubr.c
-      ${NYQUIST_ROOT}/nyquist/xlisp/xlsym.c
+      ${CMAKE_CURRENT_BINARY_DIR}/xlsym.c
       ${NYQUIST_ROOT}/nyquist/xlisp/xlsys.c
 )
 

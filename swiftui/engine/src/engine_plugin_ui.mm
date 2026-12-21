@@ -239,8 +239,8 @@ bool au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int 
             if (!list || slot_index < 0 || static_cast<size_t>(slot_index) >= list->GetStatesCount()) return false;
 
             auto state = list->GetStateAt(static_cast<size_t>(slot_index));
-            auto access = host->settingsAccess ? host->settingsAccess : state->GetAccess();
-            if (!access) return false;
+            auto access = state->GetAccess();
+            if (!access || !host->settingsAccess || !access->IsSameAs(*host->settingsAccess)) return false;
 
             bool ok = false;
             if (auto* auInst = dynamic_cast<AudioUnitInstance*>(host->retainedInstance.get())) {
@@ -249,7 +249,7 @@ bool au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int 
                     return nullptr;
                 });
                 access->Flush();
-                st.markDirty();
+                if (ok) st.pushUndo("Edited Audio Unit", "Edit FX");
                 return ok;
             } else if (auto* vstInst = dynamic_cast<VST3Instance*>(host->retainedInstance.get())) {
                 access->ModifySettings([&](EffectSettings& s) {
@@ -258,7 +258,7 @@ bool au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int 
                     return nullptr;
                 });
                 access->Flush();
-                st.markDirty();
+                if (ok) st.pushUndo("Edited VST3 Effect", "Edit FX");
                 return ok;
             }
             return false;

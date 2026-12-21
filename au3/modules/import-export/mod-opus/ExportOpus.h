@@ -208,7 +208,17 @@ class OpusExportProcessor final : public ExportProcessor
                 // number. It is used to stitch the streams, this doesn't
                 // matter much for Audacity
                 std::mt19937 gen(std::time(nullptr));
-                ogg_stream_init(&stream, gen());
+                if (ogg_stream_init(&stream, gen()) != 0) {
+                    FailExport(TranslatableString("import-export", "Unable to initialize OGG stream"));
+                }
+            }
+
+            OggState(const OggState&) = delete;
+            OggState& operator=(const OggState&) = delete;
+
+            ~OggState()
+            {
+                ogg_stream_clear(&stream);
             }
 
             void PacketIn(const OggPacket& packet)
@@ -236,7 +246,7 @@ class OpusExportProcessor final : public ExportProcessor
                 }
             }
 
-            ogg_stream_state stream;
+            ogg_stream_state stream {};
 
             OggPacket audioStreamPacket;
 

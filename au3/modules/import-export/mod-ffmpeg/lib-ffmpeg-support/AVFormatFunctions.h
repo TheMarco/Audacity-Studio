@@ -30,6 +30,7 @@ struct FFMPEG_SUPPORT_API AVFormatFunctions
     int (*av_write_trailer)(AVFormatContext* s) = nullptr;
     unsigned int (*av_codec_get_tag)(const struct AVCodecTag* const* tags, AVCodecIDFwd id) = nullptr;
     int (*avformat_open_input)(AVFormatContext** ic_ptr, const char* filename, const AVInputFormat* fmt, AVDictionary** options) = nullptr;
+    const AVInputFormat* (*av_find_input_format)(const char* shortName) = nullptr;
     int64_t (*avio_size)(AVIOContext* s) = nullptr;
     AVIOContext*(*avio_alloc_context)(unsigned char* buffer, int buffer_size, int write_flag, void* opaque,
                                       int (*read_packet)(void* opaque, uint8_t* buf, int buf_size),

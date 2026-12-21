@@ -396,9 +396,10 @@ void MP3ImportFileHandle::ReadTags(Tags* tags)
                     continue;
                 }
 
-                tags->SetTag(
-                    audacity::ToWXString(std::string(v2->comment_list[i].id, 4)),
-                    audacity::ToWXString(v2->comment_list[i].text.p));
+                const auto value = audacity::ToWXString(v2->comment_list[i].text.p);
+                if (value != tags->GetTag(TAG_COMMENTS)) {
+                    tags->SetTag(audacity::ToWXString(std::string(v2->comment_list[i].id, 4)), value);
+                }
             }
 
             for (size_t i = 0; i < v2->extras; ++i) {
@@ -406,9 +407,17 @@ void MP3ImportFileHandle::ReadTags(Tags* tags)
                     continue;
                 }
 
-                tags->SetTag(
-                    audacity::ToWXString(std::string(v2->extra[i].id, 4)),
-                    audacity::ToWXString(v2->extra[i].text.p));
+                // TXXX frames share the same ID. The description names the
+                // field, so using the ID alone overwrites all but one tag.
+                const auto& extra = v2->extra[i];
+                auto key = audacity::ToWXString(std::string(extra.id, 4));
+                if (key == wxT("TXXX") && extra.description.fill && extra.description.p) {
+                    const auto description = audacity::ToWXString(extra.description.p);
+                    if (!description.empty() && description.IsAscii() && !tags->HasTag(description)) {
+                        key = description;
+                    }
+                }
+                tags->SetTag(key, audacity::ToWXString(extra.text.p));
             }
 
             // libmpg123 does not parse TRCK tag, we have to do it ourselves

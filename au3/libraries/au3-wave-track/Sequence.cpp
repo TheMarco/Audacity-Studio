@@ -1026,7 +1026,10 @@ void Sequence::WriteXML(XMLWriter& xmlFile) const
 
 int Sequence::FindBlock(sampleCount pos) const
 {
-    wxASSERT(pos >= 0 && pos < mNumSamples);
+    // Outside the sequence the interpolation search cannot make progress.
+    if (pos < 0 || pos >= mNumSamples) {
+        THROW_INCONSISTENCY_EXCEPTION;
+    }
 
     if (pos == 0) {
         return 0;

@@ -93,7 +93,6 @@ struct EffectStudioSheetView: View {
     @State private var nativeSize: CGSize = CGSize(width: 640, height: 380)
     @State private var nativeHandleBox = NativePluginHandleBox()
     @State private var nativeViewReloadToken: Int = 0
-    @State private var suppressPresetOnChange: Bool = false
     @State private var didCommitOnClose: Bool = false
     @State private var generatorDuration: Double = 5.0
     @State private var sheetError: String? = nil
@@ -105,6 +104,9 @@ struct EffectStudioSheetView: View {
     }
     private var isRealtime: Bool { sheet.trackId != nil && sheet.slotIndex != nil }
     private var isGenerator: Bool { descriptor?.effectType == 1 }
+    private var usesDurationField: Bool {
+        isGenerator && descriptor?.family != "Nyquist" && !store.snapshot.selection.hasTimeRange
+    }
     private var isNoiseReduction: Bool { sheet.pluginId == "builtin:Noise Reduction" }
     private var isCompressorOrLimiter: Bool {
         sheet.pluginId.contains("Compressor") || sheet.pluginId.contains("Limiter")
@@ -206,34 +208,22 @@ struct EffectStudioSheetView: View {
                     .foregroundStyle(StudioTheme.textMuted)
 
                 let allPresets = deduplicatedPresets
-                Picker("", selection: $selectedPreset) {
+                Picker("", selection: Binding(get: { selectedPreset }, set: loadPreset)) {
                     ForEach(allPresets, id: \.self) { p in Text(p).tag(p) }
                 }
                 .labelsHidden()
                 .frame(maxWidth: 220)
                 .controlSize(.small)
-                .onChange(of: selectedPreset) { _, next in
-                    guard !suppressPresetOnChange else { return }
-                    store.loadEffectPreset(pluginId: sheet.pluginId, preset: next, trackId: sheet.trackId, slotIndex: sheet.slotIndex)
-                    loadSchema()
-                    nativeViewReloadToken &+= 1
-                    store.rackParamsGeneration &+= 1
-                }
 
-                Button("Reset") {
-                    suppressPresetOnChange = true
-                    selectedPreset = "Factory Defaults"
-                    suppressPresetOnChange = false
-                    store.loadEffectPreset(pluginId: sheet.pluginId, preset: "Factory Defaults", trackId: sheet.trackId, slotIndex: sheet.slotIndex)
-                    loadSchema()
-                    nativeViewReloadToken &+= 1
-                    store.rackParamsGeneration &+= 1
-                }
+                Button("Reset") { loadPreset("Factory Defaults") }
                 .controlSize(.small)
                 .buttonStyle(.bordered)
                 .help("Reset to Factory Defaults")
 
-                Button("Save Preset…") { showSavePresetPrompt = true }
+                Button("Save Preset…") {
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    showSavePresetPrompt = true
+                }
                     .controlSize(.small)
                     .buttonStyle(.bordered)
 
@@ -326,7 +316,7 @@ struct EffectStudioSheetView: View {
                         }
 
                         // Generator Duration Control (when no range selected, generates at playhead for this duration!)
-                        if isGenerator {
+                        if usesDurationField {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
                                     Text("Duration (seconds)")
@@ -351,6 +341,10 @@ struct EffectStudioSheetView: View {
                             .padding(.vertical, 8)
                             .background(StudioTheme.bgElevated.opacity(0.75), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
+                        } else if isGenerator && descriptor?.family != "Nyquist" {
+                            Text("The generated audio will replace the selected time range.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(StudioTheme.textSecondary)
                         }
 
                         // Interactive Dynamics Transfer Curve for Compressor / Limiter
@@ -420,7 +414,7 @@ struct EffectStudioSheetView: View {
                     .tint(StudioTheme.auditionCyan)
                     .keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Apply to Audio") {
+                    Button(descriptor?.effectType == 3 ? "Analyze" : "Apply to Audio") {
                         NSApp.keyWindow?.makeFirstResponder(nil)
                         sheetError = nil
                         if isShowingNativeUI, let handle = nativeHandleBox.handle {
@@ -449,12 +443,7 @@ struct EffectStudioSheetView: View {
             .overlay(alignment: .top) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
         }
         .frame(minWidth: 560, idealWidth: max(640, min(980, nativeSize.width)), minHeight: 420, idealHeight: max(540, min(780, nativeSize.height + 140)))
-        .onAppear {
-            if store.snapshot.selection.hasTimeRange {
-                generatorDuration = max(0.05, store.snapshot.selection.duration)
-            }
-            loadSchema()
-        }
+        .onAppear { loadSchema() }
         .onDisappear {
             if isRealtime {
                 if !didCommitOnClose {
@@ -466,38 +455,58 @@ struct EffectStudioSheetView: View {
         }
         .alert("Save User Preset", isPresented: $showSavePresetPrompt) {
             TextField("Preset Name", text: $newPresetName)
-            Button("Save") {
-                let trimmed = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    if isRealtime {
-                        commitCurrentRealtimeState()
-                    } else if isShowingNativeUI, let handle = nativeHandleBox.handle {
-                        _ = sheet.pluginId.withCString { au_plugin_ui_commit_offline_view(handle, $0) }
-                    } else {
-                        pushParamsToEngine()
-                    }
-                    store.saveEffectPreset(pluginId: sheet.pluginId, preset: trimmed, trackId: sheet.trackId, slotIndex: sheet.slotIndex)
-                    newPresetName = ""
-                    loadSchema()
-                    if deduplicatedPresets.contains(trimmed) {
-                        suppressPresetOnChange = true
-                        selectedPreset = trimmed
-                        suppressPresetOnChange = false
-                    }
-                }
-            }
+            Button("Save") { savePreset() }
+                .disabled(newPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) {}
         }
     }
 
-    private func commitCurrentRealtimeState() {
-        guard let tid = sheet.trackId, let si = sheet.slotIndex else { return }
-        if isShowingNativeUI, let handle = nativeHandleBox.handle {
-            // CRITICAL: Read native AU/VST3 edits INTO RealtimeEffectState (NEVER overwrite with stale Swift state!)
-            _ = au_plugin_ui_commit_realtime_view(handle, tid, Int32(si))
+    private func loadPreset(_ name: String) {
+        guard store.loadEffectPreset(pluginId: sheet.pluginId, preset: name, trackId: sheet.trackId, slotIndex: sheet.slotIndex) else {
+            sheetError = "Couldn’t load the preset “\(name)”."
+            return
+        }
+        sheetError = nil
+        selectedPreset = name
+        loadSchema()
+        nativeViewReloadToken &+= 1
+    }
+
+    private func savePreset() {
+        let name = newPresetName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.contains("/"), name != "Factory Defaults", schema.factoryPresets?.contains(name) != true else {
+            sheetError = "Choose a name without a slash (/) that isn’t used by a factory preset."
+            return
+        }
+        let committed: Bool
+        if isRealtime {
+            committed = commitCurrentRealtimeState()
+        } else if isShowingNativeUI {
+            committed = nativeHandleBox.handle.map { handle in
+                sheet.pluginId.withCString { au_plugin_ui_commit_offline_view(handle, $0) }
+            } ?? false
         } else {
-            pushParamsToEngine()
-            store.flushRealtimeParams(trackId: tid, slotIndex: si)
+            committed = pushParamsToEngine()
+        }
+        guard committed, store.saveEffectPreset(pluginId: sheet.pluginId, preset: name, trackId: sheet.trackId, slotIndex: sheet.slotIndex) else {
+            sheetError = "Couldn’t save “\(name)”. Check the effect settings and try again."
+            return
+        }
+        sheetError = nil
+        newPresetName = ""
+        loadSchema()
+        selectedPreset = name
+    }
+
+    @discardableResult
+    private func commitCurrentRealtimeState() -> Bool {
+        guard let tid = sheet.trackId, let si = sheet.slotIndex else { return false }
+        if isShowingNativeUI {
+            guard let handle = nativeHandleBox.handle else { return false }
+            // CRITICAL: Read native AU/VST3 edits INTO RealtimeEffectState (NEVER overwrite with stale Swift state!)
+            return au_plugin_ui_commit_realtime_view(handle, tid, Int32(si))
+        } else {
+            return pushParamsToEngine() && store.flushRealtimeParams(trackId: tid, slotIndex: si)
         }
     }
 
@@ -555,6 +564,30 @@ struct EffectStudioSheetView: View {
                     }
                 }
 
+            case "int" where p.numericText == true, "double" where p.numericText == true:
+                // Nyquist text controls can be unbounded. A linear slider
+                // over their full range makes ordinary frequencies unreachable.
+                HStack {
+                    Text(p.displayName).font(.system(size: 11.5, weight: .medium))
+                    Spacer()
+                    Group {
+                        if p.type == "int" {
+                            TextField("", value: Binding(
+                                get: { intValues[p.key] ?? 0 },
+                                set: { intValues[p.key] = $0 }
+                            ), format: .number)
+                        } else {
+                            TextField("", value: Binding(
+                                get: { doubleValues[p.key] ?? 0 },
+                                set: { doubleValues[p.key] = $0 }
+                            ), format: .number)
+                        }
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 120)
+                    if let unit = p.unit, !unit.isEmpty { Text(unit) }
+                }
             case "int":
                 let lo = p.min ?? 0
                 let hi = max(lo + 1, min(1_000_000, p.max ?? 100))
@@ -647,7 +680,7 @@ struct EffectStudioSheetView: View {
         for (k, v) in intValues { dict[k] = v }
         for (k, v) in boolValues { dict[k] = v }
         for (k, v) in stringValues { dict[k] = v }
-        if isGenerator && generatorDuration > 0.01 {
+        if usesDurationField {
             dict["__duration"] = generatorDuration
         }
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
@@ -655,7 +688,8 @@ struct EffectStudioSheetView: View {
         return s
     }
 
-    private func pushParamsToEngine() {
+    @discardableResult
+    private func pushParamsToEngine() -> Bool {
         store.setEffectParams(pluginId: sheet.pluginId, paramsJson: buildParamsJson(), trackId: sheet.trackId, slotIndex: sheet.slotIndex)
     }
 }
@@ -1032,7 +1066,7 @@ struct ContrastAnalyzerSheetView: View {
                 HStack {
                     Text("Foreground (Speech)").font(.system(size: 11.5, weight: .semibold))
                     Spacer()
-                    Text(String(format: "%.1f dB RMS", result.fgRmsDb))
+                    Text(result.valid ? String(format: "%.1f dB RMS", result.fgRmsDb) : "—")
                         .font(.system(size: 14, weight: .bold, design: .monospaced))
                         .foregroundStyle(StudioTheme.timecodeGreen)
                 }
@@ -1046,7 +1080,7 @@ struct ContrastAnalyzerSheetView: View {
                     Spacer()
                     Button("Use Selection") {
                         fgT0 = store.snapshot.selection.t0
-                        fgT1 = max(fgT0 + 0.05, store.snapshot.selection.t1)
+                        fgT1 = store.snapshot.selection.t1
                         measure()
                     }
                     .controlSize(.small)
@@ -1061,7 +1095,7 @@ struct ContrastAnalyzerSheetView: View {
                 HStack {
                     Text("Background (Noise / Music)").font(.system(size: 11.5, weight: .semibold))
                     Spacer()
-                    Text(String(format: "%.1f dB RMS", result.bgRmsDb))
+                    Text(result.valid ? String(format: "%.1f dB RMS", result.bgRmsDb) : "—")
                         .font(.system(size: 14, weight: .bold, design: .monospaced))
                         .foregroundStyle(StudioTheme.auditionBlue)
                 }
@@ -1075,7 +1109,7 @@ struct ContrastAnalyzerSheetView: View {
                     Spacer()
                     Button("Use Selection") {
                         bgT0 = store.snapshot.selection.t0
-                        bgT1 = max(bgT0 + 0.05, store.snapshot.selection.t1)
+                        bgT1 = store.snapshot.selection.t1
                         measure()
                     }
                     .controlSize(.small)
@@ -1085,29 +1119,31 @@ struct ContrastAnalyzerSheetView: View {
             .padding(10)
             .background(StudioTheme.bgElevated, in: RoundedRectangle(cornerRadius: 6))
 
-            if store.snapshot.duration <= 0.001 {
+            if !result.valid {
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
                         .foregroundStyle(StudioTheme.auditionCyan)
-                    Text("No audio in project to analyze. Import or generate audio first.")
+                    Text(store.snapshot.duration > 0
+                         ? "Choose two time ranges within the first selected audio track."
+                         : "No audio in project to analyze. Import or generate audio first.")
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.textSecondary)
                 }
                 .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(StudioTheme.bgElevated, in: RoundedRectangle(cornerRadius: 6))
-            }
-
-            HStack {
-                Text(String(format: "Difference: %.1f dB", result.diffDb))
-                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                Spacer()
-                Text(result.wcagPass ? "WCAG 2.0 PASS (≥ 20 dB)" : "WCAG 2.0 FAIL (< 20 dB)")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(result.wcagPass ? StudioTheme.meterGreen : StudioTheme.recordRed, in: Capsule())
+            } else {
+                HStack {
+                    Text(String(format: "Difference: %.1f dB", result.diffDb))
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    Spacer()
+                    Text(result.wcagPass ? "WCAG 2.0 PASS (≥ 20 dB)" : "WCAG 2.0 FAIL (< 20 dB)")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(result.wcagPass ? StudioTheme.meterGreen : StudioTheme.recordRed, in: Capsule())
+                }
             }
 
             HStack {
@@ -1123,12 +1159,12 @@ struct ContrastAnalyzerSheetView: View {
         .frame(width: 490)
         .background(StudioTheme.bgPanel)
         .onAppear {
-            let dur = max(0.2, store.snapshot.duration)
+            let dur = store.snapshot.duration
             if store.snapshot.selection.hasTimeRange {
                 fgT0 = store.snapshot.selection.t0
                 fgT1 = store.snapshot.selection.t1
-                bgT0 = min(dur - 0.1, fgT1)
-                bgT1 = dur
+                bgT0 = fgT1 < dur ? fgT1 : 0
+                bgT1 = fgT1 < dur ? dur : fgT0
             } else {
                 fgT0 = 0
                 fgT1 = dur * 0.5
@@ -1141,11 +1177,8 @@ struct ContrastAnalyzerSheetView: View {
 
     private func measure() {
         NSApp.keyWindow?.makeFirstResponder(nil)
-        let f0 = max(0, min(fgT0, fgT1))
-        let f1 = max(f0 + 0.005, max(fgT0, fgT1))
-        let b0 = max(0, min(bgT0, bgT1))
-        let b1 = max(b0 + 0.005, max(bgT0, bgT1))
-        if let ptr = au_analyze_contrast_json(f0, f1, b0, b1) {
+        result = ContrastResult()
+        if let ptr = au_analyze_contrast_json(fgT0, fgT1, bgT0, bgT1) {
             defer { au_engine_free_string(ptr) }
             let d = Data(bytes: ptr, count: strlen(ptr))
             if let parsed = try? JSONDecoder().decode(ContrastResult.self, from: d) {
@@ -1169,9 +1202,18 @@ struct ExportStudioSheetView: View {
     @State private var exportMode: Int = 0 // 0=Full Mix, 1=Selection Only, 2=Multiple by Tracks, 3=Multiple by Markers
     @State private var exportError: String? = nil
 
+    private var exportRates: [Double] {
+        store.exportFormats.first { $0.formatId == selectedFormat }?
+            .availableRates(projectRate: store.snapshot.sampleRate) ?? [store.snapshot.sampleRate]
+    }
+
+    private var outputRate: Double {
+        exportRates.min { abs($0 - sampleRate) < abs($1 - sampleRate) } ?? sampleRate
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Export Audio (All Audacity Codecs)", systemImage: "square.and.arrow.up.fill")
+            Label("Export Audio", systemImage: "square.and.arrow.up.fill")
                 .font(.system(size: 15, weight: .bold))
 
             if let err = exportError {
@@ -1191,20 +1233,18 @@ struct ExportStudioSheetView: View {
                 Picker("Export Mode", selection: $exportMode) {
                     Text("Entire Multitrack Mixdown").tag(0)
                     Text(store.snapshot.selection.hasTimeRange ? "Time Selection Only" : "Time Selection Only (No Selection)").tag(1)
-                    Text("Export Multiple — Separate File per Track").tag(2)
+                    Text("Export Multiple — One File per Audible Track").tag(2)
                     Text("Export Multiple — Split by Markers / Labels").tag(3)
                 }
 
                 Picker("Format", selection: $selectedFormat) {
-                    let rawIds = (Array(NSOrderedSet(array: store.exportFormats.map(\.formatId))) as? [String]) ?? []
-                    let uniqueIds = rawIds.isEmpty ? ["WAV", "FLAC", "MP3", "OGG", "Opus", "AIFF", "M4A"] : rawIds
-                    ForEach(uniqueIds, id: \.self) { fmt in
-                        Text(fmt).tag(fmt)
+                    ForEach(store.exportFormats) { format in
+                        Text(format.formatId == "FFMPEG" ? "Matroska Audio (.mka)" : format.formatId)
+                            .tag(format.formatId)
                     }
                 }
 
-                let exportRates = Array(Set([16000.0, 22050.0, 24000.0, 32000.0, 44100.0, 48000.0, 88200.0, 96000.0, 192000.0, sampleRate])).sorted()
-                Picker("Sample Rate", selection: $sampleRate) {
+                Picker("Sample Rate", selection: Binding(get: { outputRate }, set: { sampleRate = $0 })) {
                     ForEach(exportRates, id: \.self) { r in
                         Text("\(Int(r)) Hz").tag(r)
                     }
@@ -1218,6 +1258,15 @@ struct ExportStudioSheetView: View {
                 }
             }
             .formStyle(.grouped)
+
+            if store.exportFormats.isEmpty {
+                Text("No export formats are available. Restart Audacity Studio and try again.")
+                    .font(.caption)
+            } else if !store.exportFormats.contains(where: { $0.formatId == "FFMPEG" }) {
+                Text("For additional formats such as M4A, install FFmpeg and restart Audacity Studio.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             HStack {
                 Button("Edit Metadata Tags…") {
@@ -1233,7 +1282,8 @@ struct ExportStudioSheetView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(StudioTheme.auditionCyan)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(exportMode == 1 && !store.snapshot.selection.hasTimeRange)
+                    .disabled(!store.exportFormats.contains { $0.formatId == selectedFormat }
+                              || (exportMode == 1 && !store.snapshot.selection.hasTimeRange))
             }
         }
         .padding(16)
@@ -1242,6 +1292,10 @@ struct ExportStudioSheetView: View {
         .background(StudioTheme.bgPanel)
         .onAppear {
             sampleRate = store.snapshot.sampleRate
+            if !store.exportFormats.contains(where: { $0.formatId == selectedFormat }),
+               let first = store.exportFormats.first {
+                selectedFormat = first.formatId
+            }
             if exportMode == 1 && !store.snapshot.selection.hasTimeRange {
                 exportMode = 0
             }
@@ -1250,6 +1304,7 @@ struct ExportStudioSheetView: View {
 
     private func performExport() {
         exportError = nil
+        let rate = outputRate
         if exportMode == 2 || exportMode == 3 {
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
@@ -1259,8 +1314,8 @@ struct ExportStudioSheetView: View {
                 let ok = dir.path.withCString { d in
                     selectedFormat.withCString { f in
                         exportMode == 2
-                            ? au_export_multiple_by_tracks(d, f, sampleRate, nil)
-                            : au_export_multiple_by_labels(d, f, sampleRate, nil)
+                            ? au_export_multiple_by_tracks(d, f, rate, nil)
+                            : au_export_multiple_by_labels_ex(d, f, rate, Int32(channels), nil)
                     }
                 }
                 if ok {
@@ -1281,7 +1336,7 @@ struct ExportStudioSheetView: View {
                 let selOnly = (exportMode == 1 && sel.hasTimeRange)
                 let ok = url.path.withCString { p in
                     selectedFormat.withCString { f in
-                        au_export_audio(p, f, sampleRate, Int32(channels), selOnly, sel.t0, sel.t1, nil)
+                        au_export_audio(p, f, rate, Int32(channels), selOnly, sel.t0, sel.t1, nil)
                     }
                 }
                 if ok {
@@ -1389,6 +1444,8 @@ struct MetadataEditorSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var tags: [String: String] = [:]
+    @State private var loaded = false
+    @State private var failure: String?
     private let standardKeys = ["ARTIST", "TITLE", "ALBUM", "TRACKNUMBER", "YEAR", "GENRE", "COMMENTS"]
 
     var body: some View {
@@ -1397,27 +1454,31 @@ struct MetadataEditorSheetView: View {
                 .font(.system(size: 14, weight: .bold))
             Form {
                 ForEach(standardKeys, id: \.self) { key in
+                    // The engine matches tag names case-insensitively and
+                    // preserves the spelling from the original import.
+                    let field = tags.keys.first { $0.uppercased() == key } ?? key
                     TextField(key.capitalized, text: Binding(
-                        get: { tags[key] ?? "" },
-                        set: { tags[key] = $0 }
+                        get: { tags[field] ?? "" },
+                        set: { tags[field] = $0.isEmpty ? nil : $0 }
                     ))
                 }
             }
             .formStyle(.grouped)
+            .disabled(!loaded)
+            if let failure { Text(failure).foregroundStyle(.red) }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Save Metadata") {
                     NSApp.keyWindow?.makeFirstResponder(nil)
-                    if let data = try? JSONSerialization.data(withJSONObject: tags),
-                       let s = String(data: data, encoding: .utf8) {
-                        _ = s.withCString { au_tags_set_json($0) }
-                        store.markSnapshotDirty()
-                        store.statusMessage = "Updated Metadata Tags"
+                    if store.saveMetadata(tags) {
+                        dismiss()
+                    } else {
+                        failure = store.errorMessage ?? "Could not update metadata."
                     }
-                    dismiss()
                 }
+                .disabled(!loaded)
                 .buttonStyle(.borderedProminent)
                 .tint(StudioTheme.auditionCyan)
                 .keyboardShortcut(.defaultAction)
@@ -1427,13 +1488,12 @@ struct MetadataEditorSheetView: View {
         .frame(width: 460, height: 370)
         .background(StudioTheme.bgPanel)
         .onAppear {
-            if let ptr = au_tags_get_json() {
-                defer { au_engine_free_string(ptr) }
-                let d = Data(bytes: ptr, count: strlen(ptr))
-                if let parsed = try? JSONSerialization.jsonObject(with: d) as? [String: String] {
-                    tags = parsed
-                }
+            guard let current = store.metadataTags() else {
+                failure = "Could not load metadata."
+                return
             }
+            tags = current
+            loaded = true
         }
     }
 }
@@ -1443,12 +1503,16 @@ struct MacrosBatchSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var steps: [MacroStepModel] = [
-        MacroStepModel(command: "builtin:Normalize", displayName: "Normalize (-1 dB)"),
+        MacroStepModel(command: "builtin:Normalize", displayName: "Normalize (-1 dB)",
+                       paramsJson: #"{"PeakLevel":-1,"ApplyVolume":true}"#),
         MacroStepModel(command: "builtin:Compressor", displayName: "Compressor"),
         MacroStepModel(command: "builtin:Limiter", displayName: "Limiter")
     ]
     @State private var selectedToAdd: String = "builtin:Reverb"
     @State private var logLines: [String] = []
+    @State private var batchTask: Task<Void, Never>?
+    @State private var fileProgress = 0
+    @State private var fileCount = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1472,6 +1536,7 @@ struct MacrosBatchSheetView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
+            .disabled(batchTask != nil)
 
             List {
                 ForEach(steps) { s in
@@ -1493,18 +1558,24 @@ struct MacrosBatchSheetView: View {
                 .onDelete { steps.remove(atOffsets: $0) }
                 .onMove { steps.move(fromOffsets: $0, toOffset: $1) }
             }
+            .disabled(batchTask != nil)
             .scrollContentBackground(.hidden)
             .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(StudioTheme.borderSubtle, lineWidth: 0.5))
             .frame(height: 150)
 
+            if batchTask != nil {
+                ProgressView("Processed \(fileProgress) of \(fileCount) files",
+                             value: Double(fileProgress), total: Double(fileCount))
+            }
+
             if !logLines.isEmpty {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(logLines.enumerated()), id: \.offset) { _, line in
-                            Text(line)
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(logLines.indices, id: \.self) { index in
+                            Text(logLines[index])
                                 .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(line.hasPrefix("FAILED") ? StudioTheme.recordRed : StudioTheme.timecodeGreen)
+                                .foregroundStyle(logLines[index].hasPrefix("FAILED") ? StudioTheme.recordRed : StudioTheme.timecodeGreen)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1515,7 +1586,9 @@ struct MacrosBatchSheetView: View {
             }
 
             HStack {
-                Button("Close") { dismiss() }
+                Button(batchTask == nil ? "Close" : "Stop After Current File") {
+                    if let batchTask { batchTask.cancel() } else { dismiss() }
+                }
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Apply to Batch Files…") {
@@ -1539,18 +1612,20 @@ struct MacrosBatchSheetView: View {
                         runMacro(batchPaths: p.urls.map(\.path))
                     }
                 }
-                .disabled(steps.isEmpty)
+                .disabled(steps.isEmpty || batchTask != nil)
 
                 Button("Run on Project") { runMacro(batchPaths: nil) }
                     .buttonStyle(.borderedProminent)
                     .tint(StudioTheme.auditionCyan)
-                    .disabled(steps.isEmpty)
+                    .disabled(steps.isEmpty || batchTask != nil)
             }
         }
         .padding(16)
         .frame(width: 560)
         .frame(minHeight: 420)
         .background(StudioTheme.bgPanel)
+        .interactiveDismissDisabled(batchTask != nil)
+        .onDisappear { batchTask?.cancel() }
         .onAppear {
             let validIds = Set(store.effects.filter { $0.effectType == 2 }.map(\.id) + ["ExportWAV", "ExportFLAC", "ExportMP3"])
             if !validIds.contains(selectedToAdd) {
@@ -1560,35 +1635,45 @@ struct MacrosBatchSheetView: View {
     }
 
     private func runMacro(batchPaths: [String]?) {
-        let payload: [[String: Any]] = steps.map { step in
-            var parsedParams: [String: Any] = [:]
-            if let data = step.paramsJson.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                parsedParams = obj
+        var payload: [[String: Any]] = []
+        for step in steps {
+            guard let data = step.paramsJson.data(using: .utf8),
+                  let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                logLines = ["FAILED: Invalid parameters for \(step.displayName)."]
+                return
             }
-            return ["command": step.command, "params": parsedParams]
+            payload.append(["command": step.command, "params": params])
         }
         guard let mData = try? JSONSerialization.data(withJSONObject: payload),
-              let mJson = String(data: mData, encoding: .utf8) else { return }
-        var bJson: String? = nil
-        if let paths = batchPaths, let bData = try? JSONSerialization.data(withJSONObject: paths) {
-            bJson = String(data: bData, encoding: .utf8)
+              let mJson = String(data: mData, encoding: .utf8) else {
+            logLines = ["FAILED: Could not read the macro steps."]
+            return
         }
-        let ptr = mJson.withCString { mj in
-            if let bj = bJson {
-                return bj.withCString { au_macro_run_json(mj, $0) }
+        guard let paths = batchPaths else {
+            logLines = store.runMacroSteps(mJson, batchFile: nil)
+            store.refreshSnapshot(invalidateWaveforms: true)
+            return
+        }
+        guard !paths.isEmpty, batchTask == nil else { return }
+        fileCount = paths.count
+        fileProgress = 0
+        logLines = []
+        batchTask = Task { @MainActor in
+            // AU3 and native plug-ins require the main thread. Return to the
+            // run loop between files rather than sharing a live project with
+            // a background thread.
+            for path in paths {
+                try? await Task.sleep(for: .milliseconds(10))
+                guard !Task.isCancelled else {
+                    logLines.append("Stopped after \(fileProgress) of \(fileCount) files.")
+                    break
+                }
+                logLines.append(contentsOf: autoreleasepool { store.runMacroSteps(mJson, batchFile: path) })
+                fileProgress += 1
             }
-            return au_macro_run_json(mj, nil)
+            store.refreshSnapshot()
+            batchTask = nil
         }
-        if let ptr {
-            defer { au_engine_free_string(ptr) }
-            let d = Data(bytes: ptr, count: strlen(ptr))
-            if let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-               let logs = obj["log"] as? [String] {
-                logLines = logs
-            }
-        }
-        store.refreshSnapshot(invalidateWaveforms: true)
     }
 }
 
@@ -1601,6 +1686,7 @@ struct PreferencesSheetView: View {
     @State private var draftNewTrack: Bool = false
     @State private var draftSampleRate: Double = 48000.0
     @State private var scanFeedback: String? = nil
+    @State private var hardwareError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1634,7 +1720,9 @@ struct PreferencesSheetView: View {
                         }
                     }
                     Stepper("Buffer Latency: \(Int(cfg.latencyMs)) ms", value: $cfg.latencyMs, in: 10...500, step: 10)
+                    Toggle("Automatic latency compensation", isOn: $cfg.automaticLatencyCompensation)
                     Stepper("Latency Correction: \(Int(cfg.latencyCorrectionMs)) ms", value: $cfg.latencyCorrectionMs, in: -500...500, step: 5)
+                        .disabled(cfg.automaticLatencyCompensation)
                     Picker("Recording Channels", selection: $cfg.recordChannels) {
                         Text("1 (Mono)").tag(1); Text("2 (Stereo)").tag(2)
                     }
@@ -1645,7 +1733,11 @@ struct PreferencesSheetView: View {
                     Toggle("Always record onto a new track", isOn: $draftNewTrack)
                     HStack {
                         Button("Rescan Audio Devices") {
-                            _ = au_devices_rescan()
+                            guard au_devices_rescan() else {
+                                hardwareError = String(cString: au_engine_last_error())
+                                return
+                            }
+                            hardwareError = nil
                             store.reloadCatalogs()
                             scanFeedback = "Found \(store.devices.outputs.count) output, \(store.devices.inputs.count) input devices."
                         }
@@ -1655,7 +1747,11 @@ struct PreferencesSheetView: View {
                             scanFeedback = "Loaded \(store.effects.count) effects & plugins."
                         }
                     }
-                    if let fb = scanFeedback {
+                    if let hardwareError {
+                        Text(hardwareError)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                    } else if let fb = scanFeedback {
                         Text(fb)
                             .font(.system(size: 11))
                             .foregroundStyle(StudioTheme.meterGreen)
@@ -1669,14 +1765,16 @@ struct PreferencesSheetView: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Apply & Save") {
-                    if let data = try? JSONEncoder().encode(cfg),
-                       let s = String(data: data, encoding: .utf8) {
-                        _ = s.withCString { au_devices_set_config_json($0) }
-                        store.reloadCatalogs()
+                    guard store.saveUserPreferences(devices: cfg, overdub: draftOverdub, newTrack: draftNewTrack) else {
+                        let message = String(cString: au_engine_last_error())
+                        hardwareError = message.isEmpty ? "Could not save audio preferences." : message
+                        return
                     }
-                    store.saveUserPreferences(overdub: draftOverdub, newTrack: draftNewTrack)
                     if abs(draftSampleRate - store.snapshot.sampleRate) > 1.0 {
-                        _ = au_project_set_rate(draftSampleRate)
+                        guard au_project_set_rate(draftSampleRate) else {
+                            hardwareError = "Preferences saved. The project sample rate could not be changed."
+                            return
+                        }
                         store.refreshSnapshot()
                     }
                     dismiss()
@@ -1882,7 +1980,7 @@ struct LoudnessAnalyzerSheetView: View {
                         result = store.analyzeLoudness(useSelection: useSel, selectedTracksOnly: selTracks)
                         if ok, let updated = result {
                             feedbackIsError = false
-                            feedbackText = String(format: "Normalized! Verified Integrated: %+.2f LUFS · True Peak: %+.2f dBTP",
+                            feedbackText = String(format: "Measured %+.2f LUFS · %+.2f dBTP",
                                                   updated.integratedLufs, updated.truePeakMaxDbtp)
                         } else if !ok {
                             feedbackIsError = true

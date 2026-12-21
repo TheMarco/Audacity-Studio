@@ -565,7 +565,7 @@ final class MCPClientManager {
                     ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [
                         "protocolVersion": "2025-03-26",
                         "capabilities": [:],
-                        "clientInfo": ["name": "Audacity Studio", "version": "4.0.2"]
+                        "clientInfo": ["name": "Audacity Studio", "version": StudioVersion.current]
                     ]],
                     ["jsonrpc": "2.0", "method": "notifications/initialized", "params": [:]],
                     ["jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": [:]]
@@ -588,7 +588,7 @@ final class MCPClientManager {
             "params": [
                 "protocolVersion": "2025-03-26",
                 "capabilities": [:],
-                "clientInfo": ["name": "Audacity Studio", "version": "4.0.2"]
+                "clientInfo": ["name": "Audacity Studio", "version": StudioVersion.current]
             ]
         ]
 
@@ -643,7 +643,7 @@ final class MCPClientManager {
             "params": [
                 "protocolVersion": "2025-03-26",
                 "capabilities": [:],
-                "clientInfo": ["name": "Audacity Studio", "version": "4.0.2"]
+                "clientInfo": ["name": "Audacity Studio", "version": StudioVersion.current]
             ]
         ]
         let callReq: [String: Any] = [

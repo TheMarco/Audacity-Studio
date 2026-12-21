@@ -43,8 +43,10 @@ public:
     // Effect implementation
 
     bool Process(EffectInstance& instance, EffectSettings& settings) override;
+    int RegionsFound() const { return mRegionsFound; }
 
 private:
+    int mRegionsFound {};
     // EffectFindCliping implementation
 
     bool ProcessOne(

@@ -25,6 +25,8 @@ Licensed under the GNU General Public License v2 or later
 #include "FFmpeg.h"
 #include "lib-ffmpeg-support/FFmpegFunctions.h"
 
+#include <algorithm>
+#include <wx/file.h>
 #include <wx/log.h>
 
 #define DESC TranslatableString("import-export", "FFmpeg-compatible files")
@@ -327,7 +329,21 @@ bool FFmpegImportFileHandle::Init()
 
     mAVFormatContext = mFFmpeg->CreateAVFormatContext();
 
-    const auto err = mAVFormatContext->OpenInputContext(mName, nullptr, AVDictionaryWrapper(*mFFmpeg));
+    auto err = mAVFormatContext->OpenInputContext(mName, nullptr, AVDictionaryWrapper(*mFFmpeg));
+    // Raw AC-3 has no container header. A one- or two-frame export can be
+    // too short for probing. Retry only if the extension and sync word agree.
+    if (err == AVIOContextWrapper::OpenResult::InternalError && mFFmpeg->av_find_input_format
+        && mName.AfterLast(wxT('.')).IsSameAs(wxT("ac3"), false)) {
+        wxFile input(mName);
+        unsigned char sync[2]{};
+        if (input.IsOpened() && input.Read(sync, sizeof(sync)) == 2 && sync[0] == 0x0b && sync[1] == 0x77) {
+            if (const auto* format = mFFmpeg->av_find_input_format("ac3")) {
+                const auto hint = mFFmpeg->CreateAVInputFormatWrapper(const_cast<AVInputFormat*>(format));
+                mAVFormatContext = mFFmpeg->CreateAVFormatContext();
+                err = mAVFormatContext->OpenInputContext(mName, hint.get(), AVDictionaryWrapper(*mFFmpeg));
+            }
+        }
+    }
 
     if (err != AVIOContextWrapper::OpenResult::Success) {
         wxLogError(wxT("FFmpeg : AVFormatContextWrapper::OpenInputContext() failed for file %s"), mName);
@@ -501,25 +517,15 @@ void FFmpegImportFileHandle::Import(
         const auto format = ImportUtils::ChooseFormat(sc.SampleFormat);
         auto tracks = trackFactory->CreateMany(sc.InitialChannels, format, sc.CodecContext->GetSampleRate());
 
-        // Handles the start_time by creating silence. This may or may not be correct.
-        // There is a possibility that we should ignore first N milliseconds of audio instead. I do not know.
-        /// TODO: Nag FFmpeg devs about start_time until they finally say WHAT is this and HOW to handle it.
-
-        int64_t stream_delay = 0;
-
-        const int64_t streamStartTime
-            =mAVFormatContext->GetStream(sc.StreamIndex)->GetStartTime();
-
-        if (streamStartTime != int64_t(AUDACITY_AV_NOPTS_VALUE) && streamStartTime > 0) {
-            stream_delay = streamStartTime;
-
-            wxLogDebug(
-                wxT("Stream %d start_time = %lld, that would be %f milliseconds."),
-                s, (long long)streamStartTime, double(streamStartTime) / 1000);
-        }
-        if (stream_delay > 0) {
+        // AVStream timestamps use the stream time base, which can differ
+        // between tracks in the same container.
+        const auto* stream = mAVFormatContext->GetStream(sc.StreamIndex);
+        const auto start = stream->GetStartTime();
+        const auto timeBase = stream->GetTimeBase();
+        if (start > 0 && start != int64_t(AUDACITY_AV_NOPTS_VALUE) && timeBase.num > 0 && timeBase.den > 0) {
+            const double delay = static_cast<double>(start) * timeBase.num / timeBase.den;
             for (auto track : *tracks) {
-                track->InsertSilence(0, double(stream_delay) / AUDACITY_AV_TIME_BASE);
+                track->InsertSilence(0, delay);
             }
         }
 
@@ -613,68 +619,41 @@ void FFmpegImportFileHandle::WriteData(StreamContext* sc, const AVPacketWrapper*
     }
     auto stream = mStreams[std::distance(mStreamContexts.begin(), streamIt)];
 
-    const auto nChannels = std::min(sc->CodecContext->GetChannels(), sc->InitialChannels);
-
-    // Write audio into WaveTracks
+    // Delayed codecs and the final drain can return no samples. Do not
+    // compute per-channel pointers until there is a complete decoded frame.
+    auto append = [&](auto data) {
+        const int stride = sc->CodecContext->GetChannels();
+        if (stride <= 0 || data.size() < static_cast<size_t>(stride)) {
+            return;
+        }
+        const int count = std::min(stride, sc->InitialChannels);
+        int index = 0;
+        ImportUtils::ForEachChannel(*stream, [&](auto& channel) {
+            if (index < count) {
+                channel.AppendBuffer(reinterpret_cast<samplePtr>(data.data() + index),
+                                     sc->SampleFormat, data.size() / stride, stride, sc->SampleFormat);
+                ++index;
+            }
+        });
+    };
     if (sc->SampleFormat == int16Sample) {
-        auto data = sc->CodecContext->DecodeAudioPacketInt16(packet);
-        const auto channelsCount = sc->CodecContext->GetChannels();
-        const auto samplesPerChannel = data.size() / channelsCount;
-
-        unsigned chn = 0;
-        ImportUtils::ForEachChannel(*stream, [&](auto& channel)
-        {
-            if (chn >= nChannels) {
-                return;
-            }
-
-            channel.AppendBuffer(
-                reinterpret_cast<samplePtr>(data.data() + chn),
-                sc->SampleFormat,
-                samplesPerChannel,
-                sc->CodecContext->GetChannels(),
-                sc->SampleFormat
-                );
-            ++chn;
-        });
+        append(sc->CodecContext->DecodeAudioPacketInt16(packet));
     } else if (sc->SampleFormat == floatSample) {
-        auto data = sc->CodecContext->DecodeAudioPacketFloat(packet);
-        const auto channelsCount = sc->CodecContext->GetChannels();
-        const auto samplesPerChannel = data.size() / channelsCount;
-
-        auto channelIndex = 0;
-        ImportUtils::ForEachChannel(*stream, [&](auto& channel)
-        {
-            if (channelIndex >= nChannels) {
-                return;
-            }
-
-            channel.AppendBuffer(
-                reinterpret_cast<samplePtr>(data.data() + channelIndex),
-                sc->SampleFormat,
-                samplesPerChannel,
-                sc->CodecContext->GetChannels(),
-                sc->SampleFormat
-                );
-            ++channelIndex;
-        });
+        append(sc->CodecContext->DecodeAudioPacketFloat(packet));
     }
+
     const AVStreamWrapper* avStream = mAVFormatContext->GetStream(sc->StreamIndex);
 
-    int64_t filesize = mFFmpeg->avio_size(mAVFormatContext->GetAVIOContext()->GetWrappedValue());
-    // PTS (presentation time) is the proper way of getting current position
-    if (
-        packet->GetPresentationTimestamp() != AUDACITY_AV_NOPTS_VALUE
-        && mAVFormatContext->GetDuration() != AUDACITY_AV_NOPTS_VALUE) {
-        auto timeBase = avStream->GetTimeBase();
-
-        mProgressPos
-            =packet->GetPresentationTimestamp() * timeBase.num / timeBase.den;
-
-        mProgressLen
-            =(mAVFormatContext->GetDuration() > 0
-              ? mAVFormatContext->GetDuration() / AUDACITY_AV_TIME_BASE
-              : 1);
+    // Keep fractional seconds in the progress calculation, including for
+    // files shorter than a second and packets with negative pre-roll.
+    const auto timeBase = avStream->GetTimeBase();
+    const auto duration = mAVFormatContext->GetDuration();
+    if (packet->GetPresentationTimestamp() != AUDACITY_AV_NOPTS_VALUE
+        && duration > 0 && timeBase.num > 0 && timeBase.den > 0) {
+        const auto position = mFFmpeg->av_rescale_q(packet->GetPresentationTimestamp(),
+                                                    timeBase, { 1, AUDACITY_AV_TIME_BASE });
+        mProgressPos = std::clamp<int64_t>(position, 0, duration);
+        mProgressLen = duration;
     }
     // When PTS is not set, use number of frames and number of current frame
     else if (
@@ -684,8 +663,8 @@ void FFmpegImportFileHandle::WriteData(StreamContext* sc, const AVPacketWrapper*
         mProgressLen = avStream->GetFramesCount();
     }
     // When number of frames is unknown, use position in file
-    else if (
-        filesize > 0 && packet->GetPos() > 0 && packet->GetPos() <= filesize) {
+    else if (const auto filesize = mFFmpeg->avio_size(mAVFormatContext->GetAVIOContext()->GetWrappedValue());
+             filesize > 0 && packet->GetPos() > 0 && packet->GetPos() <= filesize) {
         mProgressPos = packet->GetPos();
         mProgressLen = filesize;
     }

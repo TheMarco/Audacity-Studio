@@ -1,14 +1,18 @@
 # Audacity Studio — Headless AU3 Engine Shared Library for Native SwiftUI macOS App
 cmake_minimum_required(VERSION 3.25)
 
+# CMake initializes an empty deployment target during project(). Set the
+# default first, including for existing build directories with an empty cache.
+if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment target" FORCE)
+endif()
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "macOS build architecture")
 project(AudacityStudioEngine LANGUAGES C CXX OBJC OBJCXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "macOS build architecture" FORCE)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment target")
 
 # Locate upstream Audacity 4.0.2 root
 get_filename_component(AU4_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
@@ -233,8 +237,11 @@ set(AU4_BUILTIN_EFFECTS_SRC
 
 add_library(AudacityEngine SHARED
     src/engine_core.cpp
+    src/engine_project.cpp
     src/engine_tracks.cpp
     src/engine_transport.cpp
+    src/engine_waveform.cpp
+    src/engine_spectrum.cpp
     src/engine_effects.cpp
     src/engine_plugin_ui.mm
     src/muse_shims.cpp
@@ -317,3 +324,23 @@ target_link_libraries(audacity_engine_smoke_test PRIVATE AudacityEngine rapidjso
 target_include_directories(audacity_engine_smoke_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/include")
 target_compile_definitions(audacity_engine_smoke_test PRIVATE AU4_DEFAULT_SHARE_DIR="${AU4_ROOT}/share")
 
+add_executable(audacity_project_test tests/project_test.cpp)
+target_link_libraries(audacity_project_test PRIVATE AudacityEngine rapidjson::rapidjson sqlite)
+target_compile_definitions(audacity_project_test PRIVATE AU4_DEFAULT_SHARE_DIR="${AU4_ROOT}/share")
+
+add_executable(audacity_meter_test tests/meter_test.cpp)
+target_include_directories(audacity_meter_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
+
+# Simulate the capture samples at the same append boundary AudioIO uses.
+add_executable(audacity_recording_test tests/recording_test.cpp)
+target_link_libraries(audacity_recording_test PRIVATE AudacityEngine Qt6::Core)
+target_include_directories(audacity_recording_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
+target_include_directories(audacity_recording_test SYSTEM PRIVATE
+    $<TARGET_PROPERTY:AudacityEngine,INCLUDE_DIRECTORIES>)
+target_compile_definitions(audacity_recording_test PRIVATE $<TARGET_PROPERTY:AudacityEngine,COMPILE_DEFINITIONS>)
+
+enable_testing()
+add_test(NAME studio.smoke COMMAND audacity_engine_smoke_test "${AU4_ROOT}/share")
+add_test(NAME studio.project COMMAND audacity_project_test "${AU4_ROOT}/share")
+add_test(NAME studio.meters COMMAND audacity_meter_test)
+add_test(NAME studio.recording COMMAND audacity_recording_test "${AU4_ROOT}/share")

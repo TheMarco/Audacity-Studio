@@ -32,6 +32,7 @@
 
 */
 
+#include <algorithm>
 #include <wx/log.h>
 #include <wx/stream.h>
 
@@ -263,35 +264,34 @@ ExportResult MP2ExportProcessor::Process(ExportProcessorDelegate& delegate)
     ArrayOf<unsigned char> mp2Buffer{ mp2BufferSize };
 
     auto exportResult = ExportResult::Success;
-
-    {
-        while (exportResult == ExportResult::Success) {
-            auto pcmNumSamples = context.mixer->Process();
-            if (pcmNumSamples == 0) {
-                break;
-            }
-
-            short* pcmBuffer = (short*)context.mixer->GetBuffer();
-
-            int mp2BufferNumBytes = twolame_encode_buffer_interleaved(
-                context.encodeOptions,
-                pcmBuffer,
-                pcmNumSamples,
-                mp2Buffer.get(),
-                mp2BufferSize);
-
-            if (mp2BufferNumBytes < 0) {
-                // TODO: more precise message
-                throw ExportErrorException("MP2:339");
-            }
-
-            if (context.outFile->Write(mp2Buffer.get(), mp2BufferNumBytes).GetLastError()) {
-                // TODO: more precise message
-                throw ExportDiskFullError(context.fName);
-            }
-            exportResult = ExportPluginHelpers::UpdateProgress(
-                delegate, *context.mixer, context.t0, context.t1);
+    auto encode = [&](const short* samples, int count) {
+        const int bytes = twolame_encode_buffer_interleaved(
+            context.encodeOptions, samples, count, mp2Buffer.get(), mp2BufferSize);
+        if (bytes < 0) {
+            throw ExportErrorException("MP2:339");
         }
+        if (bytes > 0 && context.outFile->Write(mp2Buffer.get(), bytes).GetLastError()) {
+            throw ExportDiskFullError(context.fName);
+        }
+    };
+    int64_t submitted = 0;
+    while (exportResult == ExportResult::Success) {
+        const auto count = context.mixer->Process();
+        if (count == 0) {
+            break;
+        }
+        encode(reinterpret_cast<const short*>(context.mixer->GetBuffer()), count);
+        submitted += count;
+        exportResult = ExportPluginHelpers::UpdateProgress(
+            delegate, *context.mixer, context.t0, context.t1);
+    }
+    if (submitted > 0) {
+        // TwoLAME flush pads only a partial block. Finish the filter bank
+        // delay and provide two frame headers for very short files to probe.
+        constexpr int filterDelay = 481;
+        const auto padding = std::max<int64_t>(filterDelay, TWOLAME_SAMPLES_PER_FRAME + 1 - submitted);
+        short silence[2 * TWOLAME_SAMPLES_PER_FRAME]{};
+        encode(silence, static_cast<int>(padding));
     }
 
     int mp2BufferNumBytes = twolame_encode_flush(
@@ -299,6 +299,9 @@ ExportResult MP2ExportProcessor::Process(ExportProcessorDelegate& delegate)
         mp2Buffer.get(),
         mp2BufferSize);
 
+    if (mp2BufferNumBytes < 0) {
+        throw ExportErrorException("MP2:339");
+    }
     if (mp2BufferNumBytes > 0) {
         if (context.outFile->Write(mp2Buffer.get(), mp2BufferNumBytes).GetLastError()) {
             // TODO: more precise message

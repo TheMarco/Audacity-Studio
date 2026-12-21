@@ -202,7 +202,12 @@ std::optional<size_t> EffectStage::Acquire(Buffers& data, size_t bound)
                         return {};
                     }
                     delay -= zeroes;
-                    // Debit mDelayRemaining later in Release()
+                    // The input was shorter than the latency. These padding
+                    // frames complete the discarded prefix and are never
+                    // delivered to the caller. Only flush the real input's
+                    // worth of delayed samples below.
+                    mDelayRemaining -= zeroes;
+                    mLastZeroes = 0;
                 }
             }
             mLatencyDone = true;

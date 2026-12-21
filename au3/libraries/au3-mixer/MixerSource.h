@@ -103,6 +103,13 @@ private:
 
     const std::shared_ptr<TimesAndSpeed> mTimesAndSpeed;
 
+    //! Output frames left after resampling, including silence past a short track.
+    //! Effect stages may pull several blocks before the mixer's clock advances.
+    sampleCount mOutputRemaining;
+    //! Exact source end on the output grid, before silence for other tracks.
+    std::optional<sampleCount> mResampledRemaining;
+    void ResetOutputLength(double time);
+
     //! Fetch position for source
     /*!
      mSamplePos holds the next sample position not yet processed

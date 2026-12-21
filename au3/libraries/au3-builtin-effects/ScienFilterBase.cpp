@@ -161,11 +161,6 @@ bool ScienFilterBase::Init()
 
     auto trackRange = inputTracks()->Selected<const WaveTrack>();
 
-    {
-        auto t = *trackRange.begin();
-        mNyquist = (t ? t->GetRate() : mProjectRate) / 2.0;
-    }
-
     for (auto t : trackRange) {
         if (selcount == 0) {
             rate = t->GetRate();
@@ -178,6 +173,14 @@ bool ScienFilterBase::Init()
         ++selcount;
     }
 
+    // A configured run can bypass both the editor and parameter loading.
+    // Build the sections before ProcessInitialize resets them, using the
+    // actual track rate even when coefficients exist from an earlier run.
+    mNyquist = (selcount ? rate : mProjectRate) / 2.0;
+    if (mNyquist <= 0) {
+        return false;
+    }
+    CalcFilter();
     return true;
 }
 

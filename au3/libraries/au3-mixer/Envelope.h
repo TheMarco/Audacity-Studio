@@ -126,6 +126,7 @@ public:
     void SetOffset(double newOffset);
     void SetTrackLen(double trackLen, double sampleDur = 0.0);
     void RescaleValues(double minValue, double maxValue);
+    void ScalePointValues(double factor);
     void RescaleTimes(double newLength);
     void RescaleTimesBy(double ratio);
 

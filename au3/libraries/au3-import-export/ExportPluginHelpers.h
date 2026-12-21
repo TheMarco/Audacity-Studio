@@ -17,6 +17,7 @@
 #include "ExportPlugin.h"
 #include "ExportTypes.h"
 #include "au3-math/SampleFormat.h"
+#include "au3-utility/GlobalVariable.h"
 
 class TrackList;
 class WaveTrack;
@@ -30,6 +31,9 @@ class Downmix;
 class IMPORT_EXPORT_API ExportPluginHelpers final
 {
 public:
+    //! Frontends without a master fader use the default 0 dB.
+    struct MasterGainDb : GlobalHook<MasterGainDb, float(const AudacityProject&)> {};
+
     static std::unique_ptr<Mixer> CreateMixer(
         const AudacityProject& project, bool selectionOnly, double startTime, double stopTime, unsigned numOutChannels,
         size_t outBufferSize, bool outInterleaved, double outRate, sampleFormat outFormat, MixerOptions::Downmix* mixerSpec);

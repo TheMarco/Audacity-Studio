@@ -449,7 +449,7 @@ struct AudacityStudioApp: App {
                 Divider()
                 Button("Mix and Render to New Track") { store.mixAndRender(replaceOriginals: false) }
                     .disabled(store.hasOpenSheet)
-                Button("Mix and Render (Replace Originals)") { store.mixAndRender(replaceOriginals: true) }
+                Button("Mix and Render (Replace Audible Tracks)") { store.mixAndRender(replaceOriginals: true) }
                     .disabled(store.hasOpenSheet)
                 Divider()
                 Button("Waveform View") { store.switchEditorMode(.waveform) }
@@ -541,10 +541,12 @@ struct AudacityStudioApp: App {
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Plot Spectrum (FFT Curve)…") { store.showPlotSpectrumSheet = true }
                 Button("Contrast (WCAG 2.0)…") { store.showContrastSheet = true }
-                Button("Find Clipping") { store.findClipping() }
+                Button("Quick Clipping Scan (3 Samples)") { store.findClipping() }
                 Divider()
                 ForEach(store.effects.filter { $0.effectType == 3 }) { an in
-                    Button(an.name) { store.openEffectEditor(an.id) }
+                    Button(an.id == "builtin:Find Clipping" ? "Find Clipping by Channel…" : an.name) {
+                        store.openEffectEditor(an.id)
+                    }
                 }
             }
 

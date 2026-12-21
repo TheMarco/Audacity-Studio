@@ -136,6 +136,16 @@ void Envelope::RescaleValues(double minValue, double maxValue)
     ++mVersion;
 }
 
+// Adjust automation without changing the curve's range or its value when
+// the last point is removed. Only the points are persisted for wave clips.
+void Envelope::ScalePointValues(double factor)
+{
+    for (auto& point : mEnv) {
+        point.SetVal(this, point.GetVal() * factor);
+    }
+    ++mVersion;
+}
+
 /// Flatten removes all points from the envelope to
 /// make it horizontal at a chosen y-value.
 /// @value - the y-value for the flat envelope.
@@ -421,6 +431,9 @@ void Envelope::CollapseRegion(double t0, double t1, double sampleDur) noexcept
     const auto epsilon = sampleDur / 2;
     t0 = std::max(0.0, std::min(mTrackLen, t0 - mOffset));
     t1 = std::max(0.0, std::min(mTrackLen, t1 - mOffset));
+    if (t1 <= t0) {
+        return;
+    }
     bool leftPoint = true, rightPoint = true;
 
     // Determine the start of the range of points to remove from the array.

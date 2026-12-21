@@ -3,7 +3,8 @@ import Foundation
 import PackageDescription
 
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().path
-let engineBuildDir = URL(fileURLWithPath: packageDir).deletingLastPathComponent().appendingPathComponent("build-engine").path
+let engineBuildDir = ProcessInfo.processInfo.environment["STUDIO_ENGINE_BUILD_DIR"]
+    ?? URL(fileURLWithPath: packageDir).deletingLastPathComponent().appendingPathComponent("build-engine").path
 
 let package = Package(
     name: "AudacityStudio",
@@ -38,6 +39,10 @@ let package = Package(
                 .linkedFramework("Accelerate"),
                 .linkedFramework("UniformTypeIdentifiers")
             ]
+        ),
+        .testTarget(
+            name: "AudacityStudioTests",
+            dependencies: ["AudacityStudio", "CAudacityEngine"]
         )
     ]
 )

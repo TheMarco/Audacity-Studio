@@ -65,6 +65,7 @@ EffectType FindClippingBase::GetType() const
 
 bool FindClippingBase::Process(EffectInstance&, EffectSettings&)
 {
+    mRegionsFound = 0;
     std::shared_ptr<AddedAnalysisTrack> addedTrack;
     std::optional<ModifiedAnalysisTrack> modifiedTrack;
     const wxString name { wxString::FromUTF8(au3::trc("builtin-effects", "Clipping").c_str()) };
@@ -80,6 +81,7 @@ bool FindClippingBase::Process(EffectInstance&, EffectSettings&)
         lt = modifiedTrack->get();
     }
 
+    const auto initialLabels = lt->GetNumLabels();
     int count = 0;
 
     // JC: Only process selected tracks.
@@ -103,7 +105,11 @@ bool FindClippingBase::Process(EffectInstance&, EffectSettings&)
         }
     }
 
-    // No cancellation, so commit the addition of the track.
+    // Let the analysis-track guards roll back an empty scan.
+    mRegionsFound = lt->GetNumLabels() - initialLabels;
+    if (mRegionsFound == 0) {
+        return true;
+    }
     if (addedTrack) {
         addedTrack->Commit();
     }
@@ -117,22 +123,15 @@ bool FindClippingBase::ProcessOne(
     LabelTrack& lt, int count, const WaveChannel& wt, sampleCount start,
     sampleCount len)
 {
-    bool bGoodResult = true;
-    size_t blockSize = (mStart * 1000);
-
     if (len < mStart) {
         return true;
     }
 
+    // Runs span reads. Their threshold need not determine the buffer size.
+    const size_t blockSize = limitSampleBufferSize(65536, len);
     Floats buffer;
     try
     {
-        // mStart should be positive.
-        // if we are throwing bad_alloc and mStart is negative, find out why.
-        if (mStart < 0 || (int)blockSize < mStart) {
-            // overflow
-            throw std::bad_alloc {};
-        }
         buffer.reinit(blockSize);
     }
     catch (const std::bad_alloc&)
@@ -143,16 +142,22 @@ bool FindClippingBase::ProcessOne(
 
     float* ptr = buffer.get();
 
-    decltype(len) s = 0, startrun = 0, stoprun = 0, samps = 0;
-    decltype(blockSize) block = 0;
-    double startTime = -1.0;
+    sampleCount s = 0, startrun = 0, stoprun = 0, runStart = 0;
+    size_t block = 0;
+    const auto finishRun = [&](sampleCount end) {
+        lt.AddLabel(SelectedRegion(wt.LongSamplesToTime(start + runStart),
+                                   wt.LongSamplesToTime(start + end)),
+                    // Number of clipped samples out of the entire marked run.
+                    TranslatableString("builtin-effects", "%1 of %2", "find clipping")
+                    .Format(startrun.as_long_long(), (end - runStart).as_long_long())
+                    .Translation());
+    };
 
     while (s < len)
     {
         if (block == 0) {
             if (TrackProgress(count, s.as_double() / len.as_double())) {
-                bGoodResult = false;
-                break;
+                return false;
             }
             block = limitSampleBufferSize(blockSize, len - s);
             wt.GetFloats(buffer.get(), start + s, block);
@@ -162,34 +167,17 @@ bool FindClippingBase::ProcessOne(
         float v = fabs(*ptr++);
         if (v >= MAX_AUDIO) {
             if (startrun == 0) {
-                startTime = wt.LongSamplesToTime(start + s);
-                samps = 0;
-            } else {
-                stoprun = 0;
+                runStart = s;
             }
+            stoprun = 0;
             startrun++;
-            samps++;
         } else {
             if (startrun >= mStart) {
                 stoprun++;
-                samps++;
                 if (stoprun >= mStop) {
-                    lt.AddLabel(
-                        SelectedRegion(
-                            startTime, wt.LongSamplesToTime(start + s - mStop)),
-                        /*!
-                         i18n-hint: Two numbers are substituted; the second is the
-                         size of a set, the first is the size of a subset, and not
-                         understood as an ordinal (i.e., not meaning "first", or
-                         "second", etc.)
-                         */
-                        TranslatableString("builtin-effects", "%1 of %2", "find clipping")
-                        .Format(
-                            startrun.as_long_long(), (samps - mStop).as_long_long())
-                        .Translation());
+                    finishRun(s + 1 - stoprun);
                     startrun = 0;
                     stoprun = 0;
-                    samps = 0;
                 }
             } else {
                 startrun = 0;
@@ -198,5 +186,8 @@ bool FindClippingBase::ProcessOne(
         s++;
         block--;
     }
-    return bGoodResult;
+    if (startrun >= mStart) {
+        finishRun(len - stoprun);
+    }
+    return true;
 }

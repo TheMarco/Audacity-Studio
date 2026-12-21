@@ -125,6 +125,12 @@ public:
       return {};
    }
 
+   void SetPresentationTimestamp(int64_t timestamp) noexcept override
+   {
+      if (mAVFrame != nullptr)
+         mAVFrame->pts = timestamp;
+   }
+
    int64_t GetPacketPresentationTimestamp() const noexcept override
    {
       if (mAVFrame != nullptr)

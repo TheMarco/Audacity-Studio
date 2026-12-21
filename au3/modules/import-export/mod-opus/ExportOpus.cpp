@@ -468,7 +468,9 @@ ExportResult OpusExportProcessor::Process(ExportProcessorDelegate& delegate)
 
     int64_t granulePos = 0;
 
-    int32_t latencyLeft = context.opus.preskip;
+    // The Ogg header stores pre-skip in 48 kHz units. Padding is counted in
+    // input frames and converted back to 48 kHz when the granule is written.
+    int32_t latencyLeft = context.opus.preskip / context.opus.sampleRateFactor;
 
     while (exportResult == ExportResult::Success)
     {

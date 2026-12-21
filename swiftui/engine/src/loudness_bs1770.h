@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <vector>
 
@@ -115,23 +116,30 @@ public:
         }
     }
 
-    // Flush trailing audio for short clips (< 400ms) in offline analysis
     void finishOffline() {
-        if (m_subBlockCount > 0 && m_recentSubBlocks.empty()) {
-            const double denom = static_cast<double>(m_subBlockCount);
-            const double eSum = (m_subAccL + m_subAccR) / denom;
-            if (eSum > 1e-12) {
-                const float lufs = energyToLufs(eSum);
-                m_momentaryLufs = lufs;
-                m_shortTermLufs = lufs;
-                m_momentaryMax = std::max(m_momentaryMax, lufs);
-                m_shortTermMax = std::max(m_shortTermMax, lufs);
+        // A sub-400 ms selection has no complete momentary window. Estimate
+        // its level over all available frames, including a partial 100 ms hop.
+        if (m_recentSubBlocks.size() < kSubBlocksMomentary) {
+            const size_t frames = m_recentSubBlocks.size() * m_subBlockFrames + m_subBlockCount;
+            double sum = m_subAccL + m_subAccR;
+            for (double z : m_recentSubBlocks) sum += z * m_subBlockFrames;
+            if (frames > 0 && sum > 0) {
+                const double energy = sum / frames;
+                const auto lufs = energyToLufs(energy);
+                m_momentaryLufs = m_momentaryMax = lufs;
+                m_shortTermLufs = m_shortTermMax = lufs;
                 if (lufs > -70.0f) {
-                    m_gated400msEnergies.push_back(eSum);
+                    m_gated400msEnergies.add(energy, lufs);
                     m_hasSignal = true;
                     m_integratedDirty = true;
                 }
             }
+        }
+        // Drain the delayed FIR phases without changing the measured duration.
+        for (int i = 1; i < kOversampleTapsPerPhase; ++i) {
+            updateTruePeakChannel(0, 0, m_truePeakLinL);
+            updateTruePeakChannel(1, 0, m_truePeakLinR);
+            m_tpWriteIdx = (m_tpWriteIdx + 1) % kOversampleTapsPerPhase;
         }
         recomputeIntegratedIfNeeded();
     }
@@ -281,10 +289,7 @@ private:
 
             // BS.1770-4 absolute gate (-70 LUFS)
             if (m_momentaryLufs > -70.0f) {
-                // Cap live history at ~3 hours (108,000 blocks) to bound memory in long sessions
-                if (m_gated400msEnergies.size() < 108000) {
-                    m_gated400msEnergies.push_back(zM);
-                }
+                m_gated400msEnergies.add(zM, m_momentaryLufs);
                 m_hasSignal = true;
                 m_integratedDirty = true;
             }
@@ -298,61 +303,85 @@ private:
             m_shortTermLufs = energyToLufs(zS);
             if (m_shortTermLufs > m_shortTermMax) m_shortTermMax = m_shortTermLufs;
 
-            if (m_shortTermLufs > -70.0f && m_gated3sEnergies.size() < 108000) {
-                m_gated3sEnergies.push_back(zS);
+            if (m_shortTermLufs > -70.0f) {
+                m_gated3sEnergies.add(zS, m_shortTermLufs);
                 m_integratedDirty = true;
             }
         }
     }
 
+    // A constant-size distribution avoids re-sorting all prior windows on
+    // every meter update. Keep actual energy sums for integration. Gate
+    // boundaries and percentiles resolve to 0.01 LU, below display precision.
+    struct EnergyDistribution {
+        struct Bin {
+            double sum = 0;
+            uint64_t count = 0;
+        };
+        static constexpr int binsPerLU = 100;
+        static constexpr int maxIndex = 130 * binsPerLU;
+        std::vector<Bin> bins = std::vector<Bin>(maxIndex + 1);
+        Bin total;
+        int first = maxIndex, last = 0;
+
+        void clear() {
+            if (first <= last) std::fill(bins.begin() + first, bins.begin() + last + 1, Bin{});
+            total = {};
+            first = maxIndex;
+            last = 0;
+        }
+
+        void add(double energy, float lufs) {
+            const int i = static_cast<int>(std::clamp((lufs + 70.0f) * binsPerLU + 0.5f,
+                                                      0.0f, static_cast<float>(maxIndex)));
+            first = std::min(first, i);
+            last = std::max(last, i);
+            bins[i].sum += energy;
+            ++bins[i].count;
+            total.sum += energy;
+            ++total.count;
+        }
+
+        Bin gated(double factor, int& begin) const {
+            begin = first;
+            if (!total.count) return {};
+            const double threshold = total.sum * factor / total.count;
+            Bin included = total;
+            while (begin <= last) {
+                const Bin& b = bins[begin];
+                if (b.count && b.sum > threshold * b.count) break;
+                included.count -= b.count;
+                included.sum -= b.sum;
+                ++begin;
+            }
+            return included;
+        }
+
+        float range() const {
+            int begin;
+            auto included = gated(0.01, begin);
+            if (included.count < 2) return 0;
+            const uint64_t i10 = (included.count - 1) / 10;
+            const uint64_t i95 = (included.count - 1) * 95 / 100;
+            uint64_t n = 0;
+            float low = -70;
+            for (int i = begin; i <= last; ++i) {
+                const Bin& bin = bins[i];
+                if (n <= i10 && n + bin.count > i10) low = energyToLufs(bin.sum / bin.count);
+                n += bin.count;
+                if (n > i95) return std::max(0.0f, energyToLufs(bin.sum / bin.count) - low);
+            }
+            return 0;
+        }
+    };
+
     void recomputeIntegratedIfNeeded() {
         if (!m_integratedDirty) return;
         m_integratedDirty = false;
-
-        // 1. BS.1770-4 Integrated Loudness (Absolute -70 LUFS + Relative -10 LU gate)
-        if (!m_gated400msEnergies.empty()) {
-            double absSum = 0.0;
-            for (double z : m_gated400msEnergies) absSum += z;
-            const double zAbsMean = absSum / static_cast<double>(m_gated400msEnergies.size());
-            const double relGateEnergy = zAbsMean * 0.1; // -10 LU == factor of 10^(-10/10) = 0.1
-
-            double relSum = 0.0;
-            size_t relCount = 0;
-            for (double z : m_gated400msEnergies) {
-                if (z > relGateEnergy) {
-                    relSum += z;
-                    ++relCount;
-                }
-            }
-            if (relCount > 0) {
-                m_integratedLufs = energyToLufs(relSum / static_cast<double>(relCount));
-            } else {
-                m_integratedLufs = energyToLufs(zAbsMean);
-            }
-        }
-
-        // 2. EBU Tech 3342 Loudness Range (LRA): -70 LUFS absolute + -20 LU relative, P95 - P10
-        if (m_gated3sEnergies.size() >= 2) {
-            double absSum = 0.0;
-            for (double z : m_gated3sEnergies) absSum += z;
-            const double zAbsMean = absSum / static_cast<double>(m_gated3sEnergies.size());
-            const double relGate = zAbsMean * 0.01; // -20 LU == factor 0.01
-
-            std::vector<float> lufsVals;
-            lufsVals.reserve(m_gated3sEnergies.size());
-            for (double z : m_gated3sEnergies) {
-                if (z > relGate) {
-                    lufsVals.push_back(energyToLufs(z));
-                }
-            }
-            if (lufsVals.size() >= 2) {
-                std::sort(lufsVals.begin(), lufsVals.end());
-                const size_t n = lufsVals.size();
-                const size_t i10 = static_cast<size_t>(std::floor(0.10 * static_cast<double>(n - 1)));
-                const size_t i95 = static_cast<size_t>(std::floor(0.95 * static_cast<double>(n - 1)));
-                m_loudnessRange = std::max(0.0f, lufsVals[i95] - lufsVals[i10]);
-            }
-        }
+        int begin;
+        auto included = m_gated400msEnergies.gated(0.1, begin);
+        if (included.count) m_integratedLufs = energyToLufs(included.sum / included.count);
+        m_loudnessRange = m_gated3sEnergies.range();
     }
 
     double m_sampleRate = 48000.0;
@@ -369,8 +398,8 @@ private:
     double m_subAccL = 0.0;
     double m_subAccR = 0.0;
     std::deque<double> m_recentSubBlocks;
-    std::vector<double> m_gated400msEnergies;
-    std::vector<double> m_gated3sEnergies;
+    EnergyDistribution m_gated400msEnergies;
+    EnergyDistribution m_gated3sEnergies;
 
     float m_truePeakLinL = 0.0f;
     float m_truePeakLinR = 0.0f;

@@ -1,0 +1,189 @@
+import XCTest
+import CAudacityEngine
+@testable import AudacityStudio
+
+final class EditorTests: XCTestCase {
+    @MainActor
+    func testEditorCommands() throws {
+        // The engine is process-wide. Run the command sequence in a single
+        // isolated session, without starting the application or audio devices.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let oldHome = ProcessInfo.processInfo.environment
+        for key in ["HOME", "CFFIXED_USER_HOME"] { setenv(key, dir.path, 1) }
+        defer {
+            for key in ["HOME", "CFFIXED_USER_HOME"] {
+                if let value = oldHome[key] { setenv(key, value, 1) } else { unsetenv(key) }
+            }
+        }
+        let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appendingPathComponent("share/nyquist-runtime").path))
+        XCTAssertTrue(au_engine_init(root.appendingPathComponent("share").path))
+        defer { au_engine_shutdown() }
+        let store = StudioStore()
+        // An idle server must not attempt to open a Keychain on first launch.
+        XCTAssertTrue(store.localMCPServer.authToken.isEmpty)
+        store.reloadCatalogs()
+        XCTAssertEqual(store.effects.first { $0.id == "builtin:Tone" }?.effectType, 1)
+        XCTAssertEqual(store.effects.first { $0.id == "builtin:Amplify" }?.effectType, 2)
+        XCTAssertEqual(store.effects.first { $0.id == "nyquist:rms" }?.effectType, 3)
+        let lowPass = store.getEffectParams(pluginId: "nyquist:lowpass")
+        XCTAssertEqual(lowPass.params?.first?.numericText, true)
+        XCTAssertEqual(lowPass.params?.last?.options?.count, 5)
+        XCTAssertTrue(store.refreshSnapshot())
+        store.seek(to: 1.125)
+        XCTAssertTrue(store.applyEffect(pluginId: "builtin:Tone", paramsJson: #"{"__duration":0.25}"#))
+        let generated = try XCTUnwrap(store.snapshot.tracks.first?.clips?.first)
+        XCTAssertEqual(generated.start, 1.125, accuracy: 1e-6)
+        XCTAssertEqual(generated.duration, 0.25, accuracy: 1e-6)
+        let audio = try XCTUnwrap(store.snapshot.tracks.first?.id)
+        for (t, gain) in [(1.125, 1.0), (1.25, 0.25), (1.375, 1.0)] {
+            store.setEnvelopePoint(trackId: audio, clipId: generated.id, time: t, gain: gain)
+        }
+        let automated = try XCTUnwrap(store.snapshot.tracks.first?.clips?.first)
+        let drag = automated.envelopeDragTime(automated.envelope[1], to: 1.375, rate: 48000)
+        store.moveEnvelopePoint(trackId: audio, clipId: generated.id, index: 1, time: 1.375, gain: 0.5)
+        let moved = try XCTUnwrap(store.snapshot.tracks.first?.clips?.first)
+        XCTAssertEqual(moved.envelope.count, 3)
+        XCTAssertEqual(moved.envelope[1].t, drag, accuracy: 1e-9)
+        XCTAssertEqual(moved.envelope.last?.val, 1)
+        store.undo()
+        XCTAssertTrue(au_clip_trim_left(audio, generated.id, 1.1875))
+        XCTAssertTrue(au_clip_trim_right(audio, generated.id, 1.3125))
+        XCTAssertTrue(store.refreshSnapshot())
+        let trimmed = try XCTUnwrap(store.snapshot.tracks.first?.clips?.first)
+        XCTAssertEqual(trimmed.visibleEnvelope.map(\.index), [1])
+        XCTAssertEqual(try XCTUnwrap(trimmed.envelopeStartGain), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(trimmed.envelopeEndGain), 0.5, accuracy: 1e-6)
+        for _ in 0..<5 { store.undo() }
+        store.undo()
+        XCTAssertTrue(store.snapshot.tracks.isEmpty)
+        let formats = try XCTUnwrap(au_export_formats_json())
+        let options = try JSONDecoder().decode([ExportFormatModel].self, from: Data(String(cString: formats).utf8))
+        au_engine_free_string(formats)
+        let opus = try XCTUnwrap(options.first { $0.formatId == "Opus" })
+        XCTAssertEqual(opus.availableRates(projectRate: 44100), [8000, 12000, 16000, 24000, 48000])
+        XCTAssertTrue(options.allSatisfy { $0.extensions.first?.isEmpty == false })
+        XCTAssertEqual(Set(options.map(\.formatId)).count, options.count)
+        XCTAssertTrue(au_project_new(48000))
+        let first = au_track_add_wave("First", 1, 48000)
+        let second = au_track_add_wave("Second", 1, 48000)
+        for id in [first, second] {
+            XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", id, 0, 1, -1, -1, "{}"))
+        }
+        XCTAssertTrue(au_track_set_selected(first, false))
+        XCTAssertTrue(au_track_set_selected(second, true))
+        let file = dir.appendingPathComponent("Session.aup3").path
+        XCTAssertTrue(au_project_save_as(file))
+        XCTAssertTrue(au_project_new(48000))
+        XCTAssertTrue(au_project_open(file))
+        XCTAssertTrue(store.refreshSnapshot())
+        let target = try XCTUnwrap(store.snapshot.tracks.last)
+        XCTAssertTrue(target.selected)
+        XCTAssertEqual(store.selectedTrackId, target.id)
+        XCTAssertEqual(store.selectedClipId, target.clips?.first?.id)
+        XCTAssertFalse(store.snapshot.canUndo)
+        let metadata = ["Artist": "Ana", "Custom tag": "🎵"]
+        XCTAssertTrue(store.saveMetadata(metadata))
+        XCTAssertTrue(store.snapshot.dirty)
+        XCTAssertEqual(store.metadataTags(), metadata)
+        XCTAssertFalse(store.saveMetadata(["Artist": "Ana", "ARTIST": "Bob"]))
+        XCTAssertNotNil(store.errorMessage)
+        XCTAssertEqual(store.metadataTags(), metadata)
+        store.undo()
+        XCTAssertFalse(store.snapshot.dirty)
+        XCTAssertEqual(store.metadataTags(), [:])
+        store.setTrackPan(target.id, pan: 0)
+        XCTAssertFalse(store.snapshot.dirty)
+        XCTAssertFalse(store.snapshot.canUndo)
+        store.setTrackPan(target.id, pan: 0.5)
+        XCTAssertTrue(store.snapshot.canUndo)
+        XCTAssertTrue(store.snapshot.dirty)
+        store.undo()
+        XCTAssertTrue(store.snapshot.canRedo)
+        store.toggleMute(target.id)
+        XCTAssertFalse(store.snapshot.canRedo)
+        XCTAssertEqual(store.snapshot.history.last?.label, "Mute")
+        store.selectOnlyWaveTrack(target.id)
+        store.setSelection(t0: 0.5, t1: 0.5 + 1.0 / 48000)
+        XCTAssertTrue(store.snapshot.selection.hasTimeRange)
+        store.deleteSelectionOrSelectedClip(ripple: true)
+        XCTAssertEqual(store.snapshot.tracks[0].clips?.first?.duration, 1)
+        XCTAssertEqual(try XCTUnwrap(store.snapshot.tracks[1].clips?.last?.end) * 48000, 47999, accuracy: 0.01)
+
+        // Half the first display column covers a constant signal. The other
+        // half falls on the next (silent) source column in the tile cache.
+        let raw = dir.appendingPathComponent("Pulse.f32")
+        try [Float](repeating: 0.5, count: 32).withUnsafeBytes { try Data($0).write(to: raw) }
+        XCTAssertTrue(au_project_new(8192))
+        XCTAssertTrue(au_import_raw(raw.path, 1, 8192, 32, true, false, 0))
+        XCTAssertTrue(store.refreshSnapshot(invalidateWaveforms: true))
+        let track = try XCTUnwrap(store.selectedTrack)
+        let slice = store.tileCache.trackWaveformSlice(track: track, channel: 0, t0: 1.0 / 512,
+            t1: 33.0 / 512, targetColumns: 16, generation: 1)
+        XCTAssertEqual(slice.peaks.count, 48)
+        XCTAssertEqual(try XCTUnwrap(slice.peaks.dropFirst(2).first), 0.5 / sqrt(2), accuracy: 1e-6)
+
+        let input = dir.appendingPathComponent("Voice 🎵.wav")
+        XCTAssertTrue(au_export_audio(input.path, "WAV", 8192, 1, false, 0, 0, nil))
+        let batch = #"[{"command":"builtin:Invert"},{"command":"ExportWAV"}]"#
+        let before = store.snapshot.historyIndex
+        XCTAssertTrue(store.runMacroSteps(batch, batchFile: "").first?.hasPrefix("FAILED") == true)
+        let messages = store.runMacroSteps(batch, batchFile: input.path)
+        XCTAssertEqual(messages.count, 2)
+        XCTAssertTrue(messages.allSatisfy { $0.hasPrefix("OK") })
+        XCTAssertTrue(store.refreshSnapshot())
+        XCTAssertEqual(store.snapshot.historyIndex, before)
+        XCTAssertEqual(store.snapshot.tracks, [track])
+        XCTAssertTrue(au_project_new(48000))
+        XCTAssertTrue(au_import_file(dir.appendingPathComponent("Voice 🎵_processed.wav").path, -1, 0))
+        XCTAssertTrue(store.refreshSnapshot())
+        let processed = try XCTUnwrap(store.selectedTrack)
+        XCTAssertEqual(processed.sampleRate, 8192)
+        XCTAssertEqual(processed.channels, 1)
+        var peaks = [Float](repeating: 0, count: 3)
+        XCTAssertTrue(au_waveform_get_track_peaks(processed.id, 0, 0, 32.0 / 8192, 1, &peaks))
+        XCTAssertEqual(peaks[0], -0.5, accuracy: 0.001)
+        store.mixAndRender(replaceOriginals: false)
+        XCTAssertEqual(store.snapshot.tracks.count, 2)
+        XCTAssertEqual(store.selectedTrackId, store.snapshot.tracks.last?.id)
+        XCTAssertFalse(store.snapshot.tracks[0].selected)
+        store.undo()
+        XCTAssertEqual(store.selectedTrackId, processed.id)
+
+        // Moving one of two clips must not redirect Delete to its neighbor.
+        XCTAssertTrue(au_project_new(48000))
+        let source = au_track_add_wave("Takes", 1, 48000)
+        let destination = au_track_add_wave("Comp", 1, 44100)
+        XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", source, 0, 1, -1, -1, "{}"))
+        XCTAssertTrue(au_clip_split_at(source, 0.5))
+        XCTAssertTrue(store.refreshSnapshot())
+        store.selectOnlyWaveTrack(source)
+        let moving = try XCTUnwrap(store.selectedTrack?.clips?.last?.id)
+        store.selectedClipId = moving
+        store.moveClip(trackId: source, clipId: moving, newStart: 1, destTrackId: destination)
+        XCTAssertEqual(store.selectedTrackId, destination)
+        XCTAssertEqual(store.selectedClipId, moving)
+        store.undo()
+        XCTAssertEqual(store.selectedTrackId, source)
+        XCTAssertEqual(store.selectedClipId, moving)
+        store.redo()
+        XCTAssertEqual(store.selectedTrackId, destination)
+        XCTAssertEqual(store.selectedClipId, moving)
+        store.deleteSelectionOrSelectedClip(ripple: false)
+        XCTAssertEqual(store.snapshot.tracks[0].clips?.count, 1)
+        XCTAssertEqual(store.snapshot.tracks[1].clips?.count, 0)
+        let remaining = try XCTUnwrap(store.snapshot.tracks[0].clips?.first)
+        store.duplicateClip(trackId: source, clipId: remaining.id)
+        XCTAssertEqual(store.selectedTrackId, source)
+        XCTAssertEqual(store.selectedClip?.start, 0.5)
+        XCTAssertNotEqual(store.selectedClipId, remaining.id)
+        store.setSelection(t0: 0.1, t1: 0.2)
+        store.joinClips(trackId: source)
+        XCTAssertEqual(store.selectedTrack?.clips?.count, 2)
+        store.joinClips(trackId: source, entireTrack: true)
+        XCTAssertEqual(store.selectedTrack?.clips?.count, 1)
+        XCTAssertEqual(store.selectedClip?.end, 1)
+    }
+}

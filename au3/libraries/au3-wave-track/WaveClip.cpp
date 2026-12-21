@@ -620,7 +620,7 @@ bool WaveClip::MakeMono(const std::function<void(double)>& progress, const std::
         return true;
     }
     constexpr auto blockSize = 1024;
-    auto n = 0;
+    sampleCount n{0};
 
     auto mix = std::make_unique<Sequence>(GetFactory(), SampleFormats { floatSample, floatSample });
     std::optional<AudioSegmentSampleView> leftView;
@@ -644,7 +644,7 @@ bool WaveClip::MakeMono(const std::function<void(double)>& progress, const std::
             reinterpret_cast<constSamplePtr>(buffer.data()), floatSample, len, 1,
             floatSample);
         n += len;
-        progress(n / nSamples.as_double());
+        progress(n.as_double() / nSamples.as_double());
         if (cancel()) {
             return false;
         }
@@ -680,11 +680,13 @@ void WaveClip::OnProjectTempoChange(
 
     if (oldTempo.has_value()) {
         const auto ratioChange = oldTempo.value() / newTempo;
-        mSequenceOffset *= ratioChange;
         if (!mStretchToMatchProjectTempo) {
-            mSequenceOffset += ((mTrimLeft * ratioChange) - mTrimLeft);
+            SetSequenceStartTime((mSequenceOffset + mTrimLeft) * ratioChange - mTrimLeft);
             return;
         }
+        // The envelope stores its own absolute offset. Move it with the
+        // sequence before scaling the relative times of its control points.
+        SetSequenceStartTime(mSequenceOffset * ratioChange);
         mTrimLeft *= ratioChange;
         mTrimRight *= ratioChange;
         StretchCutLines(ratioChange);
@@ -748,7 +750,7 @@ void WaveClip::StretchBy(double ratio)
 void WaveClip::StretchCutLines(double ratioChange)
 {
     for (const auto& cutline : mCutLines) {
-        cutline->mSequenceOffset *= ratioChange;
+        cutline->SetSequenceStartTime(cutline->mSequenceOffset * ratioChange);
         cutline->mTrimLeft *= ratioChange;
         cutline->mTrimRight *= ratioChange;
         cutline->mClipStretchRatio *= ratioChange;
@@ -1770,6 +1772,9 @@ void WaveClip::CloseLock() noexcept
 
 void WaveClip::SetRate(int rate)
 {
+    // Project loading can reapply the current rate. Rounding trim lengths
+    // again here changes the boundaries of stretched or offset clips.
+    if (rate == mRate) return;
     const auto trimLeftSampleNum = TimeToSamples(mTrimLeft);
     const auto trimRightSampleNum = TimeToSamples(mTrimRight);
     auto ratio = static_cast<double>(mRate) / rate;
@@ -1893,11 +1898,13 @@ void WaveClip::Resample(int rate, const std::function<void(size_t)>& progressRep
                                  );
             ++nSequence;
         }
-        if (results) {
-            pos += results->first;
-            if (progressReport) {
-                progressReport(results->first);
-            }
+        if (error || !results || (inLen && !results->first && !results->second)) {
+            error = true;
+            break;
+        }
+        pos += results->first;
+        if (progressReport) {
+            progressReport(results->first);
         }
     }
 
@@ -1910,9 +1917,18 @@ void WaveClip::Resample(int rate, const std::function<void(size_t)>& progressRep
         };
     } else {
         // Use No-fail-guarantee in these steps
+        const auto playStart = GetPlayStartTime();
+        const auto playEnd = GetPlayEndTime();
         mSequences = move(newSequences);
         mRate = rate;
         Flush();
+        // Sample reads are indexed from the sequence, while clip edges
+        // are indexed on the timeline. Put the origin on the new grid
+        // before deriving trims so both halves of a split read the same
+        // samples as an unsplit conversion.
+        SetSequenceStartTime(SnapToTrackSample(mSequenceOffset));
+        if (mTrimLeft > 0) SetTrimLeft(SnapToTrackSample(playStart) - mSequenceOffset);
+        if (mTrimRight > 0) TrimRightTo(SnapToTrackSample(playEnd));
         Attachments::ForEach(std::mem_fn(&WaveClipListener::Invalidate));
         MarkChanged();
     }
@@ -2029,7 +2045,9 @@ double WaveClip::GetPlayDuration() const
 
 bool WaveClip::IsEmpty() const
 {
-    return std::floor(GetPlayDuration() * mRate + 0.5) < 2.0;
+    // A one-frame clip can contain real signal, including the last sample
+    // left after a split-delete. Only a zero-frame interval is empty.
+    return std::floor(GetPlayDuration() * mRate + 0.5) < 1.0;
 }
 
 sampleCount WaveClip::GetPlayStartSample() const
@@ -2112,9 +2130,7 @@ void WaveClip::TrimQuarternotesFromRight(double quarters)
 
 void WaveClip::TrimLeftTo(double to)
 {
-    mTrimLeft
-        =std::clamp(to, SnapToTrackSample(mSequenceOffset), GetPlayEndTime())
-          - mSequenceOffset;
+    SetTrimLeft(std::min(to, GetPlayEndTime()) - mSequenceOffset);
 }
 
 void WaveClip::TrimRightTo(double to)

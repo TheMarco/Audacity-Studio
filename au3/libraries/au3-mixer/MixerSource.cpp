@@ -17,6 +17,7 @@
 #include "Envelope.h"
 #include "au3-math/float_cast.h"
 #include "WideSampleSequence.h"
+#include <cmath>
 
 namespace {
 template<typename T, typename F> std::vector<T>
@@ -65,6 +66,8 @@ double ComputeWarpFactor(const Envelope& env, double t0, double t1)
 }
 }
 
+#define stackAllocate(T, count) static_cast<T*>(alloca(count * sizeof(T)))
+
 size_t MixerSource::MixVariableRates(
     unsigned nChannels, const size_t maxOut, float* floatBuffers[])
 {
@@ -76,7 +79,7 @@ size_t MixerSource::MixVariableRates(
     const double tstep = 1.0 / sequenceRate;
     const auto sampleSize = SAMPLE_SIZE(floatSample);
     // Find the last sample
-    const auto endPos = [mpSeq = mpSeq, mT1 = mT1, backwards]{
+    auto endPos = [mpSeq = mpSeq, mT1 = mT1, backwards]{
         double endTime = mpSeq->GetEndTime();
         double startTime = mpSeq->GetStartTime();
         const double tEnd = backwards
@@ -84,10 +87,15 @@ size_t MixerSource::MixVariableRates(
                             : std::min(endTime, mT1);
         return mpSeq->TimeToLongSamples(tEnd);
     }();
+    // At an exact half frame, the resampler's reciprocal rate can round
+    // down. Give its filter one extra zero from beyond the sequence, then
+    // stop reading at the independently calculated output frame count.
+    if (mResampledRemaining) endPos += 1;
 
     auto pos = mSamplePos;
     auto queueStart = mQueueStart;
     auto queueLen = mQueueLen;
+    const auto dst = stackAllocate(float*, nChannels);
 
     size_t out = 0;
 
@@ -108,13 +116,6 @@ size_t MixerSource::MixVariableRates(
 
     while (out < maxOut) {
         if (queueLen < (int)sProcessLen) {
-            // Shift pending portion to start of the buffer
-            for (size_t iChannel = 0; iChannel < nChannels; ++iChannel) {
-                const auto queue = mSampleQueue[iChannel].data();
-                memmove(queue, &queue[queueStart], (queueLen) * sampleSize);
-            }
-            queueStart = 0;
-
             // How far to advance depends on endPos,
             // which is independent of channel
             auto getLen = limitSampleBufferSize(
@@ -124,18 +125,17 @@ size_t MixerSource::MixVariableRates(
 
             // Nothing to do if past end of play interval
             if (getLen > 0) {
-                std::vector<float*> dst;
-                for (auto& queue : mSampleQueue) {
-                    dst.push_back(queue.data() + queueLen);
+                for (size_t ch = 0; ch < nChannels; ++ch) {
+                    const auto queue = mSampleQueue[ch].data();
+                    if (queueLen && queueStart) {
+                        memmove(queue, queue + queueStart, queueLen * sampleSize);
+                    }
+                    dst[ch] = queue + queueLen;
                 }
+                queueStart = 0;
                 constexpr auto iChannel = 0u;
-                if (!mpSeq->GetFloats(
-                        iChannel, nChannels, dst.data(), pos, getLen, backwards,
-                        FillFormat::fillZero, mMayThrow)) {
-                    // Now redundant in case of failure
-                    // for (size_t iChannel = 0; iChannel < nChannels; ++iChannel)
-                    // memset(dst[i], 0, sizeof(float) * getLen);
-                }
+                mpSeq->GetFloats(iChannel, nChannels, dst, pos, getLen, backwards,
+                                 FillFormat::fillZero, mMayThrow);
                 mpSeq->GetEnvelopeValues(
                     mEnvValues.data(), getLen, (pos).as_double() / sequenceRate,
                     backwards);
@@ -206,7 +206,10 @@ size_t MixerSource::MixVariableRates(
         out += results.second;
         t += (input_used / sequenceRate) * (backwards ? -1 : 1);
 
-        if (last) {
+        // With a large upsampling ratio the resampler can accept only
+        // part of the final input and still have output space left.
+        // Padding that space with silence shifts the rest of the audio.
+        if ((last && !queueLen) || (!input_used && !results.second)) {
             break;
         }
     }
@@ -311,7 +314,36 @@ MixerSource::MixerSource(
     assert(mTimesAndSpeed);
     auto t0 = mTimesAndSpeed->mT0;
     mSamplePos = GetSequence().TimeToLongSamples(t0);
+    ResetOutputLength(t0);
     MakeResamplers();
+}
+
+void MixerSource::ResetOutputLength(double time)
+{
+    const auto end = mTimesAndSpeed->mT1;
+    const auto speed = mTimesAndSpeed->mSpeed;
+    // The recording and scrubbing paths can use an effectively unbounded
+    // interval. Avoid converting that sentinel to an integer sample count.
+    mOutputRemaining = sampleCount::max();
+    mResampledRemaining.reset();
+    if (end < std::numeric_limits<double>::max() && speed > 0) {
+        // For a frame-aligned start, round the end on the timeline first.
+        // Subtracting a preroll in seconds can move an exact half-frame
+        // just below the rounding boundary and shorten the rendered clip.
+        const auto startFrame = std::round(time * mRate);
+        const bool aligned = speed == 1 && startFrame / mRate == time;
+        const auto frames = aligned
+                            ? std::abs(std::round(end * mRate) - startFrame)
+                            : std::round(std::abs(end - time) * mRate / speed);
+        if (frames < sampleCount::max().as_double()) {
+            mOutputRemaining = sampleCount{frames};
+        }
+        if (aligned && end >= time && !mResampleParameters.mVariableRates
+            && mpSeq->GetRate() != mRate && end >= mpSeq->GetEndTime()) {
+            const auto count = std::max(0.0, std::round(mpSeq->GetEndTime() * mRate) - startFrame);
+            if (count < sampleCount::max().as_double()) mResampledRemaining = sampleCount{count};
+        }
+    }
 }
 
 MixerSource::~MixerSource() = default;
@@ -331,8 +363,6 @@ bool MixerSource::AcceptsBlockSize(size_t blockSize) const
     return blockSize <= mEnvValues.size();
 }
 
-#define stackAllocate(T, count) static_cast<T*>(alloca(count * sizeof(T)))
-
 std::optional<size_t> MixerSource::Acquire(Buffers& data, size_t bound)
 {
     assert(AcceptsBuffers(data));
@@ -340,13 +370,7 @@ std::optional<size_t> MixerSource::Acquire(Buffers& data, size_t bound)
     assert(bound <= data.BlockSize());
     assert(data.BlockSize() <= data.Remaining());
 
-    auto&[mT0, mT1, _, mTime] = *mTimesAndSpeed;
-    bool hasEndTime = mT1 < std::numeric_limits<decltype(mT1)>::max();
-
-    const sampleCount requested = sampleCount { bound };
-    const sampleCount available = hasEndTime ? sampleCount { (mT1 - mTime) * mRate } : sampleCount::max();
-
-    const auto target = std::min(requested, available).as_size_t();
+    const auto target = limitSampleBufferSize(bound, mOutputRemaining);
 
     // TODO: more-than-two-channels
     const auto maxChannels = mMaxChannels = data.Channels();
@@ -357,9 +381,11 @@ std::optional<size_t> MixerSource::Acquire(Buffers& data, size_t bound)
     }
     const auto rate = GetSequence().GetRate();
 
+    const auto resampleTarget = mResampledRemaining
+                                ? limitSampleBufferSize(target, *mResampledRemaining) : target;
     auto result = (mResampleParameters.mVariableRates || rate != mRate)
-                  ? MixVariableRates(limit, bound, pFloats)
-                  : MixSameRate(limit, bound, pFloats);
+                  ? MixVariableRates(limit, resampleTarget, pFloats)
+                  : MixSameRate(limit, target, pFloats);
 
     // Another pass in case one or more tracks did not have enough samples.
     if (result < target) {
@@ -388,6 +414,9 @@ sampleCount MixerSource::Remaining() const
 
 bool MixerSource::Release()
 {
+    mOutputRemaining -= mLastProduced;
+    if (mResampledRemaining)
+        *mResampledRemaining -= limitSampleBufferSize(mLastProduced, *mResampledRemaining);
     mLastProduced = 0;
     return true;
 }
@@ -404,6 +433,8 @@ bool MixerSource::Terminates() const
 
 void MixerSource::Reposition(double time, bool skipping)
 {
+    ResetOutputLength(time);
+    mLastProduced = 0;
     mSamplePos = GetSequence().TimeToLongSamples(time);
     mQueueStart = 0;
     mQueueLen = 0;

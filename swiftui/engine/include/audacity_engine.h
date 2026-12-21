@@ -44,6 +44,10 @@ bool  au_devices_rescan(void);
 // ============================================================================
 
 bool  au_project_new(double sample_rate);
+/// 0 for no autosave, 1 for autosave only, 2 for both versions, -1 on read failure.
+int   au_project_recovery_options(const char* path);
+/// With an autosave, edit a private, unsaved copy. Open defaults to the autosave.
+bool  au_project_open_version(const char* path, bool use_autosave);
 bool  au_project_open(const char* path);
 bool  au_project_save(void);
 bool  au_project_save_as(const char* path);
@@ -69,6 +73,7 @@ bool  au_export_audio_ex(const char* path, const char* format_id, double sample_
                          bool use_time_range, bool selected_tracks_only, double t0, double t1, const char* options_json);
 bool  au_export_multiple_by_tracks(const char* dir_path, const char* format_id, double sample_rate, const char* options_json);
 bool  au_export_multiple_by_labels(const char* dir_path, const char* format_id, double sample_rate, const char* options_json);
+bool  au_export_multiple_by_labels_ex(const char* dir_path, const char* format_id, double sample_rate, int channels, const char* options_json);
 bool  au_export_labels(int64_t label_track_id, const char* path);
 
 /// Metadata / ID3 Tags
@@ -96,6 +101,8 @@ bool    au_track_split_stereo(int64_t track_id);
 bool    au_track_swap_channels(int64_t track_id);
 bool    au_track_make_stereo(int64_t left_track_id, int64_t right_track_id);
 bool    au_track_resample(int64_t track_id, double new_rate);
+/// Renders audible nonempty tracks, optionally restricted to the selection.
+/// Replacement removes only the tracks included in the mix.
 int64_t au_track_mix_and_render(bool replace_originals, bool selected_only);
 
 /// Master Bus controls
@@ -170,6 +177,14 @@ bool  au_history_undo(void);
 bool  au_history_redo(void);
 bool  au_history_jump_to(int state_index);
 char* au_history_list_json(void);
+typedef struct AUHistorySnapshot {
+    int32_t current;
+    int32_t count;
+    bool can_undo;
+    bool can_redo;
+    bool dirty;
+} AUHistorySnapshot;
+bool au_history_poll_fast(AUHistorySnapshot* out_snapshot);
 
 // ============================================================================
 // Transport, Playback, Recording & Lock-Free Live Metering (Typed C ABI)
@@ -245,6 +260,7 @@ typedef struct AULoudnessSnapshot {
     float momentary_max;
     float short_term_max;
     bool  has_signal;
+    bool  incomplete;  ///< Live meter missed playback samples since the last reset.
 } AULoudnessSnapshot;
 
 bool  au_loudness_poll_fast(AULoudnessSnapshot* out_snapshot);
@@ -274,7 +290,8 @@ bool au_spectrogram_compute(int64_t track_id, int64_t clip_id, int channel,
 /// Compute Plot Spectrum FFT analysis over selection -> JSON { freqs: [...], db: [...] }.
 char* au_analyze_spectrum_json(double t0, double t1, int fft_size, int window_type);
 
-/// Compute Contrast WCAG RMS analysis -> JSON { fg_rms_db, bg_rms_db, diff_db, wcag_pass }.
+/// RMS contrast on the first selected audio track, including clip envelopes.
+/// Returns {valid, fgRmsDb, bgRmsDb, diffDb, wcagPass}. Invalid ranges cannot pass.
 char* au_analyze_contrast_json(double fg_t0, double fg_t1, double bg_t0, double bg_t1);
 
 /// Find Clipping across selected tracks and add markers to a LabelTrack -> returns count found.
@@ -339,6 +356,7 @@ void    au_plugin_ui_destroy_view(void* view_handle);
 // ============================================================================
 
 /// Run a JSON array of macro steps: [{ "command": "...", "params": {...} }, ...]
+/// Pass NULL to process the open project or a nonempty JSON array of file paths for an isolated batch.
 char* au_macro_run_json(const char* macro_json, const char* batch_files_json);
 
 /// Read/write Audacity preferences

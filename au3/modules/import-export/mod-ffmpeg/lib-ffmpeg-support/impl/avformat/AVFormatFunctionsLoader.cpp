@@ -35,6 +35,7 @@ bool LoadAVFormatFunctions(
     RESOLVE(avformat_free_context);
 
     GET_SYMBOL(av_oformat_next);
+    GET_SYMBOL(av_find_input_format);
     GET_SYMBOL(av_register_all);
     GET_SYMBOL(avio_context_free);
     GET_SYMBOL(av_muxer_iterate);

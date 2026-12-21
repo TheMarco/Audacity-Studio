@@ -4,10 +4,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AU4_ROOT="$(cd "${ROOT_DIR}/.." && pwd)"
 ENGINE_SRC="${ROOT_DIR}/engine"
-ENGINE_BUILD="${ROOT_DIR}/build-engine"
+ENGINE_BUILD="${STUDIO_ENGINE_BUILD_DIR:-${ROOT_DIR}/build-engine}"
 APP_SRC="${ROOT_DIR}/app"
-DIST_DIR="${ROOT_DIR}/dist"
-APP_BUNDLE="${DIST_DIR}/Audacity Studio.app"
+DIST_DIR="${STUDIO_DIST_DIR:-${ROOT_DIR}/dist}"
+FINAL_BUNDLE="${DIST_DIR}/Audacity Studio.app"
 
 echo "==> [1/4] Building Headless AU3 Engine (libAudacityEngine.dylib)..."
 if [ ! -f "${AU4_ROOT}/muse_deps/buildtools/manifest.cmake" ]; then
@@ -16,6 +16,9 @@ if [ ! -f "${AU4_ROOT}/muse_deps/buildtools/manifest.cmake" ]; then
 fi
 if [ ! -f "${ENGINE_BUILD}/build.ninja" ]; then
     CMAKE_EXTRA_ARGS=()
+    if [ -n "${STUDIO_QT_PREFIX:-}" ]; then
+        CMAKE_EXTRA_ARGS+=("-DCMAKE_PREFIX_PATH=${STUDIO_QT_PREFIX}")
+    fi
     if [ -n "${EXTDEPS_CACHE:-}" ] && [ -d "${EXTDEPS_CACHE}" ]; then
         CMAKE_EXTRA_ARGS+=("-DEXTDEPS_CACHE=${EXTDEPS_CACHE}")
     elif [ -d "${AU4_ROOT}/offline-deps" ]; then
@@ -23,49 +26,58 @@ if [ ! -f "${ENGINE_BUILD}/build.ninja" ]; then
     fi
     cmake -S "${ENGINE_SRC}" -B "${ENGINE_BUILD}" -G Ninja \
         -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-        "${CMAKE_EXTRA_ARGS[@]}"
+        ${CMAKE_EXTRA_ARGS[@]+"${CMAKE_EXTRA_ARGS[@]}"}
 fi
 cmake --build "${ENGINE_BUILD}" --target AudacityEngine -j "$(sysctl -n hw.ncpu)"
 
 echo "==> [2/4] Building Native SwiftUI + Metal App (AudacityStudio)..."
+export STUDIO_ENGINE_BUILD_DIR="$(cd "${ENGINE_BUILD}" && pwd)"
 (cd "${APP_SRC}" && swift build -c release)
 SWIFT_BIN_DIR="$(cd "${APP_SRC}" && swift build -c release --show-bin-path)"
 
 echo "==> [3/4] Packaging Audacity Studio.app..."
-rm -rf "${APP_BUNDLE}"
+mkdir -p "${DIST_DIR}"
+STAGE="$(mktemp -d "${DIST_DIR}/.studio-build.XXXXXX")"
+APP_BUNDLE="${STAGE}/Audacity Studio.app"
+cleanup_stage() {
+    if [[ -e "${STAGE}/previous.app" && ! -e "${FINAL_BUNDLE}" ]]; then
+        mv "${STAGE}/previous.app" "${FINAL_BUNDLE}" || return
+    fi
+    rm -rf "${STAGE}"
+}
+trap cleanup_stage EXIT
 mkdir -p "${APP_BUNDLE}/Contents/MacOS"
 mkdir -p "${APP_BUNDLE}/Contents/Frameworks"
 mkdir -p "${APP_BUNDLE}/Contents/Resources/share"
 
 cp "${SWIFT_BIN_DIR}/AudacityStudio" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"
+cp "${AU4_ROOT}/LICENSE.txt" "${APP_BUNDLE}/Contents/Resources/"
 
 # Copy SwiftPM resource bundle (contains compiled default.metallib) to Contents/Resources ONLY
 # (Putting bundles in Contents/MacOS violates Apple codesign / notarization layout rules)
-if [ -d "${SWIFT_BIN_DIR}/AudacityStudio_AudacityStudio.bundle" ]; then
-    cp -R "${SWIFT_BIN_DIR}/AudacityStudio_AudacityStudio.bundle" "${APP_BUNDLE}/Contents/Resources/"
-fi
+cp -R "${SWIFT_BIN_DIR}/AudacityStudio_AudacityStudio.bundle" "${APP_BUNDLE}/Contents/Resources/"
 
 # Copy AudacityEngine and all runtime dylib dependencies
 cp -P "${ENGINE_BUILD}/libAudacityEngine.dylib" "${APP_BUNDLE}/Contents/Frameworks/"
 if [ -f "${ENGINE_BUILD}/runtime_libs.txt" ]; then
     while IFS= read -r libpath; do
-        [ -n "${libpath}" ] && [ -e "${libpath}" ] && cp -P "${libpath}" "${APP_BUNDLE}/Contents/Frameworks/" || true
+        [ -n "${libpath}" ] || continue
+        cp -P "${libpath}" "${APP_BUNDLE}/Contents/Frameworks/"
     done < "${ENGINE_BUILD}/runtime_libs.txt"
 fi
 
 # Copy wxwidgets runtime dylibs too (wx_baseu)
 for wxlib in "${ENGINE_BUILD}"/_deps/wxwidgets/lib/libwx_baseu*.dylib; do
-    [ -e "${wxlib}" ] && cp -P "${wxlib}" "${APP_BUNDLE}/Contents/Frameworks/" || true
+    [ -e "${wxlib}" ] || continue
+    cp -P "${wxlib}" "${APP_BUNDLE}/Contents/Frameworks/"
 done
 
 # Copy Nyquist runtime & all 28+ official Audacity Nyquist plugins
 cp -R "${AU4_ROOT}/share/nyquist-runtime" "${APP_BUNDLE}/Contents/Resources/share/"
 cp -R "${AU4_ROOT}/share/nyquist-plug-ins" "${APP_BUNDLE}/Contents/Resources/share/"
 
-# Ensure Frameworks rpath on executable & dylib (remove dev build-engine rpath so bundle is self-contained)
-install_name_tool -delete_rpath "${ENGINE_BUILD}" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio" 2>/dev/null || true
-install_name_tool -add_rpath "@executable_path/../Frameworks" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio" 2>/dev/null || true
-install_name_tool -add_rpath "@loader_path" "${APP_BUNDLE}/Contents/Frameworks/libAudacityEngine.dylib" 2>/dev/null || true
+# A local build also needs Qt and its transitive dependencies on other Macs.
+python3 "${ROOT_DIR}/scripts/bundle_runtime.py" "${APP_BUNDLE}"
 
 # Write macOS Info.plist
 cat > "${APP_BUNDLE}/Contents/Info.plist" << 'EOF'
@@ -88,9 +100,9 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" << 'EOF'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>4.0.2</string>
+    <string>4.0.3</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key>
@@ -109,5 +121,10 @@ EOF
 
 echo "==> [4/4] Ad-hoc codesigning Audacity Studio.app..."
 codesign --force --deep --sign - "${APP_BUNDLE}"
+codesign --verify --deep --strict "${APP_BUNDLE}"
 
-echo "==> SUCCESS: ${APP_BUNDLE}"
+if [[ -e "${FINAL_BUNDLE}" ]]; then
+    mv "${FINAL_BUNDLE}" "${STAGE}/previous.app"
+fi
+mv "${APP_BUNDLE}" "${FINAL_BUNDLE}"
+echo "==> SUCCESS: ${FINAL_BUNDLE}"

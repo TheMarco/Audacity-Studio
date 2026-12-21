@@ -195,10 +195,14 @@ struct AgentHubSheetView: View {
                                 .foregroundStyle(StudioTheme.textPrimary)
                                 .textSelection(.enabled)
                             Spacer()
-                            Button(showToken ? "Hide" : "Reveal") { showToken.toggle() }
+                            Button(showToken ? "Hide" : "Reveal") {
+                                if !showToken { server.prepareTokenIfNeeded() }
+                                showToken.toggle()
+                            }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                             Button(copiedKey == "token" ? "Copied" : "Copy") {
+                                server.prepareTokenIfNeeded()
                                 copyToClipboard(server.authToken, key: "token")
                             }
                             .buttonStyle(.bordered)
@@ -230,13 +234,13 @@ struct AgentHubSheetView: View {
                         title: "Claude Code / Cursor Config",
                         key: "claude",
                         displayJson: server.claudeCursorConfigJson(masked: !showToken),
-                        copyJson: server.claudeCursorConfigJson(masked: false)
+                        copyJson: { server.claudeCursorConfigJson(masked: false) }
                     )
                     configSnippetCard(
                         title: "Antigravity Config",
                         key: "antigravity",
                         displayJson: server.antigravityConfigJson(masked: !showToken),
-                        copyJson: server.antigravityConfigJson(masked: false)
+                        copyJson: { server.antigravityConfigJson(masked: false) }
                     )
                 }
 
@@ -270,7 +274,7 @@ struct AgentHubSheetView: View {
         }
     }
 
-    private func configSnippetCard(title: String, key: String, displayJson: String, copyJson: String) -> some View {
+    private func configSnippetCard(title: String, key: String, displayJson: String, copyJson: @escaping () -> String) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
                 Text(title)
@@ -278,7 +282,8 @@ struct AgentHubSheetView: View {
                     .foregroundStyle(StudioTheme.textPrimary)
                 Spacer()
                 Button {
-                    copyToClipboard(copyJson, key: key)
+                    server.prepareTokenIfNeeded()
+                    copyToClipboard(copyJson(), key: key)
                 } label: {
                     Label(copiedKey == key ? "Copied!" : "Copy JSON", systemImage: copiedKey == key ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 10.5, weight: .medium))

@@ -55,7 +55,6 @@ public:
     //
 
     /*!
-     * When creating with master effects stages `applyGain` is ignored
      @pre all sequences in `inputs` are non-null
      @pre !!masterEffects && mixerSpec == nullptr && numOutChannels <= 2
      @post `BufferSize() <= outBufferSize` (equality when no inputs have stages)
@@ -75,6 +74,9 @@ public:
     ~Mixer();
 
     size_t BufferSize() const { return mBufferSize; }
+
+    //! Linear gain applied after the master rack, before sample conversion.
+    void SetOutputGain(float gain) { mOutputGain = gain; }
 
     //
     // Processing
@@ -138,6 +140,7 @@ private:
 
     // Output
     const ApplyVolume mApplyVolume;
+    float mOutputGain{1.0f};
     const bool mHighQuality;      // dithering
     const sampleFormat mFormat; // output format also influences dithering
     const bool mInterleaved;

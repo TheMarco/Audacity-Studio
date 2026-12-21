@@ -3,12 +3,16 @@
 #include "au3-audio-io/AudioIO.h"
 #include "au3-audio-io/PlaybackSchedule.h"
 #include "au3-audio-io/ProjectAudioIO.h"
-#include "au3-fft/FFT.h"
 #include "au3-label-track/LabelTrack.h"
+#include "au3-import-export/ExportPluginHelpers.h"
+#include "au3-import-export/ExportUtils.h"
+#include "au3-mixer/Mix.h"
 #include "au3-mixer/AudioIOSequences.h"
 #include "au3-project-rate/ProjectRate.h"
+#include "au3-project-history/ProjectHistory.h"
 #include "au3-stretching-sequence/StretchingSequence.h"
 #include "au3-time-frequency-selection/ViewInfo.h"
+#include "au3-utility/MemoryX.h"
 #include "au3-wave-track/WaveClip.h"
 #include "au3-wave-track/WaveTrack.h"
 
@@ -71,48 +75,17 @@ void EngineMeterSender::push(uint8_t channel, const InterleavedSampleData& data,
         if (channel == 0) {
             AtomicMeterSlot::atomicMax(m_master.peakL, peakDb);
             AtomicMeterSlot::atomicMax(m_master.rmsL, rmsDb);
+            m_scope.push(data.buffer, frames, stride);
             if (stride == 1) {
-                // Mono output: duplicate L to R and commit stereo scope pair immediately
                 AtomicMeterSlot::atomicMax(m_master.peakR, peakDb);
                 AtomicMeterSlot::atomicMax(m_master.rmsR, rmsDb);
-                uint64_t pos = m_scopeCommitted.load(std::memory_order_relaxed);
-                for (size_t i = 0; i < frames; ++i) {
-                    const float s = data.buffer[i];
-                    const size_t idx = static_cast<size_t>(pos & kScopeMask);
-                    m_scopeL[idx] = s;
-                    m_scopeR[idx] = s;
-                    ++pos;
-                }
-                m_scopeCommitted.store(pos, std::memory_order_release);
-                m_pendingLFrames = 0;
             } else {
-                // Stereo output: stage L into m_pendingL; channel 1 will commit paired L+R!
                 m_master.flags.fetch_or(2u, std::memory_order_relaxed);
-                const size_t count = std::min(frames, kScopeCapacity);
-                const size_t start = frames - count;
-                for (size_t i = 0; i < count; ++i) {
-                    m_pendingL[i] = data.buffer[(start + i) * stride];
-                }
-                m_pendingLFrames = count;
             }
         } else if (channel == 1) {
             m_master.flags.fetch_or(2u, std::memory_order_relaxed);
             AtomicMeterSlot::atomicMax(m_master.peakR, peakDb);
             AtomicMeterSlot::atomicMax(m_master.rmsR, rmsDb);
-
-            // Commit aligned L+R pair atomically to the lock-free scope ring!
-            const size_t count = std::min(frames, kScopeCapacity);
-            const size_t start = frames - count;
-            const size_t paired = std::min(count, m_pendingLFrames);
-            uint64_t pos = m_scopeCommitted.load(std::memory_order_relaxed);
-            for (size_t i = 0; i < count; ++i) {
-                const size_t idx = static_cast<size_t>(pos & kScopeMask);
-                m_scopeL[idx] = (i < paired) ? m_pendingL[i] : 0.0f;
-                m_scopeR[idx] = data.buffer[(start + i) * stride];
-                ++pos;
-            }
-            m_scopeCommitted.store(pos, std::memory_order_release);
-            m_pendingLFrames = 0;
         }
         if (clip) {
             m_master.flags.fetch_or(1u, std::memory_order_relaxed);
@@ -153,8 +126,7 @@ void EngineMeterSender::start(double sampleRate) {
     for (int i = 0; i < count; ++i) {
         m_trackSlots[i].resetValues();
     }
-    m_pendingLFrames = 0;
-    m_scopeCommitted.store(0, std::memory_order_release);
+    m_scope.reset();
 }
 
 void EngineMeterSender::stop() {
@@ -163,7 +135,6 @@ void EngineMeterSender::stop() {
     for (int i = 0; i < count; ++i) {
         m_trackSlots[i].resetValues();
     }
-    m_pendingLFrames = 0;
 }
 
 ChannelMeterValues EngineMeterSender::pollMaster() {
@@ -203,26 +174,7 @@ int EngineMeterSender::pollTracksFast(AUTrackMeterData* outTracks, int maxTracks
 
 int EngineMeterSender::readScopeSamples(float* outL, float* outR, int maxFrames) {
     if (!outL || !outR || maxFrames <= 0) return 0;
-    // Seqlock-style snapshot read from lock-free ring buffer (paired L/R guaranteed!)
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        const uint64_t end1 = m_scopeCommitted.load(std::memory_order_acquire);
-        if (end1 == 0) return 0;
-        const size_t avail = static_cast<size_t>(std::min<uint64_t>(end1, kScopeCapacity / 2));
-        const size_t count = std::min(static_cast<size_t>(maxFrames), avail);
-        const uint64_t start = end1 - count;
-        for (size_t i = 0; i < count; ++i) {
-            const size_t idx = static_cast<size_t>((start + i) & kScopeMask);
-            outL[i] = m_scopeL[idx];
-            outR[i] = m_scopeR[idx];
-        }
-        std::atomic_thread_fence(std::memory_order_acquire);
-        const uint64_t end2 = m_scopeCommitted.load(std::memory_order_relaxed);
-        // Safe as long as writer did not wrap over our read window
-        if (end2 - start < kScopeCapacity) {
-            return static_cast<int>(count);
-        }
-    }
-    return 0;
+    return static_cast<int>(m_scope.latest(outL, outR, static_cast<size_t>(maxFrames)));
 }
 
 size_t EngineMeterSender::drainNewScopeSamples(uint64_t& cursor,
@@ -230,45 +182,72 @@ size_t EngineMeterSender::drainNewScopeSamples(uint64_t& cursor,
                                                std::vector<float>& outR,
                                                double& outSampleRate) {
     outSampleRate = m_sampleRate.load(std::memory_order_relaxed);
-    const uint64_t end1 = m_scopeCommitted.load(std::memory_order_acquire);
-    if (end1 == 0) {
-        cursor = 0;
-        return 0;
-    }
-    // Detect stream restart (m_scopeCommitted reset to 0 on EngineMeterSender::start)
-    if (end1 < cursor) {
-        cursor = 0;
-    }
-    uint64_t delta = end1 - cursor;
-    if (delta == 0) return 0;
-    if (delta > kScopeCapacity - 512) {
-        // Writer advanced more than ring capacity since last poll; clamp to newest safe window
-        cursor = end1 - (kScopeCapacity - 512);
-        delta = end1 - cursor;
-    }
-    const size_t count = static_cast<size_t>(delta);
-    outL.resize(count);
-    outR.resize(count);
-    const uint64_t start = cursor;
-    for (size_t i = 0; i < count; ++i) {
-        const size_t idx = static_cast<size_t>((start + i) & kScopeMask);
-        outL[i] = m_scopeL[idx];
-        outR[i] = m_scopeR[idx];
-    }
-    std::atomic_thread_fence(std::memory_order_acquire);
-    const uint64_t end2 = m_scopeCommitted.load(std::memory_order_relaxed);
-    cursor = end1;
-    if (end2 - start >= kScopeCapacity) {
-        // Rare wrap during copy; discard corrupted chunk and resync cursor
-        cursor = end2;
-        return 0;
-    }
-    return count;
+    return m_scope.drain(cursor, outL, outR);
 }
 
 // ============================================================================
 // Centralized Safe Stream Teardown (Fixes Pause->Stop->Play & Dangling Track Refs)
 // ============================================================================
+
+bool EngineState::prepareRecordingTake(double start, bool newTrack, int channels, int64_t targetId) {
+    if (!project || recordingTake || !std::isfinite(start) || start < 0 || (channels != 1 && channels != 2)) {
+        setError("Invalid recording position or channel count");
+        return false;
+    }
+    auto& tracks = TrackList::Get(*project);
+    WaveTrack* target = nullptr;
+    if (!newTrack && targetId >= 0) {
+        target = findWaveTrack(targetId);
+        if (!target) {
+            setError("The armed recording track no longer exists");
+            return false;
+        }
+    } else if (!newTrack) {
+        for (auto* selected : tracks.Selected<WaveTrack>()) {
+            target = selected;
+            break;
+        }
+    }
+    if (target) {
+        channels = static_cast<int>(target->NChannels());
+        // Append always writes to the rightmost clip. Preserve existing
+        // material in front of the cursor by recording on a separate track.
+        if (target->SnapToSample(start) < target->GetEndTime()) target = nullptr;
+    }
+
+    auto track = target ? target->SharedPointer<WaveTrack>()
+                        : WaveTrackFactory::Get(*project).Create(channels, floatSample, ProjectRate::Get(*project).GetRate());
+    if (!target) {
+        track->SetName(utf8ToWx("Recording " + std::to_string(tracks.Size() + 1)));
+        setTrackColor(*track, 0);
+    }
+    // Always start a distinct clip. Otherwise recording in a gap appends to
+    // the previous take and inherits its trim, stretch and envelope.
+    wxString name;
+    int number = 1;
+    do {
+        name = track->GetName() + wxString::Format(wxT(" #%d"), number++);
+    } while (track->HasClipNamed(name));
+    auto clip = track->CreateClip(track->SnapToSample(start), name);
+    track->InsertInterval(clip, true, true);
+    if (!target) tracks.Add(track);
+    recordingTake = RecordingTake{std::move(track), std::move(clip), !target};
+    return true;
+}
+
+void EngineState::finishRecordingTake(bool commit) {
+    if (!recordingTake) return;
+    auto& take = *recordingTake;
+    if (commit) take.clip->Flush();
+    if (commit && take.clip->GetVisibleSampleCount() > 0) {
+        recordingTake.reset();
+        pushUndo("Recorded Audio", "Record");
+        return;
+    }
+    if (take.createdTrack) TrackList::Get(*project).Remove(*take.track);
+    else take.track->RemoveInterval(take.clip);
+    recordingTake.reset();
+}
 
 void stopStreamAndReset(EngineState& st) {
     auto* aio = AudioIO::Get();
@@ -295,16 +274,7 @@ void stopStreamAndReset(EngineState& st) {
         while (aio->GetAudioCallbackInfoQueue().Get(stale)) {}
     }
 
-    if (st.isRecording) {
-        for (auto& wt : st.recordingTracks) {
-            if (wt) wt->Flush();
-        }
-        st.recordingTracks.clear();
-        st.isRecording = false;
-        if (st.project) {
-            st.pushUndo("Recorded Audio", "Record");
-        }
-    }
+    st.finishRecordingTake(true);
 
     if (st.project) {
         ProjectAudioIO::Get(*st.project).SetAudioIOToken(0);
@@ -528,7 +498,6 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
             st.loopEnd = loopEnd;
         }
         st.playheadFallback = t0;
-        st.isRecording = false;
         ++st.transportGeneration;
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -566,7 +535,7 @@ bool au_transport_seek(double time_sec) {
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         auto* aio = AudioIO::Get();
         // Never disrupt an active recording stream!
-        if (st.isRecording || (aio && aio->IsCapturing())) {
+        if (st.recordingTake || (aio && aio->IsCapturing())) {
             return false;
         }
 
@@ -644,36 +613,16 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
 
         stopStreamAndReset(st);
 
+        if (!st.prepareRecordingTake(start_time, new_track, channels, target_track_id)) return false;
+        bool started = false;
+        auto rollback = finally([&] {
+            if (started) return;
+            st.finishRecordingTake(false);
+            st.retainedPlaybackTracks.clear();
+        });
         auto& tracks = TrackList::Get(*st.project);
-        double rate = ProjectRate::Get(*st.project).GetRate();
-        size_t nCh = (channels == 1) ? 1 : 2;
-        double t0 = std::max(0.0, start_time);
-
-        // Honor explicit armed track ID first, then selected track, else create new track
-        std::shared_ptr<WaveTrack> recTrack;
-        if (!new_track && target_track_id >= 0) {
-            if (auto* wt = st.findWaveTrack(target_track_id)) {
-                recTrack = wt->SharedPointer<WaveTrack>();
-                nCh = recTrack->NChannels();
-            }
-        }
-        if (!new_track && !recTrack) {
-            for (WaveTrack* wt : tracks.Selected<WaveTrack>()) {
-                recTrack = wt->SharedPointer<WaveTrack>();
-                nCh = recTrack->NChannels();
-                break;
-            }
-        }
-        if (!recTrack) {
-            auto& factory = WaveTrackFactory::Get(*st.project);
-            recTrack = factory.Create(nCh, floatSample, rate);
-            recTrack->SetName(utf8ToWx("Recording " + std::to_string(tracks.Size() + 1)));
-            tracks.Add(recTrack);
-            st.trackColors[static_cast<int64_t>(recTrack->GetId())] = 0;
-        }
-        if (t0 > 0.0 && recTrack->IsEmpty()) {
-            recTrack->MoveTo(t0);
-        }
+        const auto& recTrack = st.recordingTake->track;
+        const double t0 = st.recordingTake->clip->GetPlayStartTime();
 
         TransportSequences seqs;
         std::vector<std::pair<int64_t, bool>> meterTracks;
@@ -693,30 +642,29 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
         }
 
         seqs.captureSequences.push_back(recTrack);
-        st.recordingTracks = { recTrack };
 
         auto options = ProjectAudioIO::DefaultOptionsFactory(*st.project, false);
-        options.rate = rate;
+        // AudioIO resamples capture to options.rate before appending.
+        options.rate = recTrack->GetRate();
         options.pStartTime = t0;
         options.captureMeter = st.captureMeter;
         options.playbackMeter = st.playbackMeter;
 
-        double endTime = std::numeric_limits<double>::max();
-        double mixerEnd = tracks.GetEndTime();
-        int token = aio->StartStream(seqs, t0, endTime, mixerEnd, options);
+        // StartStream clamps the recording end to the mixer limit. A take
+        // must continue past the current material, even on a blank timeline.
+        constexpr double endTime = std::numeric_limits<double>::max();
+        int token = aio->StartStream(seqs, t0, endTime, endTime, options);
         if (token <= 0) {
-            st.recordingTracks.clear();
-            st.retainedPlaybackTracks.clear();
             st.setError("Failed to start recording: " + wxToUtf8(aio->LastPaErrorString()));
             return false;
         }
 
+        started = true;
         ProjectAudioIO::Get(*st.project).SetAudioIOToken(token);
         st.activeStreamToken = token;
         st.playbackClockTarget.reset();
         st.consumedSamplesSoFar = 0;
         st.pendingSeekTarget = -1.0;
-        st.isRecording = true;
         ++st.transportGeneration;
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -738,6 +686,10 @@ bool au_transport_start_monitoring(void) {
         options.captureMeter = st.captureMeter;
         options.inputMonitoring = true;
         aio->StartMonitoring(options);
+        if (!aio->IsMonitoring()) {
+            st.setError("Failed to start input monitoring: " + wxToUtf8(aio->LastPaErrorString()));
+            return false;
+        }
         ++st.transportGeneration;
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -869,12 +821,15 @@ bool au_loudness_poll_fast(AULoudnessSnapshot* out_snapshot) {
         auto& st = EngineState::get();
         if (st.playbackMeter) {
             double sr = 48000.0;
+            const auto before = st.liveLoudnessCursor;
             size_t n = st.playbackMeter->drainNewScopeSamples(
                 st.liveLoudnessCursor, st.liveLoudnessScratchL, st.liveLoudnessScratchR, sr);
             if (n > 0) {
                 if (std::abs(sr - st.liveLoudness.sampleRate()) > 1.0) {
                     st.liveLoudness.reset(sr);
+                    st.liveLoudnessIncomplete = false;
                 }
+                if (st.liveLoudnessCursor > before + n) st.liveLoudnessIncomplete = true;
                 st.liveLoudness.processStereo(
                     st.liveLoudnessScratchL.data(), st.liveLoudnessScratchR.data(), n);
             }
@@ -891,6 +846,7 @@ bool au_loudness_poll_fast(AULoudnessSnapshot* out_snapshot) {
         out_snapshot->momentary_max   = m.momentaryMax;
         out_snapshot->short_term_max  = m.shortTermMax;
         out_snapshot->has_signal      = m.hasSignal;
+        out_snapshot->incomplete      = st.liveLoudnessIncomplete;
         return true;
     } AU_CATCH_ALL_RET(false)
 }
@@ -903,380 +859,9 @@ void au_loudness_reset(void) {
             sr = ProjectRate::Get(*st.project).GetRate();
         }
         st.liveLoudness.reset(sr > 0.0 ? sr : 48000.0);
-        // Keep cursor synced to current committed position so old buffered audio isn't re-ingested
-        if (st.playbackMeter) {
-            double dummySr = 48000.0;
-            st.playbackMeter->drainNewScopeSamples(
-                st.liveLoudnessCursor, st.liveLoudnessScratchL, st.liveLoudnessScratchR, dummySr);
-        }
+        st.liveLoudnessIncomplete = false;
+        st.liveLoudnessCursor = st.playbackMeter ? st.playbackMeter->scopePosition() : 0;
     } AU_CATCH_ALL_VOID()
-}
-
-// ============================================================================
-// High-Speed Waveform & Multi-Hop Calibrated Metal Spectrogram Pipelines
-// ============================================================================
-
-static void computeClipPeaksIntoBuffer(const std::shared_ptr<WaveClip>& clip, size_t ch,
-                                       double t0, double t1, int num_columns,
-                                       bool allowTrimHandles, float* out_triplets) {
-    const double colDur = (t1 - t0) / static_cast<double>(num_columns);
-    const double rate = static_cast<double>(clip->GetRate());
-    const double stretch = std::max(0.01, clip->GetStretchRatio());
-    const double samplesPerCol = (colDur / stretch) * rate;
-    const double playStart = clip->GetPlayStartTime();
-    const double boundStart = allowTrimHandles ? clip->GetSequenceStartTime() : playStart;
-    const double boundEnd = allowTrimHandles ? clip->GetSequenceEndTime() : clip->GetPlayEndTime();
-    const bool touchesHandles = allowTrimHandles && (t0 < playStart - 1e-6 || t1 > clip->GetPlayEndTime() + 1e-6);
-
-    if (samplesPerCol <= 64.0 || touchesHandles) {
-        double clampedT0 = std::max(t0, boundStart);
-        double clampedT1 = std::min(t1, boundEnd);
-        if (clampedT1 <= clampedT0) return;
-
-        // If touchesHandles and zoomed very far out, sample per column using stride so we never allocate gigabytes
-        long long trimLeftSamples = clip->TimeToSamples(clip->GetTrimLeft()).as_long_long();
-        long long seqTotalSamples = clip->TimeToSamples(clip->GetSequenceEndTime() - clip->GetSequenceStartTime()).as_long_long();
-        long long relStart = clip->TimeToSamples(clampedT0 - playStart).as_long_long();
-        long long relEnd = clip->TimeToSamples(clampedT1 - playStart).as_long_long();
-        if (relStart + trimLeftSamples < 0) relStart = -trimLeftSamples;
-        if (relEnd + trimLeftSamples > seqTotalSamples) relEnd = seqTotalSamples - trimLeftSamples;
-        if (relEnd <= relStart) return;
-
-        long long totalLL = std::max<long long>(1, relEnd - relStart + 1);
-        if (totalLL <= 524288) {
-            size_t totalSamples = static_cast<size_t>(totalLL);
-            std::vector<float> raw(totalSamples, 0.0f);
-            clip->GetSamples(ch, reinterpret_cast<samplePtr>(raw.data()), floatSample, sampleCount(relStart), totalSamples, false);
-
-            for (int c = 0; c < num_columns; ++c) {
-                double ct0 = t0 + c * colDur;
-                double ct1 = ct0 + colDur;
-                if (ct1 <= boundStart || ct0 >= boundEnd) continue;
-                double u0 = std::clamp((ct0 - clampedT0) / std::max(1e-9, clampedT1 - clampedT0), 0.0, 1.0);
-                double u1 = std::clamp((ct1 - clampedT0) / std::max(1e-9, clampedT1 - clampedT0), 0.0, 1.0);
-                size_t s0 = static_cast<size_t>(u0 * totalSamples);
-                size_t s1 = std::min(totalSamples, std::max(s0 + 1, static_cast<size_t>(u1 * totalSamples)));
-                if (s0 >= totalSamples) s0 = totalSamples - 1;
-                if (s1 <= s0) s1 = std::min(totalSamples, s0 + 1);
-                float mn = raw[s0], mx = raw[s0];
-                double sq = 0.0;
-                for (size_t s = s0; s < s1; ++s) {
-                    float v = raw[s];
-                    if (v < mn) mn = v;
-                    if (v > mx) mx = v;
-                    sq += double(v) * double(v);
-                }
-                float rms = static_cast<float>(std::sqrt(sq / static_cast<double>(s1 - s0)));
-                out_triplets[c * 3 + 0] = mn;
-                out_triplets[c * 3 + 1] = mx;
-                out_triplets[c * 3 + 2] = rms;
-            }
-            return;
-        }
-    }
-
-    // Zoomed out: leverage AU3 hierarchical block summary cache (O(1) per column!)
-    for (int c = 0; c < num_columns; ++c) {
-        double ct0 = t0 + c * colDur;
-        double ct1 = ct0 + colDur;
-        if (ct1 <= boundStart || ct0 >= boundEnd) continue;
-        double q0 = std::max(ct0, boundStart);
-        double q1 = std::min(ct1, boundEnd);
-        auto mm = clip->GetMinMax(ch, q0, q1, false);
-        float rms = clip->GetRMS(ch, q0, q1, false);
-        out_triplets[c * 3 + 0] = mm.first;
-        out_triplets[c * 3 + 1] = mm.second;
-        out_triplets[c * 3 + 2] = rms;
-    }
-}
-
-bool au_waveform_get_peaks(int64_t track_id, int64_t clip_id, int channel,
-                           double t0, double t1, int num_columns, float* out_triplets) {
-    try {
-        auto& st = EngineState::get();
-        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!out_triplets || num_columns <= 0 || t1 <= t0) return false;
-
-        WaveTrack* wt = st.findWaveTrack(track_id);
-        auto clip = st.findClip(wt, clip_id);
-        if (!clip) return false;
-
-        std::memset(out_triplets, 0, static_cast<size_t>(num_columns) * 3 * sizeof(float));
-        size_t ch = static_cast<size_t>(std::clamp(channel, 0, static_cast<int>(clip->NChannels()) - 1));
-        computeClipPeaksIntoBuffer(clip, ch, t0, t1, num_columns, true, out_triplets);
-        return true;
-    } AU_CATCH_ALL_RET(false)
-}
-
-bool au_waveform_get_track_peaks(int64_t track_id, int channel,
-                                 double t0, double t1, int num_columns, float* out_triplets) {
-    try {
-        auto& st = EngineState::get();
-        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!out_triplets || num_columns <= 0 || t1 <= t0) return false;
-
-        WaveTrack* wt = st.findWaveTrack(track_id);
-        if (!wt) return false;
-
-        std::memset(out_triplets, 0, static_cast<size_t>(num_columns) * 3 * sizeof(float));
-        size_t ch = static_cast<size_t>(std::clamp(channel, 0, static_cast<int>(wt->NChannels()) - 1));
-        for (const auto& clip : wt->Intervals()) {
-            if (!clip) continue;
-            if (clip->GetPlayEndTime() <= t0 || clip->GetPlayStartTime() >= t1) continue;
-            size_t clipCh = std::min(ch, clip->NChannels() - 1);
-            computeClipPeaksIntoBuffer(clip, clipCh, t0, t1, num_columns, false, out_triplets);
-        }
-        return true;
-    } AU_CATCH_ALL_RET(false)
-}
-
-static double freqForRow(int y, int height, int scaleMode, double minHz, double maxHz) {
-    double u = (height > 1) ? static_cast<double>(y) / (height - 1) : 0.0;
-    if (scaleMode == 1) { // Logarithmic
-        double lo = std::max(10.0, minHz);
-        double hi = std::max(lo + 1.0, maxHz);
-        return lo * std::pow(hi / lo, u);
-    } else if (scaleMode == 2) { // Mel
-        auto hzToMel = [](double f) { return 2595.0 * std::log10(1.0 + f / 700.0); };
-        auto melToHz = [](double m) { return 700.0 * (std::pow(10.0, m / 2595.0) - 1.0); };
-        double m0 = hzToMel(minHz);
-        double m1 = hzToMel(maxHz);
-        return melToHz(m0 + u * (m1 - m0));
-    }
-    return minHz + u * (maxHz - minHz);
-}
-
-bool au_spectrogram_compute(int64_t track_id, int64_t clip_id, int channel,
-                            double t0, double t1, int width, int height,
-                            int fft_size, int window_type, int scale_mode,
-                            float min_freq_hz, float max_freq_hz,
-                            float min_db, float max_db, float* out_pixels) {
-    try {
-    auto& st = EngineState::get();
-    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-    if (!out_pixels || width <= 0 || height <= 0 || t1 <= t0) return false;
-
-    WaveTrack* wt = st.findWaveTrack(track_id);
-    if (!wt) return false;
-    auto clip = clip_id >= 0 ? st.findClip(wt, clip_id) : nullptr;
-
-    double rate = clip ? static_cast<double>(clip->GetRate()) : wt->GetRate();
-    size_t nCh = clip ? clip->NChannels() : wt->NChannels();
-    // channel == -1 enables stereo combined-power mode (L+R power sum so anti-phase audio never vanishes!)
-    bool combineStereo = (channel < 0 && nCh >= 2);
-    size_t ch0 = combineStereo ? 0 : static_cast<size_t>(std::clamp(channel, 0, static_cast<int>(nCh) - 1));
-    size_t chCount = combineStereo ? 2 : 1;
-
-    // Clamp FFT size to power of 2 in [128, 8192]
-    size_t fftN = 1024;
-    for (size_t cand = 128; cand <= 8192; cand <<= 1) {
-        if (static_cast<int>(cand) >= fft_size) { fftN = cand; break; }
-    }
-    size_t halfN = fftN / 2;
-
-    std::vector<float> win(fftN, 1.0f);
-    int wtIdx = std::clamp(window_type, 0, static_cast<int>(eWinFuncCount) - 1);
-    NewWindowFunc(wtIdx, fftN, false, win.data());
-    double winSum = 0.0;
-    for (float w : win) winSum += w;
-    float normScale = (winSum > 0.0) ? static_cast<float>(2.0 / winSum) : 1.0f;
-
-    // Precompute row -> FFT bin range for proper vertical bin max/interpolation
-    double nyquist = rate * 0.5;
-    double fMin = std::clamp(static_cast<double>(min_freq_hz), 0.0, nyquist - 10.0);
-    double fMax = std::clamp(static_cast<double>(max_freq_hz), fMin + 10.0, nyquist);
-    std::vector<float> rowBins(height);
-    for (int y = 0; y < height; ++y) {
-        double f = freqForRow(y, height, scale_mode, fMin, fMax);
-        rowBins[y] = static_cast<float>(std::clamp(f / nyquist * (halfN - 1), 0.0, double(halfN - 1)));
-    }
-
-    // P1 FIX: When zoomed out (dt > fftDur), aggregate multiple overlapping sub-hops per column
-    // so short drum hits, sibilants, and clicks are NEVER missed!
-    double dt = (t1 - t0) / std::max(1, width);
-    double fftDur = static_cast<double>(fftN) / std::max(1.0, rate);
-    int subHops = 1;
-    if (dt > fftDur * 0.75) {
-        subHops = std::clamp(static_cast<int>(std::ceil(dt / (fftDur * 0.5))), 2, 6);
-    }
-
-    // Use StretchingSequence if reading a whole track with potentially stretched clips
-    std::shared_ptr<StretchingSequence> stretchSeq;
-    if (!clip) {
-        stretchSeq = StretchingSequence::Create(*wt, wt->GetClipInterfaces());
-    }
-
-    std::vector<float> frame(fftN, 0.0f);
-    std::vector<float> stretchScratch0(fftN, 0.0f);
-    std::vector<float> stretchScratch1(fftN, 0.0f);
-    std::vector<float> realOut(fftN, 0.0f);
-    std::vector<float> imagOut(fftN, 0.0f);
-    std::vector<float> peakPower(halfN, 0.0f);
-    std::vector<float> hopPower(halfN, 0.0f);
-    std::vector<float> magDb(halfN, min_db);
-
-    float dbRange = std::max(1.0f, max_db - min_db);
-    double playStart = clip ? clip->GetPlayStartTime() : 0.0;
-
-    auto readWindow = [&](size_t ch, double centerT) {
-        std::fill(frame.begin(), frame.end(), 0.0f);
-        if (clip) {
-            // Stretch-safe relative sample offset inside clip!
-            sampleCount centerS = clip->TimeToSamples(centerT - playStart);
-            long long sStart = centerS.as_long_long() - static_cast<long long>(halfN);
-            size_t skip = (sStart < 0) ? static_cast<size_t>(-sStart) : 0;
-            if (skip < fftN) {
-                sampleCount readStart(std::max<long long>(0, sStart));
-                size_t toRead = fftN - skip;
-                clip->GetSamples(ch, reinterpret_cast<samplePtr>(frame.data() + skip), floatSample, readStart, toRead, false);
-            }
-        } else if (stretchSeq) {
-            sampleCount centerS = wt->TimeToLongSamples(centerT);
-            long long sStart = centerS.as_long_long() - static_cast<long long>(halfN);
-            size_t skip = (sStart < 0) ? static_cast<size_t>(-sStart) : 0;
-            if (skip < fftN) {
-                size_t toRead = fftN - skip;
-                // StretchingSequence::GetFloats ALWAYS writes ALL NChannels() buffers!
-                float* bufs[2] = { stretchScratch0.data(), stretchScratch1.data() };
-                stretchSeq->GetFloats(bufs, sampleCount(std::max<long long>(0, sStart)), toRead, false);
-                const float* src = (ch == 1 && stretchSeq->NChannels() >= 2) ? stretchScratch1.data() : stretchScratch0.data();
-                std::memcpy(frame.data() + skip, src, toRead * sizeof(float));
-            }
-        }
-    };
-
-    for (int x = 0; x < width; ++x) {
-        std::fill(peakPower.begin(), peakPower.end(), 0.0f);
-
-        for (int h = 0; h < subHops; ++h) {
-            double frac = (subHops == 1) ? 0.5 : (static_cast<double>(h) + 0.5) / static_cast<double>(subHops);
-            double centerT = t0 + (x + frac) * dt;
-            std::fill(hopPower.begin(), hopPower.end(), 0.0f);
-
-            for (size_t cIdx = 0; cIdx < chCount; ++cIdx) {
-                readWindow(ch0 + cIdx, centerT);
-                for (size_t i = 0; i < fftN; ++i) frame[i] *= win[i];
-                RealFFT(fftN, frame.data(), realOut.data(), imagOut.data());
-                float chWeight = combineStereo ? 0.5f : 1.0f;
-                for (size_t b = 0; b < halfN; ++b) {
-                    float re = realOut[b] * normScale;
-                    float im = imagOut[b] * normScale;
-                    hopPower[b] += (re * re + im * im) * chWeight;
-                }
-            }
-
-            // Peak-hold across sub-hops in this pixel column so transients stay vivid!
-            for (size_t b = 0; b < halfN; ++b) {
-                if (hopPower[b] > peakPower[b]) peakPower[b] = hopPower[b];
-            }
-        }
-
-        for (size_t b = 0; b < halfN; ++b) {
-            float p = peakPower[b];
-            magDb[b] = (p > 1e-14f) ? (10.0f * std::log10(p)) : min_db;
-        }
-
-        for (int y = 0; y < height; ++y) {
-            float fb = rowBins[y];
-            size_t b0 = static_cast<size_t>(fb);
-            size_t b1 = std::min(halfN - 1, b0 + 1);
-            float frac = fb - static_cast<float>(b0);
-            float db = magDb[b0] * (1.0f - frac) + magDb[b1] * frac;
-            float norm = std::clamp((db - min_db) / dbRange, 0.0f, 1.0f);
-            out_pixels[y * width + x] = norm;
-        }
-    }
-    return true;
-    } AU_CATCH_ALL_RET(false)
-}
-
-// ============================================================================
-// Audacity Analyzers: Plot Spectrum, Contrast (WCAG), Find Clipping
-// ============================================================================
-
-char* au_analyze_spectrum_json(double t0, double t1, int fft_size, int window_type) {
-    try {
-        auto& st = EngineState::get();
-        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        rapidjson::Document doc;
-        doc.SetObject();
-        auto& alloc = doc.GetAllocator();
-
-        if (!st.project) return jsonToCString(doc);
-        WaveTrack* wt = nullptr;
-        auto& list = TrackList::Get(*st.project);
-        for (WaveTrack* cand : list.Selected<WaveTrack>()) { wt = cand; break; }
-        if (!wt) { for (WaveTrack* cand : list.Any<WaveTrack>()) { wt = cand; break; } }
-        if (!wt) return jsonToCString(doc);
-
-        if (t1 <= t0) {
-            t0 = wt->GetStartTime();
-            t1 = wt->GetEndTime();
-        }
-        if (t1 <= t0) return jsonToCString(doc);
-
-        size_t fftN = 2048;
-        for (size_t cand = 256; cand <= 16384; cand <<= 1) {
-            if (static_cast<int>(cand) >= fft_size) { fftN = cand; break; }
-        }
-        size_t halfN = fftN / 2;
-        double rate = wt->GetRate();
-        sampleCount startS = wt->TimeToLongSamples(t0);
-        size_t totalS = static_cast<size_t>(std::min<double>(rate * 60.0, (t1 - t0) * rate));
-        if (totalS < fftN) totalS = fftN;
-
-        auto seq = StretchingSequence::Create(*wt, wt->GetClipInterfaces());
-        const bool isStereo = (seq && seq->NChannels() >= 2);
-        std::vector<float> audioL(totalS, 0.0f);
-        std::vector<float> audioR(isStereo ? totalS : 1, 0.0f);
-        if (seq) {
-            float* bufs[2] = { audioL.data(), audioR.data() };
-            seq->GetFloats(bufs, startS, totalS, false);
-        }
-
-        std::vector<float> win(fftN, 1.0f);
-        NewWindowFunc(std::clamp(window_type, 0, static_cast<int>(eWinFuncCount) - 1), fftN, false, win.data());
-        double winSum = 0.0;
-        for (float w : win) winSum += w;
-        double norm = (winSum > 0.0) ? (2.0 / winSum) : 1.0;
-
-        std::vector<double> accPower(halfN, 0.0);
-        std::vector<float> frame(fftN), re(fftN), im(fftN);
-        size_t hop = fftN / 2;
-        size_t blocks = 0;
-        const size_t chCount = isStereo ? 2 : 1;
-        const double chWeight = isStereo ? 0.5 : 1.0;
-        for (size_t pos = 0; pos + fftN <= totalS; pos += hop) {
-            for (size_t ch = 0; ch < chCount; ++ch) {
-                const float* src = (ch == 1) ? audioR.data() : audioL.data();
-                for (size_t i = 0; i < fftN; ++i) frame[i] = src[pos + i] * win[i];
-                RealFFT(fftN, frame.data(), re.data(), im.data());
-                for (size_t b = 0; b < halfN; ++b) {
-                    double r = re[b] * norm;
-                    double m = im[b] * norm;
-                    accPower[b] += (r * r + m * m) * chWeight;
-                }
-            }
-            ++blocks;
-        }
-
-        rapidjson::Value freqs(rapidjson::kArrayType);
-        rapidjson::Value dbs(rapidjson::kArrayType);
-        if (blocks > 0) {
-            for (size_t b = 1; b < halfN; ++b) {
-                double hz = static_cast<double>(b) * rate / static_cast<double>(fftN);
-                double p = accPower[b] / blocks;
-                double db = (p > 1e-14) ? (10.0 * std::log10(p)) : -140.0;
-                freqs.PushBack(hz, alloc);
-                dbs.PushBack(db, alloc);
-            }
-        }
-        doc.AddMember("sampleRate", rate, alloc);
-        doc.AddMember("fftSize", static_cast<int>(fftN), alloc);
-        doc.AddMember("freqs", freqs, alloc);
-        doc.AddMember("db", dbs, alloc);
-        return jsonToCString(doc);
-    } AU_CATCH_ALL_RET(dupCString("{}"))
 }
 
 char* au_analyze_contrast_json(double fg_t0, double fg_t1, double bg_t0, double bg_t1) {
@@ -1292,43 +877,51 @@ char* au_analyze_contrast_json(double fg_t0, double fg_t1, double bg_t0, double 
             for (WaveTrack* cand : TrackList::Get(*st.project).Selected<WaveTrack>()) { wt = cand; break; }
             if (!wt) { for (WaveTrack* cand : TrackList::Get(*st.project).Any<WaveTrack>()) { wt = cand; break; } }
         }
-        auto measureRmsDb = [&](double a, double b) -> double {
-            if (!wt || b <= a) return -120.0;
+        auto measureRmsDb = [&](double a, double b) -> std::optional<double> {
+            if (!wt || !std::isfinite(a) || !std::isfinite(b) || a < 0 || b <= a
+                || b > wt->GetEndTime() + 0.5 / wt->GetRate()) return {};
             auto seq = StretchingSequence::Create(*wt, wt->GetClipInterfaces());
-            if (!seq) return -120.0;
+            if (!seq) return {};
             const double rate = wt->GetRate();
             const size_t nCh = seq->NChannels();
-            const size_t totalFrames = static_cast<size_t>(std::max(0.0, std::round((b - a) * rate)));
-            if (totalFrames == 0) return -120.0;
+            sampleCount pos = wt->TimeToLongSamples(a);
+            const size_t totalFrames = (wt->TimeToLongSamples(b) - pos).as_size_t();
+            if (totalFrames == 0) return {};
 
             constexpr size_t kChunk = 65536;
-            std::vector<float> bufL(kChunk, 0.0f), bufR(kChunk, 0.0f);
-            sampleCount pos = wt->TimeToLongSamples(a);
+            const auto capacity = std::min(kChunk, totalFrames);
+            std::vector<float> bufL(capacity), bufR(capacity);
+            std::vector<double> envelope(capacity);
             size_t rem = totalFrames;
             double sumSq = 0.0;
             while (rem > 0) {
                 size_t n = std::min(rem, kChunk);
                 float* bufs[2] = { bufL.data(), bufR.data() };
-                seq->GetFloats(bufs, pos, n, false);
+                if (!seq->GetFloats(bufs, pos, n, false)) return {};
+                seq->GetEnvelopeValues(envelope.data(), n, pos.as_double() / rate, false);
                 for (size_t i = 0; i < n; ++i) {
-                    sumSq += double(bufL[i]) * double(bufL[i]);
-                    if (nCh >= 2) sumSq += double(bufR[i]) * double(bufR[i]);
+                    double power = double(bufL[i]) * bufL[i];
+                    if (nCh >= 2) power += double(bufR[i]) * bufR[i];
+                    sumSq += power * envelope[i] * envelope[i];
                 }
                 pos += static_cast<long long>(n);
                 rem -= n;
             }
             double denom = static_cast<double>(totalFrames) * static_cast<double>(nCh >= 2 ? 2 : 1);
             double rms = std::sqrt(sumSq / std::max(1.0, denom));
+            if (!std::isfinite(rms)) return {};
             return (rms > 1e-6) ? 20.0 * std::log10(rms) : -120.0;
         };
 
-        double fgDb = measureRmsDb(fg_t0, fg_t1);
-        double bgDb = measureRmsDb(bg_t0, bg_t1);
-        double diff = fgDb - bgDb;
-        doc.AddMember("fgRmsDb", fgDb, alloc);
-        doc.AddMember("bgRmsDb", bgDb, alloc);
+        const auto fg = measureRmsDb(fg_t0, fg_t1);
+        const auto bg = measureRmsDb(bg_t0, bg_t1);
+        const bool valid = fg && bg;
+        const double diff = valid ? *fg - *bg : 0.0;
+        doc.AddMember("valid", valid, alloc);
+        doc.AddMember("fgRmsDb", fg.value_or(-120.0), alloc);
+        doc.AddMember("bgRmsDb", bg.value_or(-120.0), alloc);
         doc.AddMember("diffDb", diff, alloc);
-        doc.AddMember("wcagPass", diff >= 20.0, alloc);
+        doc.AddMember("wcagPass", valid && diff >= 20.0, alloc);
         return jsonToCString(doc);
     } AU_CATCH_ALL_RET(dupCString("{}"))
 }
@@ -1337,7 +930,7 @@ int au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!st.project) return 0;
+        if (!st.project || !std::isfinite(t0) || !std::isfinite(t1)) return 0;
 
         auto& list = TrackList::Get(*st.project);
         std::vector<WaveTrack*> targets;
@@ -1347,8 +940,8 @@ int au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop
         }
         if (targets.empty()) return 0;
 
-        int startTh = std::max(1, start_threshold);
-        int stopTh = std::max(1, stop_threshold);
+        const size_t startTh = std::max(1, start_threshold);
+        const size_t stopTh = std::max(1, stop_threshold);
 
         LabelTrack* lt = nullptr;
         int found = 0;
@@ -1358,22 +951,25 @@ int au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop
         for (WaveTrack* wt : targets) {
             double wt0 = t0, wt1 = t1;
             if (wt1 <= wt0) { wt0 = wt->GetStartTime(); wt1 = wt->GetEndTime(); }
+            wt0 = std::max(wt0, wt->GetStartTime());
+            wt1 = std::min(wt1, wt->GetEndTime());
             if (wt1 <= wt0) continue;
 
             double rate = wt->GetRate();
             sampleCount startS = wt->TimeToLongSamples(wt0);
-            size_t totalS = static_cast<size_t>((wt1 - wt0) * rate);
+            const size_t totalS = (wt->TimeToLongSamples(wt1) - startS).as_size_t();
             if (totalS == 0) continue;
+            wt0 = startS.as_double() / rate;
 
             auto seq = StretchingSequence::Create(*wt, wt->GetClipInterfaces());
             if (!seq) continue;
             const bool isStereo = (seq->NChannels() >= 2);
 
-            int clipRun = 0, okRun = 0;
+            size_t clipRun = 0, okRun = 0;
             size_t runStart = 0;
             bool inClip = false;
 
-            auto recordRun = [&](size_t s0, size_t s1, int count) {
+            auto recordRun = [&](size_t s0, size_t s1, size_t count) {
                 if (!lt) lt = LabelTrack::Create(list, wxT("Clipping"));
                 double rt0 = wt0 + double(s0) / rate;
                 double rt1 = wt0 + double(s1) / rate;
@@ -1388,7 +984,7 @@ int au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop
                 seq->GetFloats(bufs, startS + static_cast<long long>(processed), n, false);
                 for (size_t j = 0; j < n; ++j) {
                     size_t i = processed + j;
-                    bool isClipped = (std::abs(bufL[j]) >= 0.9999f) || (isStereo && std::abs(bufR[j]) >= 0.9999f);
+                    bool isClipped = std::abs(bufL[j]) >= MAX_AUDIO || (isStereo && std::abs(bufR[j]) >= MAX_AUDIO);
                     if (!inClip) {
                         if (isClipped) {
                             if (clipRun == 0) runStart = i;
@@ -1414,7 +1010,7 @@ int au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop
                 }
                 processed += n;
             }
-            if (inClip) recordRun(runStart, totalS, clipRun);
+            if (inClip) recordRun(runStart, totalS - okRun, clipRun);
         }
 
         if (found > 0) st.pushUndo("Found Clipping", "Find Clipping");
@@ -1426,30 +1022,19 @@ int au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop
 // Offline ITU-R BS.1770-4 Loudness & 4x True Peak Analyzer + Target Normalizer
 // ============================================================================
 
-static std::vector<WaveTrack*> collectLoudnessTargets(EngineState& st, bool selectedTracksOnly) {
-    std::vector<WaveTrack*> out;
-    if (!st.project) return out;
-    auto& list = TrackList::Get(*st.project);
-    if (selectedTracksOnly) {
-        for (WaveTrack* wt : list.Selected<WaveTrack>()) out.push_back(wt);
-        if (!out.empty()) return out;
-    }
-    bool anySolo = false;
-    for (WaveTrack* wt : list.Any<WaveTrack>()) {
-        if (wt->GetSolo()) { anySolo = true; break; }
-    }
-    for (WaveTrack* wt : list.Any<WaveTrack>()) {
-        if (anySolo ? wt->GetSolo() : !wt->GetMute()) {
+static std::vector<const WaveTrack*> collectLoudnessTargets(EngineState& st, bool selectedTracksOnly) {
+    std::vector<const WaveTrack*> out;
+    if (st.project) {
+        for (auto* wt : ExportUtils::FindExportWaveTracks(TrackList::Get(*st.project), selectedTracksOnly))
             out.push_back(wt);
-        }
     }
     return out;
 }
 
 static LoudnessMetrics measureTracksLoudness(EngineState& st,
-                                             const std::vector<WaveTrack*>& targets,
+                                             const std::vector<const WaveTrack*>& targets,
                                              double t0, double t1,
-                                             bool includeMasterGain,
+                                             bool selectedTracksOnly,
                                              double& outStart, double& outEnd,
                                              double& outRate) {
     LoudnessMetrics empty{};
@@ -1459,105 +1044,35 @@ static LoudnessMetrics measureTracksLoudness(EngineState& st,
     outRate = (rate > 0.0) ? rate : 48000.0;
 
     double a = t0, b = t1;
-    if (b <= a) {
-        a = std::numeric_limits<double>::max();
-        b = 0.0;
-        for (WaveTrack* wt : targets) {
-            if (wt->GetEndTime() > wt->GetStartTime()) {
-                a = std::min(a, wt->GetStartTime());
-                b = std::max(b, wt->GetEndTime());
-            }
+    if (!std::isfinite(a) || !std::isfinite(b)) return empty;
+    double first = std::numeric_limits<double>::max();
+    double last = std::numeric_limits<double>::lowest();
+    for (const WaveTrack* wt : targets) {
+        if (wt->GetEndTime() > wt->GetStartTime()) {
+            first = std::min(first, wt->GetStartTime());
+            last = std::max(last, wt->GetEndTime());
         }
-        if (a >= b) return empty;
     }
+    if (b <= a) {
+        a = first;
+        b = last;
+    } else {
+        a = std::max(a, first);
+        b = std::min(b, last);
+    }
+    if (a >= b) return empty;
     outStart = a;
     outEnd = b;
 
-    const size_t totalFrames = static_cast<size_t>(std::max<long long>(0LL, std::llround((b - a) * outRate)));
-    if (totalFrames == 0) return empty;
-
-    struct TrackReader {
-        WaveTrack* wt = nullptr;
-        std::shared_ptr<StretchingSequence> seq;
-        size_t nCh = 1;
-        float gainL = 1.0f;
-        float gainR = 1.0f;
-        double trackRate = 48000.0;
-    };
-    std::vector<TrackReader> readers;
-    readers.reserve(targets.size());
-    const float masterLin = includeMasterGain ? dbToLinear(st.masterGainDb) : 1.0f;
-
-    for (WaveTrack* wt : targets) {
-        auto seq = StretchingSequence::Create(*wt, wt->GetClipInterfaces());
-        if (!seq) continue;
-        TrackReader tr;
-        tr.wt = wt;
-        tr.seq = std::move(seq);
-        tr.nCh = tr.seq->NChannels();
-        tr.trackRate = wt->GetRate();
-        const float vol = wt->GetVolume() * masterLin;
-        const float pan = std::clamp(wt->GetPan(), -1.0f, 1.0f);
-        // Constant-balance stereo panning matching AU3 Mixer
-        tr.gainL = vol * (pan > 0.0f ? (1.0f - pan) : 1.0f);
-        tr.gainR = vol * (pan < 0.0f ? (1.0f + pan) : 1.0f);
-        readers.push_back(std::move(tr));
-    }
-    if (readers.empty()) return empty;
-
+    // Measure the same stereo signal the export codecs receive. This includes
+    // envelopes, rate conversion, panning, track racks and the master bus.
+    auto mixer = ExportPluginHelpers::CreateMixer(*st.project, selectedTracksOnly, a, b,
+                                                   2, 32768, false, outRate, floatSample, nullptr);
     LoudnessMeterBS1770 meter(outRate);
-    constexpr size_t kChunk = 32768;
-    std::vector<float> mixL(kChunk, 0.0f), mixR(kChunk, 0.0f);
-    std::vector<float> tmpL(kChunk, 0.0f), tmpR(kChunk, 0.0f);
-
-    size_t processed = 0;
-    while (processed < totalFrames) {
-        const size_t n = std::min(totalFrames - processed, kChunk);
-        std::fill(mixL.begin(), mixL.begin() + static_cast<ptrdiff_t>(n), 0.0f);
-        std::fill(mixR.begin(), mixR.begin() + static_cast<ptrdiff_t>(n), 0.0f);
-        const double chunkStartSec = a + static_cast<double>(processed) / outRate;
-
-        for (auto& r : readers) {
-            if (std::abs(r.trackRate - outRate) < 1.0) {
-                sampleCount startS = r.wt->TimeToLongSamples(chunkStartSec);
-                float* bufs[2] = { tmpL.data(), tmpR.data() };
-                r.seq->GetFloats(bufs, startS, n, false);
-                if (r.nCh >= 2) {
-                    for (size_t i = 0; i < n; ++i) {
-                        mixL[i] += tmpL[i] * r.gainL;
-                        mixR[i] += tmpR[i] * r.gainR;
-                    }
-                } else {
-                    for (size_t i = 0; i < n; ++i) {
-                        mixL[i] += tmpL[i] * r.gainL;
-                        mixR[i] += tmpL[i] * r.gainR;
-                    }
-                }
-            } else {
-                // Linear resampling for mixed sample-rate tracks
-                const size_t srcN = std::max<size_t>(2, static_cast<size_t>(std::ceil(static_cast<double>(n) * r.trackRate / outRate)) + 2);
-                std::vector<float> sL(srcN, 0.0f), sR(srcN, 0.0f);
-                sampleCount startS = r.wt->TimeToLongSamples(chunkStartSec);
-                float* bufs[2] = { sL.data(), sR.data() };
-                r.seq->GetFloats(bufs, startS, srcN, false);
-                const double ratio = r.trackRate / outRate;
-                for (size_t i = 0; i < n; ++i) {
-                    double srcIdx = static_cast<double>(i) * ratio;
-                    size_t i0 = std::min(static_cast<size_t>(srcIdx), srcN - 1);
-                    size_t i1 = std::min(i0 + 1, srcN - 1);
-                    float frac = static_cast<float>(srcIdx - static_cast<double>(i0));
-                    float vL = sL[i0] + (sL[i1] - sL[i0]) * frac;
-                    float vR = (r.nCh >= 2) ? (sR[i0] + (sR[i1] - sR[i0]) * frac) : vL;
-                    mixL[i] += vL * r.gainL;
-                    mixR[i] += vR * r.gainR;
-                }
-            }
-        }
-
-        meter.processStereo(mixL.data(), mixR.data(), n);
-        processed += n;
+    while (const size_t frames = mixer->Process()) {
+        meter.processStereo(reinterpret_cast<const float*>(mixer->GetBuffer(0)),
+                            reinterpret_cast<const float*>(mixer->GetBuffer(1)), frames);
     }
-
     meter.finishOffline();
     return meter.metrics();
 }
@@ -1572,7 +1087,7 @@ char* au_analyze_loudness_json(double t0, double t1, bool selected_tracks_only) 
 
         auto targets = collectLoudnessTargets(st, selected_tracks_only);
         double a = 0.0, b = 0.0, rate = 48000.0;
-        LoudnessMetrics m = measureTracksLoudness(st, targets, t0, t1, !selected_tracks_only, a, b, rate);
+        LoudnessMetrics m = measureTracksLoudness(st, targets, t0, t1, selected_tracks_only, a, b, rate);
 
         doc.AddMember("hasSignal", m.hasSignal, alloc);
         doc.AddMember("sampleRate", rate, alloc);
@@ -1610,6 +1125,11 @@ bool au_loudness_normalize_target(double t0, double t1, double target_lufs,
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project) return false;
+        if (!std::isfinite(t0) || !std::isfinite(t1) || !std::isfinite(target_lufs)
+            || !std::isfinite(max_true_peak_dbtp) || target_lufs < -50.0 || target_lufs > -3.0) {
+            st.setError("Invalid loudness range, target or peak ceiling.");
+            return false;
+        }
         stopStreamAndReset(st);
 
         auto targets = collectLoudnessTargets(st, selected_tracks_only);
@@ -1619,51 +1139,73 @@ bool au_loudness_normalize_target(double t0, double t1, double target_lufs,
         }
 
         double a = 0.0, b = 0.0, rate = 48000.0;
-        LoudnessMetrics before = measureTracksLoudness(st, targets, t0, t1, !selected_tracks_only, a, b, rate);
+        LoudnessMetrics before = measureTracksLoudness(st, targets, t0, t1, selected_tracks_only, a, b, rate);
         if (!before.hasSignal || before.integratedLufs <= -69.5f) {
             st.setError("No audible audio signal detected in the selected range.");
             return false;
         }
 
-        const double clampedTarget = std::clamp(target_lufs, -50.0, -3.0);
-        const double gainDb = std::clamp(clampedTarget - static_cast<double>(before.integratedLufs), -48.0, 36.0);
-        const double gainRatio = std::pow(10.0, gainDb / 20.0);
-        const bool needsLimiter = (max_true_peak_dbtp < 0.0) && (static_cast<double>(before.truePeakMax) + gainDb > max_true_peak_dbtp);
-
         std::vector<int64_t> targetIds;
-        targetIds.reserve(targets.size());
-        for (WaveTrack* wt : targets) targetIds.push_back(static_cast<int64_t>(wt->GetId()));
-
-        const std::string ampJson = "{\"Ratio\":" + std::to_string(gainRatio) + ",\"AllowClipping\":true}";
-        for (int64_t tid : targetIds) {
-            if (!au_effect_apply_targeted("builtin:Amplify", tid, a, b, -1.0, -1.0, ampJson.c_str())) {
-                return false;
-            }
+        for (const WaveTrack* wt : targets) {
+            if (wt->GetEndTime() > a && wt->GetStartTime() < b)
+                targetIds.push_back(static_cast<int64_t>(wt->GetId()));
         }
 
-        if (needsLimiter) {
-            const double ceilingDb = std::clamp(max_true_peak_dbtp - 0.15, -12.0, -0.1);
-            const std::string limJson =
-                "{\"thresholdDb\":" + std::to_string(ceilingDb) +
-                ",\"makeupTargetDb\":" + std::to_string(ceilingDb) +
-                ",\"kneeWidthDb\":1.0,\"lookaheadMs\":2.0,\"releaseMs\":45.0}";
-            for (int64_t tid : targetIds) {
-                au_effect_apply_targeted("builtin:Limiter", tid, a, b, -1.0, -1.0, limJson.c_str());
+        // Processing replaces WaveTracks. Keep IDs across passes, and restore
+        // the original track selection before measuring or capturing history.
+        auto& history = ProjectHistory::Get(*st.project);
+        history.ModifyState(false);
+        const auto amplify = [&](double db) {
+            // Amplify accepts +/-50 dB per pass. Very quiet sources can need more.
+            while (std::abs(db) > 0.0001) {
+                const auto step = std::clamp(db, -50.0, 50.0);
+                const auto ratio = std::pow(10.0, step / 20.0);
+                if (!applyLoudnessStep(st, "builtin:Amplify",
+                    "{\"Ratio\":" + std::to_string(ratio) + ",\"AllowClipping\":true}", targetIds, a, b))
+                    return false;
+                db -= step;
             }
-            // Final tiny linear trim if 4x inter-sample True Peak still marginally exceeds ceiling
-            auto refreshed = collectLoudnessTargets(st, selected_tracks_only);
-            double a2 = 0.0, b2 = 0.0, r2 = 48000.0;
-            LoudnessMetrics afterLim = measureTracksLoudness(st, refreshed, a, b, !selected_tracks_only, a2, b2, r2);
-            if (afterLim.hasSignal && static_cast<double>(afterLim.truePeakMax) > max_true_peak_dbtp) {
-                const double trimDb = max_true_peak_dbtp - static_cast<double>(afterLim.truePeakMax) - 0.05;
-                const double trimRatio = std::pow(10.0, trimDb / 20.0);
-                const std::string trimJson = "{\"Ratio\":" + std::to_string(trimRatio) + ",\"AllowClipping\":true}";
-                for (int64_t tid : targetIds) {
-                    au_effect_apply_targeted("builtin:Amplify", tid, a, b, -1.0, -1.0, trimJson.c_str());
+            return true;
+        };
+        const auto measure = [&] {
+            double start, end, sr;
+            return measureTracksLoudness(st, collectLoudnessTargets(st, selected_tracks_only),
+                                         a, b, selected_tracks_only, start, end, sr);
+        };
+        const auto normalize = [&] {
+            if (!amplify(target_lufs - before.integratedLufs)) return false;
+            if (max_true_peak_dbtp >= 0.0) return true;
+            auto actual = measure();
+            if (actual.truePeakMax > max_true_peak_dbtp) {
+                const double db = std::clamp(max_true_peak_dbtp - 0.15, -30.0, 0.0);
+                const std::string limiter = "{\"thresholdDb\":" + std::to_string(db) +
+                    ",\"makeupTargetDb\":" + std::to_string(db) +
+                    ",\"kneeWidthDb\":1.0,\"lookaheadMs\":2.0,\"releaseMs\":45.0}";
+                if (!applyLoudnessStep(st, "builtin:Limiter", limiter, targetIds, a, b)) return false;
+                actual = measure();
+                // The combined mix may still exceed individual track ceilings.
+                if (actual.truePeakMax > max_true_peak_dbtp) {
+                    if (!amplify(std::max(-100.0, max_true_peak_dbtp - actual.truePeakMax - 0.05))) return false;
+                    actual = measure();
                 }
             }
+            if (!actual.hasSignal || !(actual.truePeakMax <= max_true_peak_dbtp)) {
+                st.setError("Could not meet the true peak ceiling. Audio was left unchanged.");
+                return false;
+            }
+            return true;
+        };
+        try {
+            if (normalize()) {
+                st.pushUndo("Normalized Loudness", "Normalize Loudness");
+                return true;
+            }
+        } catch (...) {
+            history.RollbackState();
+            throw;
         }
-        return true;
+        history.RollbackState();
+        return false;
     } AU_CATCH_ALL_RET(false)
 }
 

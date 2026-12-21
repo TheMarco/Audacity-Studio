@@ -38,6 +38,8 @@ struct IMPORT_EXPORT_API FormatInfo final
     FileExtensions extensions;
     unsigned maxChannels;
     bool canMetaData;
+    // Optional runtimes can be absent even when the plug-in is registered.
+    bool available{true};
 };
 
 class IMPORT_EXPORT_API ExportException

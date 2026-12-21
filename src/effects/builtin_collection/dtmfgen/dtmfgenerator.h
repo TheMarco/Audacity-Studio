@@ -19,8 +19,8 @@ struct DtmfSettings
 
     wxString dtmfSequence { DefaultSequence }; // dtmf tone string
     size_t dtmfNTones = dtmfSequence.length(); // total number of tones to generate
-    double dtmfTone {};      // duration of a single tone in ms
-    double dtmfSilence {};   // duration of silence between tones in ms
+    double dtmfTone {};      // duration of a single tone in seconds
+    double dtmfSilence {};   // duration of silence between tones in seconds
     double dtmfDutyCycle {
         DefaultDutyCycle
     }; // ratio of dtmfTone/(dtmfTone+dtmfSilence)
@@ -67,8 +67,8 @@ public:
     //! Temporary state of the computation
     struct Instance : PerTrackEffect::Instance, EffectInstanceWithBlockSize
     {
-        Instance(const PerTrackEffect& effect, double t0)
-            : PerTrackEffect::Instance(effect), mT0(t0)
+        explicit Instance(const PerTrackEffect& effect)
+            : PerTrackEffect::Instance(effect)
         {
         }
 
@@ -87,13 +87,11 @@ public:
             return 1;
         }
 
-        const double mT0;
         double mSampleRate {};
 
         sampleCount numSamplesSequence; // total number of samples to generate
         sampleCount numSamplesTone;   // number of samples in a tone block
-        sampleCount numSamplesSilence; // number of samples in a silence block
-        sampleCount diff;             // number of extra samples to redistribute
+        sampleCount numGenerated; // total completed samples in the sequence
         sampleCount
             numRemaining; // number of samples left to produce in the current block
         sampleCount curTonePos; // position in tone to start the wave

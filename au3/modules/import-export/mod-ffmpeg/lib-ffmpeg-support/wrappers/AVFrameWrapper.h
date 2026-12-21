@@ -58,6 +58,7 @@ public:
 
     virtual AudacityAVRational GetSampleAspectRatio() const noexcept = 0;
     virtual int64_t GetPresentationTimestamp() const noexcept = 0;
+    virtual void SetPresentationTimestamp(int64_t timestamp) noexcept = 0;
     virtual int64_t GetPacketPresentationTimestamp() const noexcept = 0;
     virtual int64_t GetPacketDecompressionTimestamp() const noexcept = 0;
 

@@ -46,6 +46,7 @@ final class PlaybackTelemetryStore {
     var truePeakR: Float = -120.0
     var truePeakMax: Float = -120.0
     var lufsHasSignal: Bool = false
+    var lufsIncomplete = false
 
     func trackMeter(for trackId: Int64) -> ChannelMeterReading {
         trackMeters[trackId] ?? ChannelMeterReading()
@@ -62,8 +63,8 @@ final class StudioStore {
     // Isolated 60Hz telemetry + fixed power-of-two multiresolution tile cache + Dual MCP
     let telemetry = PlaybackTelemetryStore()
     let tileCache = AudioTileCache()
-    let mcpClient = MCPClientManager()
-    let localMCPServer = LocalMCPServerManager()
+    @ObservationIgnored private(set) lazy var mcpClient = MCPClientManager()
+    @ObservationIgnored private(set) lazy var localMCPServer = LocalMCPServerManager()
 
     // MARK: - Core Engine State
     var isEngineReady: Bool = false
@@ -256,17 +257,17 @@ final class StudioStore {
         }
     }
 
-    func saveUserPreferences(overdub: Bool, newTrack: Bool) {
+    func saveUserPreferences(devices: AudioDeviceConfig, overdub: Bool, newTrack: Bool) -> Bool {
+        var settings = devices
+        settings.recordOverdub = overdub
+        settings.recordNewTrack = newTrack
+        guard let data = try? JSONEncoder().encode(settings),
+              let payload = String(data: data, encoding: .utf8),
+              payload.withCString({ au_devices_set_config_json($0) }) else { return false }
         recordOverdub = overdub
         recordNewTrack = newTrack
-        let payload: [String: String] = [
-            "/Studio/RecordOverdub": overdub ? "1" : "0",
-            "/Studio/RecordNewTrack": newTrack ? "1" : "0"
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: payload),
-           let str = String(data: data, encoding: .utf8) {
-            _ = str.withCString { au_prefs_set_json($0) }
-        }
+        deviceConfig = devices
+        return true
     }
 
     func formatTime(_ seconds: Double) -> String {
@@ -468,7 +469,7 @@ final class StudioStore {
             }
         }
 
-        // 2b. Poll ITU-R BS.1770-4 Loudness & 4x True Peak (always ingest when playing so Integrated LUFS never drops frames!)
+        // Keep ingesting playback samples even when the analysis dock is hidden.
         let analysisVisible = showBottomDock && activeBottomTab == .analysis
         let isAudioActive = (telemetry.playing && !telemetry.paused) || telemetry.monitoring || telemetry.recording
         if isAudioActive || analysisVisible {
@@ -482,6 +483,7 @@ final class StudioStore {
                 if abs(telemetry.truePeakR - loudSnap.true_peak_r) > 0.05 { telemetry.truePeakR = loudSnap.true_peak_r }
                 if abs(telemetry.truePeakMax - loudSnap.true_peak_max) > 0.05 { telemetry.truePeakMax = loudSnap.true_peak_max }
                 if telemetry.lufsHasSignal != loudSnap.has_signal { telemetry.lufsHasSignal = loudSnap.has_signal }
+                if telemetry.lufsIncomplete != loudSnap.incomplete { telemetry.lufsIncomplete = loudSnap.incomplete }
             }
         }
 
@@ -632,24 +634,35 @@ final class StudioStore {
         deviceConfig = fetchJSON(au_devices_get_config_json()) ?? AudioDeviceConfig()
     }
 
-    func refreshSnapshot(invalidateWaveforms: Bool = false) {
-        if let snap: ProjectSnapshot = fetchJSON(au_state_snapshot_json()) {
+    @discardableResult
+    func refreshSnapshot(invalidateWaveforms: Bool = false) -> Bool {
+        // Poll first. The end of a recording publishes a new undo state.
+        var tSnap = AUTransportSnapshot()
+        let polled = au_transport_poll_fast(&tSnap)
+        let current: ProjectSnapshot? = fetchJSON(au_state_snapshot_json())
+        if let snap = current {
             snapshot = snap
             let waveTracks = snap.tracks.filter(\.isWave)
-            if selectedTrackId == nil || !waveTracks.contains(where: { $0.id == selectedTrackId }) {
+            // Opening a project or restoring history can change the engine's
+            // edit target. Keep focus within the selected set if it exists.
+            // A cross-track drag keeps the clip ID. Follow that clip on
+            // the drag, Undo and Redo, before choosing a fallback clip.
+            if let clip = selectedClipId, let source = selectedTrackId,
+               let previous = waveTracks.first(where: { $0.id == source }),
+               previous.clips?.contains(where: { $0.id == clip }) != true,
+               let destination = waveTracks.first(where: { $0.clips?.contains(where: { $0.id == clip }) == true }) {
+                selectOnlyWaveTrack(destination.id)
+            } else if let selected = waveTracks.first(where: { $0.selected }) {
+                if !waveTracks.contains(where: { $0.id == selectedTrackId && $0.selected }) {
+                    selectedTrackId = selected.id
+                }
+            } else if !waveTracks.contains(where: { $0.id == selectedTrackId }) {
                 selectedTrackId = waveTracks.first?.id
             }
-            // Keep C++ TrackList selection in sync with SwiftUI selectedTrackId!
-            if let stId = selectedTrackId {
-                let hasAnySelectedWave = waveTracks.contains(where: { $0.selected })
-                if !hasAnySelectedWave {
-                    for tr in waveTracks {
-                        _ = au_track_set_selected(tr.id, tr.id == stId)
-                    }
-                    for i in snapshot.tracks.indices where snapshot.tracks[i].isWave {
-                        snapshot.tracks[i].selected = (snapshot.tracks[i].id == stId)
-                    }
-                }
+            if !waveTracks.contains(where: { $0.selected }), let id = selectedTrackId,
+               let index = snapshot.tracks.firstIndex(where: { $0.id == id }),
+               au_track_set_selected(id, true) {
+                snapshot.tracks[index].selected = true
             }
             if let stId = selectedTrackId,
                let tr = snap.tracks.first(where: { $0.id == stId }),
@@ -660,6 +673,9 @@ final class StudioStore {
             }
             // Prune deleted track meters so telemetry dictionary never leaks dead track IDs
             let liveWaveIds = Set(waveTracks.map(\.id))
+            armedTrackIds.formIntersection(liveWaveIds)
+            expandedAutomationTracks.formIntersection(liveWaveIds)
+            expandedSpectralTracks.formIntersection(liveWaveIds)
             if !telemetry.trackMeters.isEmpty {
                 let pruned = telemetry.trackMeters.filter { liveWaveIds.contains($0.key) }
                 if pruned.count != telemetry.trackMeters.count {
@@ -672,8 +688,7 @@ final class StudioStore {
                 selectedRackSlotIndex = activeRack.slots.isEmpty ? nil : activeRack.slots.count - 1
             }
             // Sync ALL transport snapshot fields immediately (playhead, playing/recording/monitoring/loop!)
-            var tSnap = AUTransportSnapshot()
-            if au_transport_poll_fast(&tSnap) {
+            if polled {
                 telemetry.playhead = tSnap.playhead
                 telemetry.playing = tSnap.playing
                 telemetry.paused = tSnap.paused
@@ -686,12 +701,13 @@ final class StudioStore {
                 telemetry.sampleRate = tSnap.sample_rate
                 loopEnabled = tSnap.loop_enabled
             }
-            NSApp.mainWindow?.isDocumentEdited = snap.dirty
+            NSApp?.mainWindow?.isDocumentEdited = snap.dirty
         }
         if invalidateWaveforms {
             tileCache.invalidateAll()
             waveformCacheGeneration += 1
         }
+        return polled && current != nil
     }
 
     private func reportLastErrorIf(_ ok: Bool, successMsg: String? = nil) {
@@ -707,7 +723,25 @@ final class StudioStore {
     // MARK: - Unsaved Changes Confirmation (P0.9 Data-Loss Protection)
 
     func confirmDiscardUnsavedChangesIfNeeded(actionName: String) -> Bool {
-        guard snapshot.dirty && (!snapshot.tracks.isEmpty || !snapshot.path.isEmpty) else { return true }
+        guard isEngineReady else { return true }
+        // Finishing a take creates its undo state. Query the engine before
+        // deciding whether even an otherwise empty session can be discarded.
+        var transport = AUTransportSnapshot()
+        guard au_transport_poll_fast(&transport) else {
+            errorMessage = "Could not check recording status. The current project will stay open."
+            return false
+        }
+        if transport.recording {
+            guard au_transport_stop() else {
+                reportLastErrorIf(false)
+                return false
+            }
+        }
+        guard refreshSnapshot(invalidateWaveforms: transport.recording) else {
+            errorMessage = "Could not check for unsaved changes. The current project will stay open."
+            return false
+        }
+        guard snapshot.dirty else { return true }
         let alert = NSAlert()
         alert.messageText = "Save changes before \(actionName)?"
         alert.informativeText = "Your current session has unsaved changes. If you don't save, your edits will be lost."
@@ -719,8 +753,7 @@ final class StudioStore {
         let resp = alert.runModal()
         switch resp {
         case .alertFirstButtonReturn:
-            saveProject(saveAs: snapshot.path.isEmpty)
-            return !snapshot.dirty
+            return saveProject(saveAs: snapshot.path.isEmpty)
         case .alertSecondButtonReturn:
             return true
         default:
@@ -729,6 +762,9 @@ final class StudioStore {
     }
 
     func resetWorkspaceUIState() {
+        clearLoudnessDisplay()
+        selectedTrackId = nil
+        selectedClipId = nil
         armedTrackIds.removeAll()
         expandedAutomationTracks.removeAll()
         expandedSpectralTracks.removeAll()
@@ -746,7 +782,10 @@ final class StudioStore {
 
     func createStarterSession() {
         guard confirmDiscardUnsavedChangesIfNeeded(actionName: "loading the demo session") else { return }
-        _ = au_project_new(48000.0)
+        guard au_project_new(48000.0) else {
+            reportLastErrorIf(false)
+            return
+        }
         resetWorkspaceUIState()
         _ = au_project_set_tempo(120.0)
 
@@ -869,17 +908,16 @@ final class StudioStore {
     func selectOnlyWaveTrack(_ id: Int64) {
         // Never select a Label track as the active WaveTrack (avoids deselecting all wave tracks in C++!)
         guard let target = snapshot.tracks.first(where: { $0.id == id && $0.isWave }) else { return }
-        for tr in snapshot.tracks where tr.isWave {
-            _ = au_track_set_selected(tr.id, tr.id == id)
+        for i in snapshot.tracks.indices where snapshot.tracks[i].isWave {
+            let trackId = snapshot.tracks[i].id
+            let selected = trackId == id
+            if snapshot.tracks[i].selected != selected && au_track_set_selected(trackId, selected) {
+                snapshot.tracks[i].selected = selected
+            }
         }
         selectedTrackId = id
         if let clips = target.clips, !clips.contains(where: { $0.id == selectedClipId }) {
             selectedClipId = clips.first?.id
-        }
-        for i in snapshot.tracks.indices {
-            if snapshot.tracks[i].isWave {
-                snapshot.tracks[i].selected = (snapshot.tracks[i].id == id)
-            }
         }
     }
 
@@ -890,7 +928,7 @@ final class StudioStore {
         } else {
             dur = snapshot.duration
         }
-        guard dur > 0.001 else { return }
+        guard dur > 0 else { return }
         setSelection(t0: 0.0, t1: dur)
         statusMessage = "Selected all (\(formatTime(dur)))"
     }
@@ -1187,14 +1225,29 @@ final class StudioStore {
     }
 
     func openProjectPanel() {
-        guard confirmDiscardUnsavedChangesIfNeeded(actionName: "opening another project") else { return }
         let panel = NSOpenPanel()
         panel.title = "Open Audacity Project"
-        panel.allowedContentTypes = [UTType(filenameExtension: "aup3") ?? .data, UTType(filenameExtension: "aup4") ?? .data]
+        panel.allowedContentTypes = ["aup3", "aup4", "aup3unsaved", "aup4unsaved"].compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
-            let ok = url.path.withCString { au_project_open($0) }
-            reportLastErrorIf(ok, successMsg: "Opened \(url.lastPathComponent)")
+            let versions = url.path.withCString { au_project_recovery_options($0) }
+            var recover = true
+            if versions > 0 {
+                let alert = NSAlert()
+                alert.messageText = "Recover unsaved changes in \(url.lastPathComponent)?"
+                alert.informativeText = "Studio will open a separate copy and leave the original intact. Save the copy under a new name to keep it."
+                alert.addButton(withTitle: "Recover Copy")
+                if versions == 2 { alert.addButton(withTitle: "Open Last Saved Copy") }
+                alert.addButton(withTitle: "Cancel")
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: break
+                case .alertSecondButtonReturn where versions == 2: recover = false
+                default: return
+                }
+            }
+            guard confirmDiscardUnsavedChangesIfNeeded(actionName: "opening another project") else { return }
+            let ok = url.path.withCString { au_project_open_version($0, recover) }
+            reportLastErrorIf(ok, successMsg: versions > 0 ? "Opened a copy of \(url.lastPathComponent)" : "Opened \(url.lastPathComponent)")
             if ok {
                 resetWorkspaceUIState()
                 refreshSnapshot(invalidateWaveforms: true)
@@ -1203,12 +1256,13 @@ final class StudioStore {
         }
     }
 
-    func saveProject(saveAs: Bool = false) {
+    @discardableResult
+    func saveProject(saveAs: Bool = false) -> Bool {
         if !saveAs && !snapshot.path.isEmpty {
             let ok = au_project_save()
             reportLastErrorIf(ok, successMsg: "Saved project")
-            refreshSnapshot()
-            return
+            refreshSnapshot(invalidateWaveforms: telemetry.recording)
+            return ok
         }
         let panel = NSSavePanel()
         panel.title = "Save Audacity Project"
@@ -1218,8 +1272,10 @@ final class StudioStore {
         if panel.runModal() == .OK, let url = panel.url {
             let ok = url.path.withCString { au_project_save_as($0) }
             reportLastErrorIf(ok, successMsg: "Saved \(url.lastPathComponent)")
-            refreshSnapshot()
+            refreshSnapshot(invalidateWaveforms: telemetry.recording)
+            return ok
         }
+        return false
     }
 
     func importAudioPanel(targetTrackId: Int64 = -1, insertTime: Double = 0.0) {
@@ -1236,13 +1292,14 @@ final class StudioStore {
 
     func importAudioURL(_ url: URL, targetTrackId: Int64 = -1, insertTime: Double = 0.0) {
         let wasEmpty = snapshot.tracks.isEmpty
+        let ok = url.path.withCString { au_import_file($0, targetTrackId, insertTime) }
+        reportLastErrorIf(ok, successMsg: "Imported \(url.lastPathComponent)")
+        guard ok else { return }
         if !mediaPool.contains(where: { $0.url == url }) {
             mediaPool.append(MediaPoolItem(url: url))
         }
-        let ok = url.path.withCString { au_import_file($0, targetTrackId, insertTime) }
-        reportLastErrorIf(ok, successMsg: "Imported \(url.lastPathComponent)")
         refreshSnapshot(invalidateWaveforms: true)
-        if ok && wasEmpty {
+        if wasEmpty {
             fitSessionToViewport()
         }
     }
@@ -1314,10 +1371,26 @@ final class StudioStore {
         refreshSnapshot()
     }
 
-    func markSnapshotDirty() {
-        if !snapshot.dirty {
-            snapshot.dirty = true
-            NSApp.mainWindow?.isDocumentEdited = true
+    // A fader drag may deliver many values for one undo step. Only fetch the
+    // descriptions when history actually moves, without rebuilding all clips.
+    func refreshHistory() {
+        var status = AUHistorySnapshot()
+        guard au_history_poll_fast(&status) else { return }
+        if status.current != snapshot.historyIndex || status.count != snapshot.history.count {
+            struct History: Decodable {
+                let current: Int
+                let states: [HistoryItemModel]
+            }
+            if let history: History = fetchJSON(au_history_list_json()) {
+                snapshot.historyIndex = history.current
+                snapshot.history = history.states
+            }
+        }
+        if status.can_undo != snapshot.canUndo { snapshot.canUndo = status.can_undo }
+        if status.can_redo != snapshot.canRedo { snapshot.canRedo = status.can_redo }
+        if status.dirty != snapshot.dirty {
+            snapshot.dirty = status.dirty
+            NSApp?.mainWindow?.isDocumentEdited = status.dirty
         }
     }
 
@@ -1326,7 +1399,7 @@ final class StudioStore {
             if let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) {
                 snapshot.tracks[idx].gainDb = gainDb
             }
-            markSnapshotDirty()
+            refreshHistory()
         }
     }
 
@@ -1335,7 +1408,7 @@ final class StudioStore {
             if let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) {
                 snapshot.tracks[idx].pan = pan
             }
-            markSnapshotDirty()
+            refreshHistory()
         }
     }
 
@@ -1344,7 +1417,7 @@ final class StudioStore {
         let next = !(snapshot.tracks[idx].mute ?? false)
         if au_track_set_mute(id, next) {
             snapshot.tracks[idx].mute = next
-            markSnapshotDirty()
+            refreshHistory()
         }
     }
 
@@ -1353,14 +1426,14 @@ final class StudioStore {
         let next = !(snapshot.tracks[idx].solo ?? false)
         if au_track_set_solo(id, next) {
             snapshot.tracks[idx].solo = next
-            markSnapshotDirty()
+            refreshHistory()
         }
     }
 
     func setMasterGainDb(_ db: Float) {
         if au_master_set_gain_db(db) {
             snapshot.masterGainDb = db
-            markSnapshotDirty()
+            refreshHistory()
         }
     }
 
@@ -1383,6 +1456,7 @@ final class StudioStore {
         let id = au_track_mix_and_render(replaceOriginals, false)
         reportLastErrorIf(id >= 0, successMsg: replaceOriginals ? "Mixed & Rendered" : "Mixed to New Track")
         refreshSnapshot(invalidateWaveforms: true)
+        if id >= 0 { selectOnlyWaveTrack(id) }
     }
 
     // MARK: - Clip & Multitrack Tool Actions
@@ -1420,9 +1494,10 @@ final class StudioStore {
         refreshSnapshot(invalidateWaveforms: true)
     }
 
-    func joinClips(trackId: Int64) {
+    func joinClips(trackId: Int64, entireTrack: Bool = false) {
         let sel = snapshot.selection
-        let ok = au_clip_join(trackId, sel.hasTimeRange ? sel.t0 : 0, sel.hasTimeRange ? sel.t1 : 0)
+        let useRange = !entireTrack && sel.hasTimeRange
+        let ok = au_clip_join(trackId, useRange ? sel.t0 : 0, useRange ? sel.t1 : 0)
         reportLastErrorIf(ok, successMsg: "Joined clips")
         refreshSnapshot(invalidateWaveforms: true)
     }
@@ -1433,8 +1508,13 @@ final class StudioStore {
     }
 
     func duplicateClip(trackId: Int64, clipId: Int64) {
-        reportLastErrorIf(au_clip_duplicate(trackId, clipId, -1) >= 0, successMsg: "Duplicated Clip")
+        let copy = au_clip_duplicate(trackId, clipId, -1)
+        reportLastErrorIf(copy >= 0, successMsg: "Duplicated Clip")
         refreshSnapshot(invalidateWaveforms: true)
+        if copy >= 0 {
+            selectOnlyWaveTrack(trackId)
+            selectedClipId = copy
+        }
     }
 
     func setClipStretch(trackId: Int64, clipId: Int64, ratio: Double) {
@@ -1590,10 +1670,40 @@ final class StudioStore {
         refreshSnapshot(invalidateWaveforms: true)
     }
 
+    func metadataTags() -> [String: String]? {
+        fetchJSON(au_tags_get_json())
+    }
+
+    func saveMetadata(_ tags: [String: String]) -> Bool {
+        guard let data = try? JSONEncoder().encode(tags) else {
+            errorMessage = "Could not encode metadata."
+            return false
+        }
+        let ok = au_tags_set_json(String(decoding: data, as: UTF8.self))
+        reportLastErrorIf(ok, successMsg: "Updated Metadata Tags")
+        if ok { refreshHistory() }
+        return ok
+    }
+
     // MARK: - Effects, Realtime Effects Rack, Noise Reduction & Nyquist
 
     func openEffectEditor(_ pluginId: String, trackId: Int64? = nil, slotIndex: Int? = nil) {
         activeSheet = .effect(ActiveEffectSheet(pluginId: pluginId, trackId: trackId, slotIndex: slotIndex))
+    }
+
+    func runMacroSteps(_ steps: String, batchFile: String?) -> [String] {
+        struct Result: Decodable { let log: [String] }
+        let files: String?
+        if let path = batchFile {
+            guard !path.isEmpty, let data = try? JSONEncoder().encode([path]) else {
+                return ["FAILED: Invalid batch file path."]
+            }
+            files = String(decoding: data, as: UTF8.self)
+        } else {
+            files = nil
+        }
+        let result: Result? = fetchJSON(au_macro_run_json(steps, files))
+        return result?.log ?? ["FAILED: Could not read macro results."]
     }
 
     func applyEffect(pluginId: String, paramsJson: String? = nil) -> Bool {
@@ -1711,40 +1821,42 @@ final class StudioStore {
         return pluginId.withCString { fetchJSON(au_effect_get_params_json($0)) } ?? EffectParamsResponse()
     }
 
-    func setEffectParams(pluginId: String, paramsJson: String, trackId: Int64? = nil, slotIndex: Int? = nil) {
+    @discardableResult
+    func setEffectParams(pluginId: String, paramsJson: String, trackId: Int64? = nil, slotIndex: Int? = nil) -> Bool {
         if let tid = trackId, let si = slotIndex {
-            _ = paramsJson.withCString { au_rtfx_set_params_json(tid, Int32(si), $0) }
+            return paramsJson.withCString { au_rtfx_set_params_json(tid, Int32(si), $0) }
         } else {
-            _ = pluginId.withCString { pid in
+            return pluginId.withCString { pid in
                 paramsJson.withCString { au_effect_set_params_json(pid, $0) }
             }
         }
     }
 
-    func flushRealtimeParams(trackId: Int64, slotIndex: Int) {
-        if au_rtfx_flush_params(trackId, Int32(slotIndex)) {
-            markSnapshotDirty()
-        }
+    @discardableResult
+    func flushRealtimeParams(trackId: Int64, slotIndex: Int) -> Bool {
+        guard au_rtfx_flush_params(trackId, Int32(slotIndex)) else { return false }
+        refreshHistory()
+        return true
     }
 
-    func loadEffectPreset(pluginId: String, preset: String, trackId: Int64? = nil, slotIndex: Int? = nil) {
+    func loadEffectPreset(pluginId: String, preset: String, trackId: Int64? = nil, slotIndex: Int? = nil) -> Bool {
         if let tid = trackId, let si = slotIndex {
-            if preset.withCString({ au_rtfx_load_preset(tid, Int32(si), $0) }) {
-                rackParamsGeneration &+= 1
-                markSnapshotDirty()
-            }
+            guard preset.withCString({ au_rtfx_load_preset(tid, Int32(si), $0) }) else { return false }
+            rackParamsGeneration &+= 1
+            refreshHistory()
+            return true
         } else {
-            _ = pluginId.withCString { pid in
+            return pluginId.withCString { pid in
                 preset.withCString { au_effect_load_preset(pid, $0) }
             }
         }
     }
 
-    func saveEffectPreset(pluginId: String, preset: String, trackId: Int64? = nil, slotIndex: Int? = nil) {
+    func saveEffectPreset(pluginId: String, preset: String, trackId: Int64? = nil, slotIndex: Int? = nil) -> Bool {
         if let tid = trackId, let si = slotIndex {
-            _ = preset.withCString { au_rtfx_save_preset(tid, Int32(si), $0) }
+            return preset.withCString { au_rtfx_save_preset(tid, Int32(si), $0) }
         } else {
-            _ = pluginId.withCString { pid in
+            return pluginId.withCString { pid in
                 preset.withCString { au_effect_save_preset(pid, $0) }
             }
         }
@@ -1770,6 +1882,10 @@ final class StudioStore {
 
     func resetLiveLoudness() {
         au_loudness_reset()
+        clearLoudnessDisplay()
+    }
+
+    private func clearLoudnessDisplay() {
         telemetry.lufsMomentary = -70
         telemetry.lufsShortTerm = -70
         telemetry.lufsIntegrated = -70
@@ -1778,6 +1894,7 @@ final class StudioStore {
         telemetry.truePeakR = -120
         telemetry.truePeakMax = -120
         telemetry.lufsHasSignal = false
+        telemetry.lufsIncomplete = false
     }
 
     func analyzeLoudness(useSelection: Bool = true, selectedTracksOnly: Bool = false) -> LoudnessAnalysisResult? {
@@ -1802,7 +1919,7 @@ final class StudioStore {
         let t0 = (useSelection && sel.hasTimeRange) ? sel.t0 : 0.0
         let t1 = (useSelection && sel.hasTimeRange) ? sel.t1 : 0.0
         let ok = au_loudness_normalize_target(t0, t1, targetLufs, maxTruePeakDbtp, selectedTracksOnly)
-        reportLastErrorIf(ok, successMsg: String(format: "Normalized to %.1f LUFS (ceiling %.1f dBTP)", targetLufs, maxTruePeakDbtp))
+        reportLastErrorIf(ok, successMsg: String(format: "Applied loudness normalization (target %.1f LUFS, ceiling %.1f dBTP)", targetLufs, maxTruePeakDbtp))
         if ok {
             recordProvenance(
                 actor: "loudness-engine",
@@ -2047,7 +2164,7 @@ final class StudioStore {
             height: height,
             fftSize: spectrogramFftSize,
             scaleMode: spectrogramScaleMode,
-            sampleRate: snapshot.sampleRate,
+            sampleRate: snapshot.tracks.first(where: { $0.id == trackId })?.sampleRate ?? snapshot.sampleRate,
             generation: waveformCacheGeneration
         )
     }

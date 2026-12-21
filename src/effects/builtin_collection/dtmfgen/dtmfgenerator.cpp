@@ -71,53 +71,17 @@ bool DtmfGenerator::Instance::ProcessInitialize(
     mSampleRate = sampleRate;
 
     auto& dtmfSettings = GetSettings(settings);
-    if (dtmfSettings.dtmfNTones == 0) { // Bail if no DTFM sequence.
+    // EffectBase quantizes the selection after parameters are loaded.
+    // Recalculate for this run, including preset-free and repeated uses.
+    dtmfSettings.Recalculate(settings);
+    if (!dtmfSettings.isApplyAllowed()) {
         return false;
     }
 
-    double duration = settings.extra.GetDuration();
-
-    // all dtmf sequence durations in samples from seconds
-    // MJS: Note that mDuration is in seconds but will have been quantised to the
-    // units of the TTC. If this was 'samples' and the project rate was lower
-    // than the track rate, extra samples may get created as mDuration may now be
-    // > mT1 - mT0; However we are making our best efforts at creating what was
-    // asked for.
-
-    auto nT0 = (sampleCount)floor(mT0 * mSampleRate + 0.5);
-    auto nT1 = (sampleCount)floor((mT0 + duration) * mSampleRate + 0.5);
-    numSamplesSequence
-        =nT1 - nT0; // needs to be exact number of samples selected
-
-    // make under-estimates if anything, and then redistribute the few remaining
-    // samples
-    numSamplesTone = sampleCount(floor(dtmfSettings.dtmfTone * mSampleRate));
-    numSamplesSilence
-        =sampleCount(floor(dtmfSettings.dtmfSilence * mSampleRate));
-
-    // recalculate the sum, and spread the difference - due to approximations.
-    // Since diff should be in the order of "some" samples, a division (resulting
-    // in zero) is not sufficient, so we add the additional remaining samples in
-    // each tone/silence block, at least until available.
-    diff = numSamplesSequence - (dtmfSettings.dtmfNTones * numSamplesTone)
-           - (dtmfSettings.dtmfNTones - 1) * numSamplesSilence;
-    while (diff > 2 * dtmfSettings.dtmfNTones - 1)
-    { // more than one per thingToBeGenerated
-      // in this case, both numSamplesTone and numSamplesSilence would change,
-      // so it makes sense
-      //  to recalculate diff here, otherwise just keep the value we already
-      //  have
-
-        // should always be the case that dtmfNTones>1, as if 0, we don't even
-        // start processing, and with 1 there is no difference to spread (no
-        // silence slot)...
-        wxASSERT(dtmfSettings.dtmfNTones > 1);
-        numSamplesTone += (diff / (dtmfSettings.dtmfNTones));
-        numSamplesSilence += (diff / (dtmfSettings.dtmfNTones - 1));
-        diff = numSamplesSequence - (dtmfSettings.dtmfNTones * numSamplesTone)
-               - (dtmfSettings.dtmfNTones - 1) * numSamplesSilence;
-    }
-    wxASSERT(diff >= 0); // should never be negative
+    // Match PerTrackEffect's generator length. Rounding absolute boundaries
+    // avoids dropping or inventing samples when a tone or pause is very short.
+    numSamplesSequence = sampleCount{ settings.extra.GetDuration() * sampleRate + 0.5 };
+    numGenerated = 0;
 
     curSeqPos = -1; // pointer to string in dtmfSequence
     isTone = false;
@@ -134,43 +98,30 @@ size_t DtmfGenerator::Instance::ProcessBlock(
     float* buffer = outbuf[0];
     decltype(size) processed = 0;
 
-    // for the whole dtmf sequence, we will be generating either tone or silence
-    // according to a bool value, and this might be done in small chunks of size
-    // 'block', as a single tone might sometimes be larger than the block
-    // tone and silence generally have different duration, thus two generation
-    // blocks
-    //
-    // Note: to overcome a 'clicking' noise introduced by the abrupt transition
-    // from/to silence, I added a fade in/out of 1/250th of a second (4ms). This
-    // can still be tweaked but gives excellent results at 44.1kHz: I haven't
-    // tried other freqs. A problem might be if the tone duration is very short
-    // (<10ms)... (?)
-    //
-    // One more problem is to deal with the approximations done when calculating
-    // the duration of both tone and silence: in some cases the final sum might
-    // not be same as the initial duration. So, to overcome this, we had a
-    // redistribution block up, and now we will spread the remaining samples in
-    // every bin in order to achieve the full duration: test case was to generate
-    // an 11 tone DTMF sequence, in 4 seconds, and with DutyCycle=75%: after
-    // generation you ended up with 3.999s or in other units: 3 seconds and 44097
-    // samples.
-    //
-    while (size)
-    {
+    const auto slot = dtmfSettings.dtmfTone + dtmfSettings.dtmfSilence;
+    while (size) {
         if (numRemaining == 0) {
             isTone = !isTone;
-
             if (isTone) {
-                curSeqPos++;
-                numRemaining = numSamplesTone;
+                ++curSeqPos;
+                if (static_cast<size_t>(curSeqPos) >= dtmfSettings.dtmfNTones) {
+                    break;
+                }
                 curTonePos = 0;
-            } else {
-                numRemaining = numSamplesSilence;
             }
 
-            // the statement takes care of extracting one sample from the diff bin
-            // and adding it into the current block until depletion
-            numRemaining += (diff-- > 0 ? 1 : 0);
+            const double end = curSeqPos * slot + (isTone ? dtmfSettings.dtmfTone : slot);
+            const auto boundary = isTone && static_cast<size_t>(curSeqPos + 1) == dtmfSettings.dtmfNTones
+                                  ? numSamplesSequence
+                                  : sampleCount{ end * mSampleRate + 0.5 };
+            numRemaining = boundary - numGenerated;
+            if (numRemaining <= 0) {
+                numRemaining = 0;
+                continue;
+            }
+            if (isTone) {
+                numSamplesTone = numRemaining;
+            }
         }
 
         const auto len = limitSampleBufferSize(size, numRemaining);
@@ -187,6 +138,7 @@ size_t DtmfGenerator::Instance::ProcessBlock(
         }
 
         numRemaining -= len;
+        numGenerated += len;
 
         buffer += len;
         size -= len;
@@ -444,7 +396,5 @@ bool DtmfGenerator::MakeDtmfTone(
 
 std::shared_ptr<EffectInstance> DtmfGenerator::MakeInstance() const
 {
-    // TODO: don't use Effect::mT0 and Effect::mSampleRate, but use an
-    // EffectContext (that class is not yet defined)
-    return std::make_shared<Instance>(*this, mT0);
+    return std::make_shared<Instance>(*this);
 }

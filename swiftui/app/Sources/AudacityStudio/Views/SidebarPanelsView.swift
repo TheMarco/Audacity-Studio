@@ -93,7 +93,7 @@ struct SidebarPanelsView: View {
                             Image(systemName: "waveform.badge.plus")
                                 .font(.system(size: 24, weight: .light))
                                 .foregroundStyle(StudioTheme.textMuted)
-                            Text("Drop WAV, FLAC, MP3, AIFF, M4A, OGG or Opus files onto the timeline")
+                            Text("Drop audio files onto the timeline, including WAV, FLAC, MP3, AIFF, OGG and Opus")
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(StudioTheme.textSecondary)
                                 .multilineTextAlignment(.center)

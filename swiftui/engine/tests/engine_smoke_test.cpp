@@ -1,4 +1,5 @@
 #include "audacity_engine.h"
+#include "test_workspace.h"
 
 #include <rapidjson/document.h>
 #include <chrono>
@@ -6,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <string>
@@ -63,6 +65,7 @@ static AUTransportSnapshot waitForPlayheadAdvance(double basePlayhead, int maxWa
 #endif
 
 int main(int argc, char** argv) {
+    TestWorkspace workspace;
     const char* resDir = (argc > 1) ? argv[1] : AU4_DEFAULT_SHARE_DIR;
     std::cout << "[TEST] Initializing AudacityEngine with resources: " << resDir << std::endl;
     CHECK(au_engine_abi_version() == 1);
@@ -73,6 +76,16 @@ int main(int argc, char** argv) {
     bool hasOutputs = devs["outputs"].Size() > 0;
     std::cout << "[TEST] Audio Outputs: " << devs["outputs"].Size()
               << ", Inputs: " << devs["inputs"].Size() << std::endl;
+    if (devs["inputs"].Empty()) {
+        CHECK(!au_transport_record(0.0, false, true, 1));
+        CHECK(!au_transport_start_monitoring());
+        auto afterFailure = parseAndFree(au_state_snapshot_json());
+        CHECK(afterFailure["tracks"].Empty());
+        CHECK(!afterFailure["dirty"].GetBool());
+        CHECK(!afterFailure["canUndo"].GetBool());
+        std::cout << "[TEST] Missing input leaves the project unchanged" << std::endl;
+    }
+    if (!hasOutputs) std::cout << "[SKIP] Live playback needs an output device" << std::endl;
 
     auto fxList = parseAndFree(au_effects_list_json());
     std::map<std::string, int> byFamily;
@@ -84,6 +97,13 @@ int main(int argc, char** argv) {
     // 2. Export formats
     auto fmts = parseAndFree(au_export_formats_json());
     CHECK(fmts.Size() >= 5);
+    const bool withoutFFmpeg = argc > 2 && std::string(argv[2]) == "--without-ffmpeg";
+    if (withoutFFmpeg) {
+        for (const auto& f : fmts.GetArray()) {
+            const std::string id = f["formatId"].GetString();
+            CHECK(id != "FFMPEG" && id != "M4A" && id != "WMA" && id != "AC3" && id != "AMRNB");
+        }
+    }
 
     // 3. Create Multitrack tracks & generate real audio
     int64_t t1 = au_track_add_wave("Lead Synth", 2, 48000.0);
@@ -171,10 +191,14 @@ int main(int argc, char** argv) {
     CHECK(au_project_new(48000.0));
     int64_t mTrack = au_track_add_wave("Calibration Sine", 2, 48000.0);
     CHECK(au_effect_apply_targeted("builtin:Tone", mTrack, 0.0, 3.0, -1.0, -1.0, "{\"Frequency\":1000.0,\"Amplitude\":0.5}"));
-    std::string wav0 = "/tmp/au_master_0db.wav";
-    std::string wav6 = "/tmp/au_master_m6db.wav";
-    std::remove(wav0.c_str());
-    std::remove(wav6.c_str());
+    std::string wav0 = (workspace.dir / "au_master_0db.wav").string();
+    std::string wav6 = (workspace.dir / "au_master_m6db.wav").string();
+    if (withoutFFmpeg) {
+        const auto file = workspace.dir / "unavailable.m4a";
+        CHECK(!au_export_audio(file.c_str(), "M4A", 48000, 2, false, 0, 0, nullptr));
+        CHECK(std::string(au_engine_last_error()).find("FFmpeg") != std::string::npos);
+        CHECK(!std::filesystem::exists(file));
+    }
     CHECK(au_master_set_gain_db(0.0f));
     CHECK(au_export_audio(wav0.c_str(), "WAV", 48000.0, 2, false, 0.0, 0.0, nullptr));
     CHECK(au_master_set_gain_db(-6.0f));
@@ -192,16 +216,37 @@ int main(int argc, char** argv) {
     std::cout << "[TEST] P0.4 Master Bus -6dB export parity PASSED (peak=" << impPeak[1] << " vs expected 0.251)" << std::endl;
 
     // 9. P0.9 Test: Failed project open AND batch macro execution NEVER destroy active project!
-    CHECK(!au_project_open("/tmp/definitely_does_not_exist_12345.aup3"));
+    CHECK(!au_project_open((workspace.dir / "missing.aup3").c_str()));
+    CHECK(au_master_set_gain_db(-6.0f));
+    CHECK(au_transport_set_speed(1.2));
+    CHECK(au_transport_set_loop(true, 0.1, 0.7));
+    CHECK(au_edit_copy(0.0, 0.1));
     auto snapSurvive1 = parseAndFree(au_state_snapshot_json());
     CHECK(snapSurvive1["tracks"].Size() == 2);
 
     std::string batchFilesJson = "[\"" + wav0 + "\"]";
-    auto macroOut = parseAndFree(au_macro_run_json("[{\"command\":\"builtin:Invert\"}]", batchFilesJson.c_str()));
+    const char* invert = R"([{"command":"builtin:Invert"}])";
+    for (const char* malformed : {"", "broken", "[]", "[1]", "{}", R"([""])"})
+        CHECK(!parseAndFree(au_macro_run_json(invert, malformed))["ok"].GetBool());
+    CHECK(!parseAndFree(au_macro_run_json(R"([{"command":"builtin:Invert"},{"command":"unknown"}])", nullptr))["ok"].GetBool());
+    const auto previous = workspace.dir / "au_master_0db_processed.wav";
+    const auto processed = workspace.dir / "au_master_0db_processed_2.wav";
+    std::ofstream(previous) << "keep";
+    auto macroOut = parseAndFree(au_macro_run_json(
+        R"([{"command":"builtin:Invert"},{"command":"ExportWAV"}])", batchFilesJson.c_str()));
     CHECK(macroOut["ok"].GetBool());
+    CHECK(std::filesystem::file_size(previous) == 4 && std::filesystem::file_size(processed) > 1000);
     auto snapSurvive2 = parseAndFree(au_state_snapshot_json());
+    CHECK(snapSurvive2["historyIndex"].GetInt() == snapSurvive1["historyIndex"].GetInt());
     CHECK(snapSurvive2["tracks"].Size() == 2);
     CHECK(snapSurvive2["canUndo"].GetBool());
+    CHECK(std::abs(au_master_get_gain_db() + 6) < 0.001);
+    AUTransportSnapshot batchTransport{};
+    CHECK(au_transport_poll_fast(&batchTransport));
+    CHECK(batchTransport.loop_enabled && std::abs(batchTransport.loop_end - 0.7) < 0.001);
+    CHECK(std::abs(batchTransport.speed - 1.2) < 0.001);
+    CHECK(au_edit_paste(3.0));
+    CHECK(au_history_undo());
     std::cout << "[TEST] P0.9 Failed open & batch macro session isolation PASSED" << std::endl;
 
     // 10. Multi-hop Stereo Combined-Power Spectrogram (channel == -1)
@@ -344,9 +389,15 @@ int main(int argc, char** argv) {
         // Non-stacking fades: applying fade-in twice with different durations leaves clean curve
         CHECK(au_envelope_clear(sTrack, cA));
         CHECK(au_clip_apply_fade_in(sTrack, cA, 0.4, 0));
+        auto firstFade = parseAndFree(au_state_snapshot_json());
         CHECK(au_clip_apply_fade_in(sTrack, cA, 0.7, 0));
         auto spFade = parseAndFree(au_state_snapshot_json());
-        CHECK(spFade["tracks"][0]["clips"][0]["envelope"].Size() <= 3);
+        CHECK(spFade["tracks"][0]["clips"][0]["envelope"].Size()
+            == firstFade["tracks"][0]["clips"][0]["envelope"].Size());
+        const double fadeStart = spFade["tracks"][0]["clips"][0]["start"].GetDouble();
+        float curve[9]{};
+        CHECK(au_envelope_sample_curve(sTrack, cA, fadeStart, fadeStart + 0.7, curve, 9));
+        for (int i = 0; i <= 8; ++i) CHECK(std::abs(curve[i] - i / 8.0) < 0.002);
 
         // Timeline-preserving crossfade across split at 2.0s keeps exact 4.0s duration!
         int64_t cfTrack = au_track_add_wave("Crossfade Track", 2, 48000.0);
@@ -445,8 +496,7 @@ int main(int argc, char** argv) {
         CHECK(au_label_add(lblTrack, 0.0, 1.0, "Chorus") >= 0);
         CHECK(au_label_add(lblTrack, 1.5, 2.5, "Chorus") >= 0); // Duplicate name!
 
-        std::filesystem::path expDir = "/tmp/au_ux_export_labels_test";
-        std::filesystem::remove_all(expDir);
+        std::filesystem::path expDir = workspace.dir / "labels";
         std::filesystem::create_directories(expDir);
         CHECK(au_export_multiple_by_labels(expDir.c_str(), "WAV", 48000.0, nullptr));
 
@@ -462,7 +512,6 @@ int main(int argc, char** argv) {
         float reimpPeak[3]{};
         CHECK(au_waveform_get_track_peaks(reimpTid, 0, 0.1, 0.9, 1, reimpPeak));
         CHECK(reimpPeak[1] > 0.35f);
-        std::filesystem::remove_all(expDir);
         std::cout << "[TEST] UX Parity: Export Multiple by Labels dedup (Chorus.wav & Chorus_2.wav) + unselected track mix PASSED" << std::endl;
     }
 
@@ -583,8 +632,6 @@ int main(int argc, char** argv) {
         CHECK(au_transport_stop());
     }
 
-    std::remove(wav0.c_str());
-    std::remove(wav6.c_str());
     std::cout << "[TEST] ALL AUDACITY STUDIO ACCEPTANCE TESTS PASSED!" << std::endl;
     au_engine_shutdown();
     return 0;

@@ -1,7 +1,12 @@
 #include "engine_internal.h"
 
 #include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
 #include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
+#include <sqlite3.h>
 
 // Required static registration for SQLite sample blocks (mirrors au3wrap/internal/au3project.cpp)
 #include "au3-project-file-io/SqliteSampleBlock.cpp"
@@ -30,10 +35,13 @@
 #include "au3-project-rate/ProjectRate.h"
 #include "au3-realtime-effects/RealtimeEffectList.h"
 #include "au3-realtime-effects/RealtimeEffectState.h"
+#include "au3-realtime-effects/SavedMasterEffectList.h"
 #include "au3-stretching-sequence/TempoChange.h"
 #include "au3-tags/Tags.h"
 #include "au3-time-frequency-selection/ViewInfo.h"
+#include "au3-utility/MemoryX.h"
 #include "au3-wave-track/WaveTrack.h"
+#include "au3-wave-track/WaveTrackUtilities.h"
 
 #include "mod-ffmpeg/FFmpeg.h"
 #include "RegisterExportPlugins.h"
@@ -43,7 +51,12 @@
 #include <wx/log.h>
 #include <wx/textfile.h>
 
+#include <cerrno>
+#include <charconv>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <thread>
 #include <sys/stat.h>
@@ -96,10 +109,13 @@ void EngineState::pushUndo(const std::string& description, const std::string& sh
         TranslatableString::untranslatable(description.c_str()),
         TranslatableString::untranslatable(shortDesc.c_str())
     );
+    resetRecoveryTimer();
 }
 
 void EngineState::markDirty() {
     if (!project) return;
+    auto& undo = UndoManager::Get(*project);
+    if (!undo.UnsavedChanges()) undo.MarkUnsaved();
     ProjectHistory::Get(*project).SetDirty(true);
 }
 
@@ -120,6 +136,7 @@ void EngineState::collapseSelectionAt(double t) {
 
 void EngineState::syncSelectionFromViewInfo() {
     if (!project) return;
+    syncMasterGain();
     const auto& vi = ViewInfo::Get(*project);
     double t0 = std::max(0.0, vi.selectedRegion.t0());
     double t1 = std::max(t0, vi.selectedRegion.t1());
@@ -189,7 +206,7 @@ void EngineBasicUI::DoShowErrorDialog(const BasicUI::WindowPlacement&, const Tra
 BasicUI::MessageBoxResult EngineBasicUI::DoMessageBox(const TranslatableString& message, BasicUI::MessageBoxOptions options) {
     std::string text = message.translated().toStdString();
     if (!text.empty()) {
-        appendNyquistMessage(text);
+        appendEffectMessage(text);
     }
     if (options.buttonStyle == BasicUI::Button::YesNo) {
         return options.yesOrOkDefaultButton ? BasicUI::MessageBoxResult::Yes : BasicUI::MessageBoxResult::No;
@@ -379,7 +396,12 @@ bool EngineSettings::Read(const wxString& key, double* value) const {
     std::lock_guard<std::mutex> lock(m_mutex);
     auto it = m_entries.find(fullKey(key));
     if (it == m_entries.end()) return false;
-    try { *value = std::stod(it->second); return true; } catch (...) { return false; }
+    double result{};
+    std::istringstream input(it->second);
+    input.imbue(std::locale::classic());
+    if (!(input >> result) || !input.eof() || !std::isfinite(result)) return false;
+    *value = result;
+    return true;
 }
 
 bool EngineSettings::Read(const wxString& key, wxString* value) const {
@@ -410,11 +432,16 @@ bool EngineSettings::Write(const wxString& key, long long value) {
     m_entries[fullKey(key)] = std::to_string(value);
     return true;
 }
+static std::string preferenceNumber(double value) {
+    char text[64];
+    auto [end, error] = std::to_chars(text, text + sizeof(text), value);
+    return std::string(text, end);
+}
+
 bool EngineSettings::Write(const wxString& key, double value) {
+    if (!std::isfinite(value)) return false;
     std::lock_guard<std::mutex> lock(m_mutex);
-    std::ostringstream oss;
-    oss << value;
-    m_entries[fullKey(key)] = oss.str();
+    m_entries[fullKey(key)] = preferenceNumber(value);
     return true;
 }
 bool EngineSettings::Write(const wxString& key, const wxString& value) {
@@ -433,12 +460,11 @@ void EngineSettings::DoEndGroup() noexcept {
     if (!m_groupStack.empty()) m_groupStack.pop_back();
 }
 
-std::string EngineSettings::exportAllJson() const {
-    std::lock_guard<std::mutex> lock(m_mutex);
+static std::string serializePreferences(const std::map<std::string, std::string>& entries) {
     rapidjson::Document doc;
     doc.SetObject();
     auto& alloc = doc.GetAllocator();
-    for (const auto& [k, v] : m_entries) {
+    for (const auto& [k, v] : entries) {
         doc.AddMember(jsonStr(k, alloc), jsonStr(v, alloc), alloc);
     }
     rapidjson::StringBuffer sb;
@@ -447,34 +473,52 @@ std::string EngineSettings::exportAllJson() const {
     return std::string(sb.GetString(), sb.GetSize());
 }
 
-bool EngineSettings::importJson(const std::string& json) {
+std::string EngineSettings::exportAllJson() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return serializePreferences(m_entries);
+}
+
+bool EngineSettings::importJson(const std::string& json, bool persist) {
     if (json.empty()) return false;
     rapidjson::Document doc;
-    doc.Parse(json.c_str());
+    doc.Parse<rapidjson::kParseValidateEncodingFlag | rapidjson::kParseFullPrecisionFlag>(json.c_str());
     if (doc.HasParseError() || !doc.IsObject()) return false;
+    return applyEntries(doc, persist);
+}
+
+bool EngineSettings::applyEntries(const rapidjson::Value& doc, bool persist) {
     std::lock_guard<std::mutex> lock(m_mutex);
+    auto next = m_entries;
     for (auto it = doc.MemberBegin(); it != doc.MemberEnd(); ++it) {
-        if (it->value.IsString()) {
-            m_entries[it->name.GetString()] = it->value.GetString();
-        } else if (it->value.IsBool()) {
-            m_entries[it->name.GetString()] = it->value.GetBool() ? "1" : "0";
-        } else if (it->value.IsNumber()) {
-            std::ostringstream oss;
-            oss << it->value.GetDouble();
-            m_entries[it->name.GetString()] = oss.str();
-        }
+        const std::string key(it->name.GetString());
+        const auto& value = it->value;
+        if (key.empty() || key.size() != it->name.GetStringLength()) return false;
+        if (value.IsString() && std::strlen(value.GetString()) == value.GetStringLength())
+            next[key] = value.GetString();
+        else if (value.IsBool()) next[key] = value.GetBool() ? "1" : "0";
+        else if (value.IsInt64()) next[key] = std::to_string(value.GetInt64());
+        else if (value.IsUint64()) next[key] = std::to_string(value.GetUint64());
+        else if (value.IsDouble() && std::isfinite(value.GetDouble()))
+            next[key] = preferenceNumber(value.GetDouble());
+        else return false;
     }
+    if (persist && !saveEntries(next)) return false;
+    m_entries.swap(next);
     return true;
+}
+
+bool EngineSettings::saveEntries(const std::map<std::string, std::string>& entries) const {
+    if (m_filePath.empty()) return true;
+    const auto json = serializePreferences(entries);
+    QSaveFile out(QString::fromStdString(m_filePath));
+    const auto size = static_cast<qint64>(json.size());
+    return out.open(QIODevice::WriteOnly) && out.write(json.data(), size) == size && out.commit();
 }
 
 bool EngineSettings::Flush() noexcept {
     try {
-        if (m_filePath.empty()) return true;
-        std::string json = exportAllJson();
-        std::ofstream out(m_filePath);
-        if (!out.is_open()) return false;
-        out << json;
-        return true;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return saveEntries(m_entries);
     } catch (...) {
         return false;
     }
@@ -484,17 +528,135 @@ bool EngineSettings::Flush() noexcept {
 // Project Helpers
 // ============================================================================
 
-void ensureProjectOpen(EngineState& state, double sampleRate) {
-    stopStreamAndReset(state);
-    if (state.project) {
-        UndoManager::Get(*state.project).ClearStates();
-        ProjectFileIO::Get(*state.project).CloseProject();
-        state.project.reset();
+static bool sameFile(const std::string& first, const std::string& second) {
+    struct stat a{}, b{};
+    return !first.empty() && !second.empty() && stat(first.c_str(), &a) == 0
+        && stat(second.c_str(), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+std::string uniqueExportPath(std::set<std::string>& usedLowerNames, const std::string& rawStem,
+                                    const std::string& dir, const std::string& ext) {
+    std::string safe = rawStem;
+    for (char& ch : safe) {
+        if (ch == '/' || ch == ':' || ch == '\\' || ch == '\0') ch = '_';
     }
-    state.project = AudacityProject::Create();
-    ProjectRate::Get(*state.project).SetRate(sampleRate > 0 ? sampleRate : 44100.0);
-    ProjectFileIO::Get(*state.project).OpenProject();
-    ProjectHistory::Get(*state.project).InitialState();
+    if (safe.empty() || safe == "." || safe == "..") safe = "Export";
+    auto toLower = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    std::string candidate = safe;
+    int suffix = 2;
+    for (;;) {
+        const auto path = dir + "/" + candidate + "." + ext;
+        const QFileInfo info(QString::fromStdString(path));
+        if (!info.exists() && !info.isSymLink() && usedLowerNames.insert(toLower(candidate)).second)
+            return path;
+        candidate = safe + "_" + std::to_string(suffix++);
+    }
+}
+
+static bool validExportDestination(const char* path) {
+    const auto& active = EngineState::get().currentProjectPath;
+    QFileInfo file(QString::fromUtf8(path));
+    if (file.fileName().isEmpty() || file.isSymLink() || (file.exists() && !file.isFile())
+        || sameFile(active, path) || (!active.empty() && (sameFile(active + "-wal", path)
+        || sameFile(active + "-shm", path) || sameFile(active + "-journal", path)))) {
+        EngineState::get().setError("Choose a regular output file outside the active project database.");
+        return false;
+    }
+    return true;
+}
+
+// Render beside the destination, preserving the extension used by codecs.
+// Only replace the original after the writer has finished and closed the file.
+template<typename Write>
+static bool writeExport(const char* path, Write write) {
+    if (!validExportDestination(path)) return false;
+    const QFileInfo destination(QString::fromUtf8(path));
+    QTemporaryDir staging(destination.absolutePath() + "/.audacity-export-XXXXXX");
+    if (!staging.isValid()) {
+        EngineState::get().setError("Cannot create temporary export file: " + staging.errorString().toStdString());
+        return false;
+    }
+    const auto staged = staging.filePath(destination.fileName()).toStdString();
+    try {
+        if (!write(utf8ToWx(staged))) return false;
+    } catch (const ExportException& e) {
+        EngineState::get().setError(wxToUtf8(e.What()));
+        return false;
+    } catch (const ExportErrorException& e) {
+        EngineState::get().setError(e.GetMessage().translated().toStdString());
+        return false;
+    } catch (const ExportDiskFullError&) {
+        EngineState::get().setError("Not enough disk space to export audio");
+        return false;
+    }
+    if (std::rename(staged.c_str(), path) != 0) {
+        EngineState::get().setError("Could not install exported file: " + std::string(std::strerror(errno)));
+        return false;
+    }
+    return true;
+}
+
+void EngineState::clearClipboard() {
+    clipboardTracks.clear();
+    clipboardDuration = 0;
+    if (clipboardProject) {
+        ProjectFileIO::Get(*clipboardProject).CloseProject();
+        clipboardProject.reset();
+    }
+}
+
+void EngineState::detachClipboard() {
+    if (clipboardProject || clipboardTracks.empty()) return;
+    // Plain track clones retain references to SQLite blocks in their source
+    // project. Copy once into a separate temporary DB before closing it,
+    // avoiding writes to any unrelated project the user opens next.
+    auto storage = AudacityProject::Create();
+    auto& io = ProjectFileIO::Get(*storage);
+    auto cleanup = finally([&] { if (storage) io.CloseProject(); });
+    if (!io.OpenProject()) throw std::runtime_error("Could not preserve audio clipboard");
+    auto& factory = WaveTrackFactory::Get(*storage);
+    std::vector<Track::Holder> detached;
+    for (const auto& holder : clipboardTracks) {
+        const auto& source = static_cast<const WaveTrack&>(*holder);
+        auto copy = factory.Create(source.NChannels(), source.GetSampleFormat(), source.GetRate());
+        copy->SetName(source.GetName());
+        if (const auto& tempo = GetProjectTempo(source)) DoProjectTempoChange(*copy, *tempo);
+        for (const auto& clip : source.Intervals())
+            copy->InsertInterval(WaveClip::NewSharedFrom(*clip, factory.GetSampleBlockFactory(), true, false), false);
+        detached.push_back(std::move(copy));
+    }
+    clipboardTracks = std::move(detached);
+    clipboardProject = std::move(storage);
+}
+
+void closeProject(EngineState& state) {
+    if (!state.project) return;
+    auto& project = *state.project;
+    auto& io = ProjectFileIO::Get(project);
+    auto& saved = savedTracks(project);
+    if (saved) {
+        for (auto* track : saved->Any<WaveTrack>()) WaveTrackUtilities::CloseLock(*track);
+        io.Compact({saved.get()});
+        if (!io.WasCompacted() && io.IsModified()) io.AutoSaveDelete();
+    }
+    // SetBypass must run after compaction and before releasing any blocks.
+    io.SetBypass();
+    UndoManager::Get(project).ClearStates();
+    TrackList::Get(project).Clear();
+    saved.reset();
+    io.CloseProject();
+    state.project.reset();
+}
+
+static void activateProject(EngineState& state, std::shared_ptr<AudacityProject>& candidate,
+                     const std::string& path) {
+    stopStreamAndReset(state);
+    state.detachClipboard();
+    closeProject(state);
+    state.project = std::move(candidate);
 
     // Attach our real-time meters to the project
     if (state.playbackMeter) {
@@ -504,10 +666,9 @@ void ensureProjectOpen(EngineState& state, double sampleRate) {
         ProjectAudioIO::Get(*state.project).SetCaptureMeter(state.captureMeter);
     }
 
-    state.currentProjectPath.clear();
-    state.trackColors.clear();
-    state.clipColors.clear();
-    state.nextColorIndex = 0;
+    state.currentProjectPath = path;
+    state.syncMasterGain();
+    state.nextColorIndex = static_cast<int>(TrackList::Get(*state.project).Size() % 10);
     state.selT0 = 0.0;
     state.selT1 = 0.0;
     state.selF0 = -1.0;
@@ -525,6 +686,17 @@ void ensureProjectOpen(EngineState& state, double sampleRate) {
     vi.playRegion.SetTimes(0.0, 0.0);
     vi.playRegion.SetActive(false);
     ++state.transportGeneration;
+}
+
+void ensureProjectOpen(EngineState& state, double sampleRate) {
+    auto candidate = AudacityProject::Create();
+    auto& io = ProjectFileIO::Get(*candidate);
+    auto cleanup = finally([&] { if (candidate) io.CloseProject(); });
+    ProjectRate::Get(*candidate).SetRate(sampleRate > 0 ? sampleRate : 44100.0);
+    if (!io.OpenProject()) throw std::runtime_error("Could not create project database");
+    initializeTrackTempo(*candidate);
+    ProjectHistory::Get(*candidate).InitialState();
+    activateProject(state, candidate, {});
 }
 
 // ============================================================================
@@ -656,15 +828,6 @@ bool au_engine_init(const char* resources_dir) {
         st.playbackMeter = std::make_shared<EngineMeterSender>();
         st.captureMeter = std::make_shared<EngineMeterSender>();
         AudioIO::Init();
-        // Ensure AudioIO output gain starts synchronized with Studio Master Bus (0.0 dB / 1.0f)
-        st.masterGainDb = 0.0f;
-        if (auto* aio = AudioIO::Get()) {
-            int src = 0;
-            float inVol = 1.0f, outVol = 1.0f;
-            aio->GetMixer(&src, &inVol, &outVol);
-            aio->SetMixer(src, inVol, 1.0f);
-        }
-
         // Register ALL Built-in Effects + scan AudioUnit, VST3 & Nyquist plugins
         initializePluginProviders(st);
         registerAllBuiltinAndExternalEffects(st);
@@ -691,16 +854,11 @@ void au_engine_shutdown(void) {
         if (!st.initialized) return;
 
         stopStreamAndReset(st);
-        if (st.project) {
-            UndoManager::Get(*st.project).ClearStates();
-            ProjectFileIO::Get(*st.project).CloseProject();
-            st.project.reset();
-        }
+        st.clearClipboard();
+        closeProject(st);
         st.effects.clear();
         st.effectOrder.clear();
         st.noiseReductionEffect.reset();
-        st.clipboardTracks.clear();
-        st.recordingTracks.clear();
 
         AudioIO::Deinit();
         shutdownPluginProviders();
@@ -719,6 +877,8 @@ void au_engine_pump_events(void) {
         if (QCoreApplication::instance()) {
             QCoreApplication::processEvents();
         }
+        std::unique_lock<std::recursive_mutex> lock(st.apiMutex, std::try_to_lock);
+        if (lock.owns_lock()) st.flushPendingRecovery();
     } AU_CATCH_ALL_VOID()
 }
 
@@ -785,48 +945,79 @@ char* au_devices_get_config_json(void) {
         wxString host = wxT("Core Audio"), playDev, recDev;
         double latencyMs = 100.0;
         double latencyCorr = -130.0;
+        bool automatic = true;
         int recChannels = 2;
         if (gPrefs) {
             gPrefs->Read(wxT("/AudioIO/Host"), &host);
             gPrefs->Read(wxT("/AudioIO/PlaybackDevice"), &playDev);
             gPrefs->Read(wxT("/AudioIO/RecordingDevice"), &recDev);
             gPrefs->Read(wxT("/AudioIO/LatencyDuration"), &latencyMs);
-            gPrefs->Read(wxT("/AudioIO/LatencyCorrection"), &latencyCorr);
+            if (!gPrefs->Read(wxT("/AudioIO/LatencyCompensation"), &latencyCorr))
+                gPrefs->Read(wxT("/AudioIO/LatencyCorrection"), &latencyCorr); // older Studio builds
+            gPrefs->Read(wxT("/AudioIO/AutomaticLatencyCompensation"), &automatic);
             gPrefs->Read(wxT("/AudioIO/RecordChannels"), &recChannels);
         }
         doc.AddMember("host", jsonStr(wxToUtf8(host), alloc), alloc);
         doc.AddMember("playbackDevice", jsonStr(wxToUtf8(playDev), alloc), alloc);
         doc.AddMember("recordingDevice", jsonStr(wxToUtf8(recDev), alloc), alloc);
-        doc.AddMember("latencyMs", latencyMs, alloc);
-        doc.AddMember("latencyCorrectionMs", latencyCorr, alloc);
-        doc.AddMember("recordChannels", recChannels, alloc);
+        doc.AddMember("latencyMs", std::clamp(latencyMs, 10.0, 500.0), alloc);
+        doc.AddMember("latencyCorrectionMs", std::clamp(latencyCorr, -500.0, 500.0), alloc);
+        doc.AddMember("automaticLatencyCompensation", automatic, alloc);
+        doc.AddMember("recordChannels", std::clamp(recChannels, 1, 2), alloc);
         return jsonToCString(doc);
     } AU_CATCH_ALL_RET(dupCString("{}"))
+}
+
+static bool canChangeDevices(EngineState& st) {
+    auto* aio = AudioIO::Get();
+    if (aio && (aio->IsBusy() || aio->IsMonitoring() || aio->IsStreamActive())) {
+        st.setError("Stop playback, recording or input monitoring before changing audio devices.");
+        return false;
+    }
+    return true;
 }
 
 bool au_devices_set_config_json(const char* json) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!json || !gPrefs) return false;
+        if (!json || !st.settingsRaw || !canChangeDevices(st)) return false;
 
         rapidjson::Document doc;
-        doc.Parse(json);
-        if (doc.HasParseError() || !doc.IsObject()) return false;
-
-        if (doc.HasMember("host") && doc["host"].IsString())
-            gPrefs->Write(wxT("/AudioIO/Host"), utf8ToWx(doc["host"].GetString()));
-        if (doc.HasMember("playbackDevice") && doc["playbackDevice"].IsString())
-            gPrefs->Write(wxT("/AudioIO/PlaybackDevice"), utf8ToWx(doc["playbackDevice"].GetString()));
-        if (doc.HasMember("recordingDevice") && doc["recordingDevice"].IsString())
-            gPrefs->Write(wxT("/AudioIO/RecordingDevice"), utf8ToWx(doc["recordingDevice"].GetString()));
-        if (doc.HasMember("latencyMs") && doc["latencyMs"].IsNumber())
-            gPrefs->Write(wxT("/AudioIO/LatencyDuration"), doc["latencyMs"].GetDouble());
-        if (doc.HasMember("latencyCorrectionMs") && doc["latencyCorrectionMs"].IsNumber())
-            gPrefs->Write(wxT("/AudioIO/LatencyCorrection"), doc["latencyCorrectionMs"].GetDouble());
-        if (doc.HasMember("recordChannels") && doc["recordChannels"].IsInt())
-            gPrefs->Write(wxT("/AudioIO/RecordChannels"), doc["recordChannels"].GetInt());
-        gPrefs->Flush();
+        doc.Parse<rapidjson::kParseValidateEncodingFlag>(json);
+        rapidjson::Document prefs(rapidjson::kObjectType);
+        const auto accept = [&](const char* field, const char* key, auto check) {
+            if (!doc.HasMember(field)) return true;
+            auto& value = doc[field];
+            if (!check(value)) return false;
+            prefs.AddMember(rapidjson::StringRef(key), value, prefs.GetAllocator());
+            return true;
+        };
+        const auto text = [](const auto& v) { return v.IsString(); };
+        const auto flag = [](const auto& v) { return v.IsBool(); };
+        const auto range = [](double lo, double hi) {
+            return [=](const auto& v) { return v.IsNumber() && v.GetDouble() >= lo && v.GetDouble() <= hi; };
+        };
+        if (doc.HasParseError() || !doc.IsObject()
+            || !accept("host", "/AudioIO/Host", text)
+            || !accept("playbackDevice", "/AudioIO/PlaybackDevice", text)
+            || !accept("recordingDevice", "/AudioIO/RecordingDevice", text)
+            || !accept("latencyMs", "/AudioIO/LatencyDuration", range(10, 500))
+            || !accept("latencyCorrectionMs", "/AudioIO/LatencyCompensation", range(-500, 500))
+            || !accept("automaticLatencyCompensation", "/AudioIO/AutomaticLatencyCompensation", flag)
+            || !accept("recordChannels", "/AudioIO/RecordChannels", [](const auto& v) {
+                return v.IsInt() && (v.GetInt() == 1 || v.GetInt() == 2);
+            })
+            || !accept("recordOverdub", "/Studio/RecordOverdub", flag)
+            || !accept("recordNewTrack", "/Studio/RecordNewTrack", flag)
+            || prefs.ObjectEmpty()) {
+            st.setError("Invalid audio device configuration.");
+            return false;
+        }
+        if (!st.settingsRaw->applyEntries(prefs, true)) {
+            st.setError("Cannot save audio settings. Check the Application Support folder.");
+            return false;
+        }
 
         if (auto* aio = AudioIO::Get()) {
             aio->HandleDeviceChange();
@@ -839,11 +1030,13 @@ bool au_devices_rescan(void) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!canChangeDevices(st)) return false;
         if (auto* dm = DeviceManager::Instance()) {
             dm->Rescan();
             if (auto* aio = AudioIO::Get()) aio->HandleDeviceChange();
             return true;
         }
+        st.setError("Audio device manager unavailable.");
         return false;
     } AU_CATCH_ALL_RET(false)
 }
@@ -856,72 +1049,114 @@ bool au_project_new(double sample_rate) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (sample_rate != 0 && !validSampleRate(sample_rate)) {
+            st.setError("Invalid project sample rate");
+            return false;
+        }
         ensureProjectOpen(st, sample_rate > 0 ? sample_rate : 48000.0);
+        au_loudness_reset();
         return true;
     } AU_CATCH_ALL_RET(false)
 }
 
+// Opening a saved document while ignoring a pending autosave is destructive:
+// project compaction can subsequently purge the autosave's sample blocks.
+// Snapshot SQLite (including committed WAL pages) before AU3 can modify it.
+static int projectVersions(const char* path, QTemporaryFile* copy) {
+    if (!path || !*path) return -1;
+    sqlite3* source = nullptr;
+    const auto rc = sqlite3_open_v2(path, &source, SQLITE_OPEN_READONLY, nullptr);
+    auto closeSource = finally([&] { sqlite3_close(source); });
+    if (rc != SQLITE_OK) return -1;
+    sqlite3_stmt* stmt = nullptr;
+    auto finalize = finally([&] { sqlite3_finalize(stmt); });
+    if (sqlite3_prepare_v2(source, "SELECT EXISTS(SELECT 1 FROM autosave WHERE id=1),"
+                           "EXISTS(SELECT 1 FROM project WHERE id=1)", -1, &stmt, nullptr) != SQLITE_OK
+        || sqlite3_step(stmt) != SQLITE_ROW) return -1;
+    if (!sqlite3_column_int(stmt, 0)) return 0;
+    const int versions = sqlite3_column_int(stmt, 1) ? 2 : 1;
+    if (!copy) return versions;
+    if (!copy->open()) return -1;
+    copy->close();
+    sqlite3* dest = nullptr;
+    auto closeDest = finally([&] { sqlite3_close(dest); });
+    if (sqlite3_open_v2(copy->fileName().toUtf8().constData(), &dest, SQLITE_OPEN_READWRITE, nullptr)
+        != SQLITE_OK) return -1;
+    auto* backup = sqlite3_backup_init(dest, "main", source, "main");
+    if (!backup) return -1;
+    const auto result = sqlite3_backup_step(backup, -1);
+    if (sqlite3_backup_finish(backup) != SQLITE_OK || result != SQLITE_DONE) return -1;
+    return versions;
+}
+
+int au_project_recovery_options(const char* path) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (sameFile(st.currentProjectPath, path ? path : "")) return 0;
+        return projectVersions(path, nullptr);
+    } AU_CATCH_ALL_RET(-1)
+}
+
 bool au_project_open(const char* path) {
+    return au_project_open_version(path, true);
+}
+
+bool au_project_open_version(const char* path, bool use_autosave) {
     auto& st = EngineState::get();
     std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
     if (!path || !path[0]) return false;
-    wxString wxPath = utf8ToWx(path);
-    if (!wxFileExists(wxPath)) {
-        st.setError("Project file does not exist: " + std::string(path));
-        return false;
-    }
     try {
-        // P0.9 FIX: Load & validate into a candidate project BEFORE touching the currently open session!
-        auto candidate = AudacityProject::Create();
-        ProjectRate::Get(*candidate).SetRate(48000.0);
-        ProjectFileIO::Get(*candidate).OpenProject();
-
-        auto& pfio = ProjectFileIO::Get(*candidate);
-        auto conn = pfio.LoadProject(wxPath, true);
-        if (!conn.has_value()) {
-            st.setError(pfio.GetLastError().translated().toStdString());
-            pfio.CloseProject();
+        if (sameFile(st.currentProjectPath, path)) {
+            st.setError("This project is already open");
             return false;
         }
-        conn->Commit();
+        struct stat info{};
+        if (stat(path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size == 0) {
+            st.setError("Project file is missing or empty: " + std::string(path));
+            return false;
+        }
+        QTemporaryFile copy(QString::fromStdString(st.dataDir) + "/SessionData/Recovered-XXXXXX.aup4unsaved");
+        const int versions = projectVersions(path, &copy);
+        if (versions < 0) {
+            st.setError("Could not read or copy the project. Check the file, available disk space and whether it is open elsewhere.");
+            return false;
+        }
+        if (versions == 1 && !use_autosave) {
+            st.setError("This project has an autosave only.");
+            return false;
+        }
+        const bool recovering = versions > 0;
+        const auto source = recovering ? copy.fileName().toStdString() : std::string(path);
+        auto candidate = AudacityProject::Create();
+        auto& io = ProjectFileIO::Get(*candidate);
+        auto cleanup = finally([&] {
+            if (candidate) {
+                io.SetBypass();
+                io.CloseProject();
+            }
+        });
+        ProjectRate::Get(*candidate).SetRate(48000.0);
+        auto conn = io.LoadProject(utf8ToWx(source), !recovering || !use_autosave);
+        if (!conn || (io.IsTemporary() && !recovering)) {
+            st.setError(conn ? "File does not contain a saved project" : io.GetLastError().translated().toStdString());
+            return false;
+        }
+        auto& tracks = TrackList::Get(*candidate);
+        for (auto* track : tracks) track->LinkConsistencyFix();
+        initializeTrackTempo(*candidate);
+        if (recovering) io.MarkTemporary();
+        else savedTracks(*candidate) = tracks.Duplicate();
+        for (auto* track : tracks.Any<WaveTrack>()) WaveTrackUtilities::Sanitize(*track);
         ProjectHistory::Get(*candidate).InitialState();
-
-        // Candidate loaded cleanly! Now safely stop playback and swap projects.
-        stopStreamAndReset(st);
-        if (st.project) {
-            UndoManager::Get(*st.project).ClearStates();
-            ProjectFileIO::Get(*st.project).CloseProject();
-            st.project.reset();
+        conn->Commit();
+        activateProject(st, candidate, recovering ? std::string{} : std::string(path));
+        au_loudness_reset();
+        if (recovering) {
+            // The live AU3 connection now owns the temporary database.
+            copy.setAutoRemove(false);
+            st.markDirty();
         }
-
-        st.project = std::move(candidate);
-        if (st.playbackMeter) {
-            ProjectAudioIO::Get(*st.project).SetPlaybackMeter(st.playbackMeter);
-        }
-        if (st.captureMeter) {
-            ProjectAudioIO::Get(*st.project).SetCaptureMeter(st.captureMeter);
-        }
-        st.currentProjectPath = path;
-        st.trackColors.clear();
-        st.clipColors.clear();
-        st.nextColorIndex = 0;
-        st.selT0 = 0.0;
-        st.selT1 = 0.0;
-        st.selF0 = -1.0;
-        st.selF1 = -1.0;
-        st.loopEnabled = false;
-        st.loopStart = 0.0;
-        st.loopEnd = 0.0;
-        st.playbackSpeed = 1.0;
-        st.playheadFallback = 0.0;
-        st.pendingSeekTarget = -1.0;
-        ProjectAudioIO::Get(*st.project).SetPlaySpeed(1.0);
-        auto& vi = ViewInfo::Get(*st.project);
-        vi.selectedRegion.setTimes(0.0, 0.0);
-        vi.selectedRegion.setFrequencies(-1.0, -1.0);
-        vi.playRegion.SetTimes(0.0, 0.0);
-        vi.playRegion.SetActive(false);
-        ++st.transportGeneration;
         return true;
     } AU_CATCH_ALL_RET(false)
 }
@@ -941,13 +1176,35 @@ bool au_project_save_as(const char* path) {
     std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
     if (!st.project || !path || !path[0]) return false;
     try {
-        auto& pfio = ProjectFileIO::Get(*st.project);
-        bool ok = pfio.SaveProject(utf8ToWx(path), nullptr);
+        auto& project = *st.project;
+        auto& io = ProjectFileIO::Get(project);
+        const auto destination = sameFile(st.currentProjectPath, path) ? io.GetFileName() : utf8ToWx(path);
+        if (st.recordingTake) stopStreamAndReset(st);
+        auto& saved = savedTracks(project);
+        auto current = TrackList::Get(project).Duplicate();
+        SavedMasterEffectList::Get(project).UpdateCopy();
+        std::optional<ProjectFileIO::BackupProject> backup;
+        if (destination != io.GetFileName() && wxFileExists(destination)) {
+            backup.emplace(io, destination);
+            if (!backup->IsOk()) {
+                st.setError("Could not back up the existing project before replacing it");
+                return false;
+            }
+        }
+        const bool ok = io.SaveProject(destination, saved.get());
+        if (backup && (ok || io.GetFileName() == destination)) backup->Discard();
         if (ok) {
-            st.currentProjectPath = path;
-            ProjectHistory::Get(*st.project).SetDirty(false);
+            st.currentProjectPath = wxToUtf8(destination);
+            saved = std::move(current);
+            auto& history = ProjectHistory::Get(project);
+            history.ModifyState(false);
+            auto& undo = UndoManager::Get(project);
+            undo.StateSaved();
+            undo.StopConsolidating();
+            history.SetDirty(false);
+            st.resetRecoveryTimer();
         } else {
-            st.setError(pfio.GetLastError().translated().toStdString());
+            st.setError(io.GetLastError().translated().toStdString());
         }
         return ok;
     } AU_CATCH_ALL_RET(false)
@@ -974,7 +1231,7 @@ char* au_project_info_json(void) {
         doc.AddMember("timeSigLower", lower, alloc);
         doc.AddMember("duration", endTime, alloc);
         doc.AddMember("dirty", dirty, alloc);
-        doc.AddMember("masterGainDb", st.masterGainDb, alloc);
+        doc.AddMember("masterGainDb", st.masterGainDb(), alloc);
         doc.AddMember("hasNoiseProfile", st.hasNoiseProfile, alloc);
         return jsonToCString(doc);
     } AU_CATCH_ALL_RET(dupCString("{}"))
@@ -984,10 +1241,11 @@ bool au_project_set_rate(double sample_rate) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!st.project || sample_rate <= 0) return false;
+        if (!st.project || !validSampleRate(sample_rate)) return false;
+        if (ProjectRate::Get(*st.project).GetRate() == sample_rate) return true;
         stopStreamAndReset(st);
         ProjectRate::Get(*st.project).SetRate(sample_rate);
-        st.markDirty();
+        st.pushUndo("Changed Project Sample Rate", "Sample Rate");
         ++st.transportGeneration;
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -997,7 +1255,8 @@ bool au_project_set_tempo(double bpm) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!st.project || bpm < 20.0 || bpm > 400.0) return false;
+        if (!st.project || !std::isfinite(bpm) || bpm < 20.0 || bpm > 400.0) return false;
+        if (ProjectTimeSignature::Get(*st.project).GetTempo() == bpm) return true;
         stopStreamAndReset(st);
         ProjectTimeSignature::Get(*st.project).SetTempo(bpm);
         for (Track* t : TrackList::Get(*st.project)) {
@@ -1014,9 +1273,10 @@ bool au_project_set_time_signature(int upper, int lower) {
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || upper <= 0 || lower <= 0) return false;
         auto& ts = ProjectTimeSignature::Get(*st.project);
+        if (ts.GetUpperTimeSignature() == upper && ts.GetLowerTimeSignature() == lower) return true;
         ts.SetUpperTimeSignature(upper);
         ts.SetLowerTimeSignature(lower);
-        st.markDirty();
+        st.pushUndo("Changed Time Signature", "Time Signature");
         return true;
     } AU_CATCH_ALL_RET(false)
 }
@@ -1065,7 +1325,7 @@ char* au_state_snapshot_json(void) {
     doc.AddMember("timeSigUpper", ts.GetUpperTimeSignature(), alloc);
     doc.AddMember("timeSigLower", ts.GetLowerTimeSignature(), alloc);
     doc.AddMember("duration", tracks.GetEndTime(), alloc);
-    doc.AddMember("masterGainDb", st.masterGainDb, alloc);
+    doc.AddMember("masterGainDb", st.masterGainDb(), alloc);
     doc.AddMember("hasNoiseProfile", st.hasNoiseProfile, alloc);
     doc.AddMember("dirty", ProjectHistory::Get(*st.project).GetDirty(), alloc);
 
@@ -1085,15 +1345,13 @@ char* au_state_snapshot_json(void) {
     int orderIdx = 0;
     for (Track* track : tracks) {
         int64_t tid = static_cast<int64_t>(track->GetId());
-        if (st.trackColors.find(tid) == st.trackColors.end()) {
-            st.trackColors[tid] = (st.nextColorIndex++) % 10;
-        }
+        const int color = trackColor(*track, orderIdx);
         rapidjson::Value tObj(rapidjson::kObjectType);
         tObj.AddMember("id", tid, alloc);
         tObj.AddMember("index", orderIdx++, alloc);
         tObj.AddMember("name", jsonStr(wxToUtf8(track->GetName()), alloc), alloc);
         tObj.AddMember("selected", track->GetSelected(), alloc);
-        tObj.AddMember("colorIndex", st.trackColors[tid], alloc);
+        tObj.AddMember("colorIndex", color, alloc);
 
         if (auto* wt = dynamic_cast<WaveTrack*>(track)) {
             tObj.AddMember("kind", jsonStr("wave", alloc), alloc);
@@ -1109,7 +1367,7 @@ char* au_state_snapshot_json(void) {
             for (const auto& clip : wt->Intervals()) {
                 if (!clip) continue;
                 int64_t cid = clip->GetId();
-                int cColor = st.clipColors.count(cid) ? st.clipColors[cid] : st.trackColors[tid];
+                int cColor = clip->GetColorIndex() > 0 ? (clip->GetColorIndex() - 1) % 10 : color;
                 rapidjson::Value cObj(rapidjson::kObjectType);
                 cObj.AddMember("id", cid, alloc);
                 cObj.AddMember("name", jsonStr(wxToUtf8(clip->GetName()), alloc), alloc);
@@ -1128,6 +1386,11 @@ char* au_state_snapshot_json(void) {
                 // Automation Envelope control points
                 rapidjson::Value envArr(rapidjson::kArrayType);
                 const auto& env = clip->GetEnvelope();
+                if (env.GetNumberOfPoints()) {
+                    cObj.AddMember("envelopeStartGain", env.GetValue(clip->GetPlayStartTime()), alloc);
+                    cObj.AddMember("envelopeEndGain", env.GetValue(clip->GetPlayEndTime()), alloc);
+                    cObj.AddMember("envelopeExponential", env.GetExponential(), alloc);
+                }
                 for (size_t pi = 0; pi < env.GetNumberOfPoints(); ++pi) {
                     const auto& pt = env[pi];
                     rapidjson::Value pObj(rapidjson::kObjectType);
@@ -1191,6 +1454,11 @@ bool au_import_file(const char* path, int64_t target_track_id, double insert_tim
     if (!st.project || !path || !path[0]) return false;
 
     try {
+        auto* target = target_track_id >= 0 ? st.findWaveTrack(target_track_id) : nullptr;
+        if ((target_track_id >= 0 && !target) || !std::isfinite(insert_time) || insert_time < 0) {
+            st.setError("Invalid destination track or insertion time");
+            return false;
+        }
         TrackHolders newTracks;
         TranslatableString errMsg;
         Tags tags;
@@ -1204,38 +1472,48 @@ bool au_import_file(const char* path, int64_t target_track_id, double insert_tim
             return false;
         }
 
-        // Update project metadata tags if empty
-        auto& projTags = Tags::Get(*st.project);
-        if (projTags.IsEmpty() && !tags.IsEmpty()) {
-            projTags = tags;
-        }
-
         auto& trackList = TrackList::Get(*st.project);
         wxFileName fn(wxPath);
         wxString baseName = fn.GetName();
-        double tempo = ProjectTimeSignature::Get(*st.project).GetTempo();
 
-        WaveTrack* targetTrack = target_track_id >= 0 ? st.findWaveTrack(target_track_id) : nullptr;
+        // A multichannel import may produce several parallel tracks. Preserve
+        // them as separate tracks, just as for a channel-count mismatch.
+        if (newTracks.size() != 1) target = nullptr;
+        size_t imported = 0;
         for (auto& tr : newTracks) {
             auto wt = std::dynamic_pointer_cast<WaveTrack>(tr);
             if (!wt) continue;
+            if (target && target->NChannels() != wt->NChannels()) target = nullptr;
+            if (target && wt->GetRate() != target->GetRate()) {
+                wt->Resample(static_cast<int>(target->GetRate()));
+            }
             if (insert_time > 0.0) {
                 wt->MoveTo(insert_time);
             }
             for (auto clip : wt->Intervals()) {
                 if (clip && clip->GetName().empty()) clip->SetName(baseName);
             }
-            if (targetTrack && targetTrack->NChannels() == wt->NChannels()) {
-                for (auto clip : wt->Intervals()) {
-                    targetTrack->InsertInterval(clip, true);
+            if (target) {
+                for (const auto& clip : wt->Intervals()) {
+                    double offset = 0.0;
+                    if (!target->CanInsertClip(*clip, offset, 0.0)) {
+                        st.setError("Imported audio would overlap an existing clip. Choose a gap or a new track.");
+                        return false;
+                    }
                 }
+                for (const auto& clip : wt->Intervals()) target->InsertInterval(clip, true);
             } else {
                 wt->SetName(baseName);
                 trackList.Add(wt);
-                DoProjectTempoChange(*wt, tempo);
             }
+            ++imported;
         }
-
+        if (!imported) {
+            st.setError("File did not contain an audio track");
+            return false;
+        }
+        if (Tags::Get(*st.project).IsEmpty() && !tags.IsEmpty())
+            Tags::Set(*st.project, tags.Duplicate());
         st.pushUndo("Imported " + wxToUtf8(fn.GetFullName()), "Import");
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -1246,12 +1524,12 @@ bool au_import_raw(const char* path, int channels, double sample_rate, int encod
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!st.project || !path || channels < 1 || channels > 2 || sample_rate <= 0) {
+        if (!st.project || !path || channels < 1 || channels > 2 || !validSampleRate(sample_rate) || byte_offset < 0) {
             st.setError("Invalid raw import parameters");
             return false;
         }
         int bytesPerSample = encoding_bits / 8;
-        if (bytesPerSample < 1 || bytesPerSample > 4) {
+        if (bytesPerSample < 1 || bytesPerSample > 4 || encoding_bits % 8 != 0 || (is_float && encoding_bits != 32)) {
             st.setError("Unsupported raw encoding bit depth");
             return false;
         }
@@ -1320,6 +1598,10 @@ bool au_import_raw(const char* path, int channels, double sample_rate, int encod
             totalFramesRead += frames;
         }
 
+        if (f.bad()) {
+            st.setError("Failed while reading raw audio");
+            return false;
+        }
         if (totalFramesRead == 0) {
             st.setError("Raw file contains 0 audio frames");
             return false;
@@ -1327,7 +1609,6 @@ bool au_import_raw(const char* path, int channels, double sample_rate, int encod
 
         wt->Flush();
         TrackList::Get(*st.project).Add(wt);
-        DoProjectTempoChange(*wt, ProjectTimeSignature::Get(*st.project).GetTempo());
         st.pushUndo("Imported Raw Data", "Import Raw");
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -1345,11 +1626,23 @@ bool au_import_labels(const char* path) {
             return false;
         }
         auto& list = TrackList::Get(*st.project);
-        auto* lt = LabelTrack::Create(list, wxFileName(wxPath).GetName());
+        auto lt = LabelTrack::CreatePtr(list);
+        lt->SetName(wxFileName(wxPath).GetName());
         lt->Import(tf, LabelTrack::FormatForFileName(wxPath));
+        if (!lt->GetNumLabels()) {
+            st.setError("No readable markers in this file");
+            return false;
+        }
+        list.Add(lt);
         st.pushUndo("Imported Labels", "Import Labels");
         return true;
     } AU_CATCH_ALL_RET(false)
+}
+
+static std::string defaultExportExtension(const FormatInfo& info) {
+    if (!info.extensions.empty() && !info.extensions.front().empty()) return wxToUtf8(info.extensions.front());
+    // The custom FFmpeg exporter defaults to a Matroska audio container.
+    return info.format == wxT("FFMPEG") ? "mka" : wxToUtf8(info.format.Lower());
 }
 
 char* au_export_formats_json(void) {
@@ -1361,40 +1654,32 @@ char* au_export_formats_json(void) {
         doc.SetArray();
         auto& alloc = doc.GetAllocator();
 
+        std::set<wxString> seen;
         for (auto [plugin, formatIndex] : ExportPluginRegistry::Get()) {
             if (!plugin) continue;
             auto info = plugin->GetFormatInfo(formatIndex);
+            if (!info.available) continue;
+            // FindFormat can only address the first entry with a given ID.
+            if (!seen.insert(info.format).second) continue;
             rapidjson::Value obj(rapidjson::kObjectType);
             obj.AddMember("formatId", jsonStr(wxToUtf8(info.format), alloc), alloc);
             obj.AddMember("description", jsonStr(info.description.translated().toStdString(), alloc), alloc);
             obj.AddMember("maxChannels", static_cast<int>(info.maxChannels), alloc);
             rapidjson::Value exts(rapidjson::kArrayType);
             for (const auto& ext : info.extensions) {
-                exts.PushBack(jsonStr(wxToUtf8(ext), alloc), alloc);
+                if (!ext.empty()) exts.PushBack(jsonStr(wxToUtf8(ext), alloc), alloc);
             }
+            if (exts.Empty()) exts.PushBack(jsonStr(defaultExportExtension(info), alloc), alloc);
             obj.AddMember("extensions", exts, alloc);
+            rapidjson::Value rates(rapidjson::kArrayType);
+            if (auto editor = plugin->CreateOptionsEditor(formatIndex, nullptr)) {
+                for (const int rate : editor->GetSampleRateList()) rates.PushBack(rate, alloc);
+            }
+            obj.AddMember("sampleRates", rates, alloc);
             doc.PushBack(obj, alloc);
         }
         return jsonToCString(doc);
     } AU_CATCH_ALL_RET(dupCString("[]"))
-}
-
-static std::string makeUniqueExportStem(std::set<std::string>& usedLowerNames, const std::string& rawStem) {
-    std::string safe = rawStem;
-    for (char& ch : safe) {
-        if (ch == '/' || ch == ':' || ch == '\\' || ch == '\0') ch = '_';
-    }
-    if (safe.empty()) safe = "Export";
-    auto toLower = [](std::string s) {
-        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return s;
-    };
-    std::string candidate = safe;
-    int suffix = 2;
-    while (!usedLowerNames.insert(toLower(candidate)).second) {
-        candidate = safe + "_" + std::to_string(suffix++);
-    }
-    return candidate;
 }
 
 static bool doExportRange(AudacityProject& project, const char* path, const char* format_id,
@@ -1403,77 +1688,66 @@ static bool doExportRange(AudacityProject& project, const char* path, const char
     auto& reg = ExportPluginRegistry::Get();
     auto [plugin, fmtIdx] = reg.FindFormat(utf8ToWx(format_id && format_id[0] ? format_id : "WAV"));
     if (!plugin) {
-        // Fallback: match by extension
-        wxString ext = wxFileName(utf8ToWx(path)).GetExt().Lower();
-        for (auto [p, fi] : reg) {
-            auto info = p->GetFormatInfo(fi);
-            for (const auto& e : info.extensions) {
-                if (e.Lower() == ext) { plugin = p; fmtIdx = fi; break; }
-            }
-            if (plugin) break;
-        }
-    }
-    if (!plugin) {
         EngineState::get().setError("Export format not found");
         return false;
     }
 
     auto& tracks = TrackList::Get(project);
+    if (ExportUtils::FindExportWaveTracks(tracks, selected_tracks_only).empty()) {
+        EngineState::get().setError(selected_tracks_only ? "No audible tracks selected" : "No audible tracks to export");
+        return false;
+    }
     double start = use_time_range ? std::max(0.0, t0) : 0.0;
-    double end = (use_time_range && t1 > start) ? t1 : tracks.GetEndTime();
-    if (end <= start) {
+    double end = use_time_range ? t1 : tracks.GetEndTime();
+    if ((use_time_range && !std::isfinite(t0)) || !std::isfinite(end) || end <= start) {
         EngineState::get().setError("Nothing to export (empty timeline)");
         return false;
     }
 
-    double rate = sample_rate > 0 ? sample_rate : ProjectRate::Get(project).GetRate();
-    unsigned ch = static_cast<unsigned>(channels > 0 ? channels : 2);
+    double rate = sample_rate == 0 ? ProjectRate::Get(project).GetRate() : sample_rate;
+    unsigned ch = static_cast<unsigned>(channels == 0 ? 2 : channels);
+    if (!validSampleRate(rate) || ch > plugin->GetFormatInfo(fmtIdx).maxChannels
+        || (ch > 2 && RealtimeEffectList::Get(project).GetStatesCount() != 0)) {
+        EngineState::get().setError("Invalid export sample rate or channel count");
+        return false;
+    }
     auto editor = plugin->CreateOptionsEditor(fmtIdx, nullptr);
     ExportProcessor::Parameters params;
     if (editor) {
+        const auto rates = editor->GetSampleRateList();
+        if (!rates.empty() && std::find(rates.begin(), rates.end(), rate) == rates.end()) {
+            if (sample_rate != 0) {
+                std::string message = "Unsupported sample rate. Available rates in Hz";
+                for (const int value : rates) message += " " + std::to_string(value);
+                EngineState::get().setError(message);
+                return false;
+            }
+            rate = *std::min_element(rates.begin(), rates.end(), [rate](int a, int b) {
+                return std::abs(rate - a) < std::abs(rate - b);
+            });
+        }
         params = ExportUtils::ParametersFromEditor(*editor);
     }
 
-    // P0.4 FIX: Apply Master Bus gain consistently to exported audio (restored via RAII guard!)
-    struct MasterGainExportGuard {
-        std::vector<std::pair<WaveTrack*, float>> saved;
-        MasterGainExportGuard(TrackList& list, float masterGainDb) {
-            if (std::abs(masterGainDb) > 1e-4f) {
-                float factor = dbToLinear(masterGainDb);
-                for (WaveTrack* wt : list.Any<WaveTrack>()) {
-                    float orig = wt->GetVolume();
-                    saved.emplace_back(wt, orig);
-                    wt->SetVolume(orig * factor);
-                }
-            }
+    return writeExport(path, [&](const wxString& staged) {
+        ExportTaskBuilder builder;
+        builder.SetFileName(wxFileName(staged))
+               .SetPlugin(plugin, fmtIdx)
+               .SetParameters(std::move(params))
+               .SetRange(start, end, selected_tracks_only)
+               .SetSampleRate(rate)
+               .SetNumChannels(ch)
+               .SetTags(&Tags::Get(project));
+        auto task = builder.Build(project);
+        HeadlessExportDelegate delegate;
+        auto future = task.get_future();
+        task(delegate);
+        if (future.get() != ExportResult::Success) {
+            EngineState::get().setError("Export failed");
+            return false;
         }
-        ~MasterGainExportGuard() {
-            for (auto& [wt, orig] : saved) {
-                if (wt) wt->SetVolume(orig);
-            }
-        }
-    };
-    MasterGainExportGuard masterGuard(tracks, EngineState::get().masterGainDb);
-
-    ExportTaskBuilder builder;
-    builder.SetFileName(wxFileName(utf8ToWx(path)))
-           .SetPlugin(plugin, fmtIdx)
-           .SetParameters(std::move(params))
-           .SetRange(start, end, selected_tracks_only)
-           .SetSampleRate(rate)
-           .SetNumChannels(ch)
-           .SetTags(&Tags::Get(project));
-
-    auto task = builder.Build(project);
-    HeadlessExportDelegate delegate;
-    auto future = task.get_future();
-    task(delegate);
-    auto res = future.get();
-    if (res != ExportResult::Success) {
-        EngineState::get().setError("Export failed");
-        return false;
-    }
-    return true;
+        return true;
+    });
 }
 
 bool au_export_audio_ex(const char* path, const char* format_id, double sample_rate, int channels,
@@ -1511,23 +1785,21 @@ bool au_export_multiple_by_tracks(const char* dir_path, const char* format_id, d
         std::string ext = "wav";
         auto [plugin, fmtIdx] = ExportPluginRegistry::Get().FindFormat(utf8ToWx(format_id ? format_id : "WAV"));
         if (plugin) {
-            auto info = plugin->GetFormatInfo(fmtIdx);
-            if (!info.extensions.empty()) ext = wxToUtf8(info.extensions[0]);
+            ext = defaultExportExtension(plugin->GetFormatInfo(fmtIdx));
         }
 
         std::set<std::string> usedNames;
         bool allOk = true;
         int exported = 0;
         int idx = 1;
-        for (WaveTrack* wt : tracks.Any<WaveTrack>()) {
+        for (const auto* wt : ExportUtils::FindExportWaveTracks(tracks, false)) {
             double wtStart = wt->GetStartTime();
             double wtEnd = wt->GetEndTime();
             if (wtEnd <= wtStart) { ++idx; continue; }
             for (Track* t : tracks) t->SetSelected(t == wt);
             std::string rawName = wxToUtf8(wt->GetName());
             if (rawName.empty()) rawName = "Track_" + std::to_string(idx);
-            std::string safeName = makeUniqueExportStem(usedNames, rawName);
-            std::string outPath = std::string(dir_path) + "/" + safeName + "." + ext;
+            std::string outPath = uniqueExportPath(usedNames, rawName, dir_path, ext);
             if (!doExportRange(*st.project, outPath.c_str(), format_id, sample_rate, static_cast<int>(wt->NChannels()),
                                true, true, wtStart, wtEnd)) {
                 allOk = false;
@@ -1536,15 +1808,19 @@ bool au_export_multiple_by_tracks(const char* dir_path, const char* format_id, d
             }
             ++idx;
         }
-        if (exported == 0) {
-            st.setError("No non-empty audio tracks to export");
+        if (exported == 0 && allOk) {
+            st.setError("No audible, non-empty audio tracks to export");
             return false;
         }
         return allOk;
     } AU_CATCH_ALL_RET(false)
 }
 
-bool au_export_multiple_by_labels(const char* dir_path, const char* format_id, double sample_rate, const char*) {
+bool au_export_multiple_by_labels(const char* dir_path, const char* format_id, double sample_rate, const char* options) {
+    return au_export_multiple_by_labels_ex(dir_path, format_id, sample_rate, 2, options);
+}
+
+bool au_export_multiple_by_labels_ex(const char* dir_path, const char* format_id, double sample_rate, int channels, const char*) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
@@ -1554,8 +1830,7 @@ bool au_export_multiple_by_labels(const char* dir_path, const char* format_id, d
         std::string ext = "wav";
         auto [plugin, fmtIdx] = ExportPluginRegistry::Get().FindFormat(utf8ToWx(format_id ? format_id : "WAV"));
         if (plugin) {
-            auto info = plugin->GetFormatInfo(fmtIdx);
-            if (!info.extensions.empty()) ext = wxToUtf8(info.extensions[0]);
+            ext = defaultExportExtension(plugin->GetFormatInfo(fmtIdx));
         }
 
         LabelTrack* lt = nullptr;
@@ -1577,21 +1852,29 @@ bool au_export_multiple_by_labels(const char* dir_path, const char* format_id, d
             double t0 = std::max(0.0, lbl->getT0());
             double t1 = lbl->getT1();
             if (t1 <= t0) {
-                t1 = (i + 1 < lt->GetNumLabels() && lt->GetLabel(i + 1)) ? lt->GetLabel(i + 1)->getT0() : endAll;
+                // Co-located point markers share a range through the next
+                // distinct start. A zero-length range would silently skip one.
+                t1 = endAll;
+                for (int j = i + 1; j < lt->GetNumLabels(); ++j) {
+                    const auto* next = lt->GetLabel(j);
+                    if (next && next->getT0() > t0) {
+                        t1 = next->getT0();
+                        break;
+                    }
+                }
             }
             if (t1 <= t0) continue;
             std::string rawName = wxToUtf8(lbl->title);
             if (rawName.empty()) rawName = "Marker_" + std::to_string(i + 1);
-            std::string safeName = makeUniqueExportStem(usedNames, rawName);
-            std::string outPath = std::string(dir_path) + "/" + safeName + "." + ext;
+            std::string outPath = uniqueExportPath(usedNames, rawName, dir_path, ext);
             // Export ALL unmuted tracks in each marker range (selected_tracks_only = false!)
-            if (!doExportRange(*st.project, outPath.c_str(), format_id, sample_rate, 2, true, false, t0, t1)) {
+            if (!doExportRange(*st.project, outPath.c_str(), format_id, sample_rate, channels, true, false, t0, t1)) {
                 allOk = false;
             } else {
                 ++exported;
             }
         }
-        if (exported == 0) {
+        if (exported == 0 && allOk) {
             st.setError("No valid marker time ranges to export");
             return false;
         }
@@ -1605,15 +1888,22 @@ bool au_export_labels(int64_t label_track_id, const char* path) {
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !path) return false;
         LabelTrack* lt = st.findLabelTrack(label_track_id);
-        if (!lt) {
+        if (!lt && label_track_id == -1) {
             for (LabelTrack* cand : TrackList::Get(*st.project).Any<LabelTrack>()) { lt = cand; break; }
         }
-        if (!lt) return false;
-        wxTextFile tf;
-        wxString wxPath = utf8ToWx(path);
-        tf.Create(wxPath);
-        lt->Export(tf, LabelTrack::FormatForFileName(wxPath));
-        return tf.Write() && tf.Close();
+        if (!lt) {
+            st.setError("No marker track to export");
+            return false;
+        }
+        return writeExport(path, [&](const wxString& staged) {
+            wxTextFile tf;
+            if (tf.Create(staged)) {
+                lt->Export(tf, LabelTrack::FormatForFileName(staged));
+                if (tf.Write() && tf.Close()) return true;
+            }
+            st.setError("Failed to write label file");
+            return false;
+        });
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -1644,15 +1934,28 @@ bool au_tags_set_json(const char* json) {
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !json) return false;
         rapidjson::Document doc;
-        doc.Parse(json);
-        if (doc.HasParseError() || !doc.IsObject()) return false;
-        auto& tags = Tags::Get(*st.project);
-        tags.Clear();
-        for (auto it = doc.MemberBegin(); it != doc.MemberEnd(); ++it) {
-            if (it->value.IsString()) {
-                tags.SetTag(utf8ToWx(it->name.GetString()), utf8ToWx(it->value.GetString()));
-            }
+        doc.Parse<rapidjson::kParseValidateEncodingFlag>(json);
+        if (doc.HasParseError() || !doc.IsObject()) {
+            st.setError("Expected a metadata object");
+            return false;
         }
+        // Undo states share the project's Tags instance. Publish a replacement
+        // only once the entire edit is valid, leaving earlier states intact.
+        const auto& original = Tags::Get(*st.project);
+        auto tags = original.Duplicate();
+        tags->Clear();
+        for (auto it = doc.MemberBegin(); it != doc.MemberEnd(); ++it) {
+            const auto name = utf8ToWx(it->name.GetString());
+            if (name.empty() || !name.IsAscii() || tags->HasTag(name)
+                || name.size() != it->name.GetStringLength() || !it->value.IsString()
+                || std::strlen(it->value.GetString()) != it->value.GetStringLength()) {
+                st.setError("Metadata needs unique ASCII field names and text values");
+                return false;
+            }
+            tags->SetTag(name, utf8ToWx(it->value.GetString()));
+        }
+        if (*tags == original) return true;
+        Tags::Set(*st.project, tags);
         st.pushUndo("Edited Metadata Tags", "Metadata");
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -1672,8 +1975,7 @@ bool au_history_undo(void) {
         if (!um.UndoAvailable()) return false;
         unsigned int cur = um.GetCurrentState();
         if (cur > 0) {
-            ProjectHistory::Get(*st.project).SetStateTo(cur - 1, false);
-            st.syncSelectionFromViewInfo();
+            st.restoreHistory(cur - 1);
             return true;
         }
         return false;
@@ -1690,8 +1992,7 @@ bool au_history_redo(void) {
         if (!um.RedoAvailable()) return false;
         unsigned int cur = um.GetCurrentState();
         if (cur + 1 < um.GetNumStates()) {
-            ProjectHistory::Get(*st.project).SetStateTo(cur + 1, false);
-            st.syncSelectionFromViewInfo();
+            st.restoreHistory(cur + 1);
             return true;
         }
         return false;
@@ -1706,8 +2007,19 @@ bool au_history_jump_to(int state_index) {
         stopStreamAndReset(st);
         auto& um = UndoManager::Get(*st.project);
         if (static_cast<unsigned int>(state_index) >= um.GetNumStates()) return false;
-        ProjectHistory::Get(*st.project).SetStateTo(static_cast<unsigned int>(state_index), false);
-        st.syncSelectionFromViewInfo();
+        st.restoreHistory(static_cast<unsigned int>(state_index));
+        return true;
+    } AU_CATCH_ALL_RET(false)
+}
+
+bool au_history_poll_fast(AUHistorySnapshot* out_snapshot) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || !out_snapshot) return false;
+        auto& um = UndoManager::Get(*st.project);
+        *out_snapshot = {static_cast<int32_t>(um.GetCurrentState()), static_cast<int32_t>(um.GetNumStates()),
+                         um.UndoAvailable(), um.RedoAvailable(), ProjectHistory::Get(*st.project).GetDirty()};
         return true;
     } AU_CATCH_ALL_RET(false)
 }
@@ -1757,8 +2069,8 @@ bool au_prefs_set_json(const char* json) {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.settingsRaw || !json) return false;
-        bool ok = st.settingsRaw->importJson(json);
-        if (ok) st.settingsRaw->Flush();
+        bool ok = st.settingsRaw->importJson(json, true);
+        if (!ok) st.setError("Could not save preferences. Check the values and Application Support folder.");
         return ok;
     } AU_CATCH_ALL_RET(false)
 }

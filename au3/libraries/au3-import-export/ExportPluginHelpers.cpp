@@ -11,6 +11,7 @@
 **********************************************************************/
 
 #include "ExportPluginHelpers.h"
+#include <cmath>
 #include "au3-track/Track.h"
 #include "au3-mixer/Mix.h"
 #include "au3-wave-track/WaveTrack.h"
@@ -37,13 +38,18 @@ std::unique_ptr<Mixer> ExportPluginHelpers::CreateMixer(
     //custom channel mapping isn't support with master effects on
     assert(masterEffectStages.empty() || (numOutChannels <= 2 && mixerSpec == nullptr));
     // MB: the stop time should not be warped, this was a bug.
-    return std::make_unique<Mixer>(
+    auto mixer = std::make_unique<Mixer>(
         std::move(inputs), std::move(masterEffectStages),
         // Throw, to stop exporting, if read fails:
         true, Mixer::WarpOptions { tracks.GetOwner() }, startTime, stopTime,
         numOutChannels, outBufferSize, outInterleaved, outRate, outFormat, true,
         mixerSpec,
         mixerSpec ? Mixer::ApplyVolume::MapChannels : Mixer::ApplyVolume::Mixdown);
+    const auto gainDb = MasterGainDb::Call(project);
+    if (gainDb != 0.0f) {
+        mixer->SetOutputGain(std::pow(10.0f, gainDb / 20.0f));
+    }
+    return mixer;
 }
 
 namespace {

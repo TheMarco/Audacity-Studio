@@ -23,6 +23,7 @@
 *//*******************************************************************/
 
 #include <wx/defs.h>
+#include <cmath>
 
 #include "ImportFLAC.h"
 
@@ -131,33 +132,29 @@ FLAC__StreamDecoderWriteStatus MyFLACFile::write_callback(const FLAC__Frame* fra
         unsigned chn = 0;
         ImportUtils::ForEachChannel(*mFile->mTracks, [&](auto& channel)
         {
-            if (frame->header.bits_per_sample == 8) {
-                auto tmp = ArrayOf< short > { frame->header.blocksize };
-                for (unsigned int s = 0; s < frame->header.blocksize; s++) {
-                    tmp[s] = buffer[chn][s] << 8;
-                }
-                channel.AppendBuffer((samplePtr)tmp.get(),
-                                     int16Sample,
-                                     frame->header.blocksize, 1,
-                                     int16Sample);
-            } else if (frame->header.bits_per_sample <= 16) {
+            const int bits = frame->header.bits_per_sample;
+            if (bits <= 16) {
+                const int scale = 1 << (16 - bits);
                 auto tmp = ArrayOf< short >{ frame->header.blocksize };
                 for (unsigned int s = 0; s < frame->header.blocksize; s++) {
-                    tmp[s] = buffer[chn][s];
+                    tmp[s] = static_cast<short>(buffer[chn][s] * scale);
                 }
                 channel.AppendBuffer((samplePtr)tmp.get(),
                                      int16Sample,
                                      frame->header.blocksize, 1,
                                      int16Sample);
-            } else if (frame->header.bits_per_sample <= 24) {
+            } else if (bits == 24) {
                 channel.AppendBuffer((samplePtr)buffer[chn],
                                      int24Sample,
                                      frame->header.blocksize, 1,
                                      int24Sample);
             } else {
+                // FLAC samples are right justified. Scaling by a signed
+                // 1 << 31 reverses polarity for 32-bit recordings.
+                const float scale = std::ldexp(1.0f, 1 - bits);
                 auto tmp = ArrayOf< float > { frame->header.blocksize };
                 for (unsigned int s = 0; s < frame->header.blocksize; s++) {
-                    tmp[s] = static_cast<float>(buffer[chn][s]) / static_cast<float>(1 << (frame->header.bits_per_sample - 1));
+                    tmp[s] = static_cast<float>(buffer[chn][s]) * scale;
                 }
                 channel.AppendBuffer((samplePtr)tmp.get(),
                                      floatSample,
@@ -212,7 +209,7 @@ std::unique_ptr<ImportFileHandle> FLACImportPlugin::Open(
     cnt = binaryFile.Read(buf, 4);
     binaryFile.Close();
 
-    if (cnt == wxInvalidOffset || strncmp(buf, FLAC_HEADER, 4) != 0) {
+    if (cnt != 4 || strncmp(buf, FLAC_HEADER, 4) != 0) {
         // File is not a FLAC file
         return nullptr;
     }
@@ -337,8 +334,6 @@ void FLACImportFileHandle::Import(
 
     mFile->mImportProgressListener = &progressListener;
 
-    // TODO: Vigilant Sentry: Variable res unused after assignment (error code DA1)
-    //    Should check the result.
    #ifdef LEGACY_FLAC
     bool res = (mFile->process_until_end_of_file() != 0);
    #else
@@ -347,6 +342,11 @@ void FLACImportFileHandle::Import(
 
     if (IsCancelled()) {
         progressListener.OnImportResult(ImportProgressListener::ImportResult::Cancelled);
+        return;
+    }
+    if (!IsStopped() && (!res || mFile->get_was_error()
+                         || (mNumSamples && mSamplesDone != mNumSamples))) {
+        progressListener.OnImportResult(ImportProgressListener::ImportResult::Error);
         return;
     }
 

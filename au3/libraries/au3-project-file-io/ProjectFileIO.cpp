@@ -1933,7 +1933,12 @@ void ProjectFileIO::WriteXML(XMLWriter& xmlFile,
         t.WriteXML(xmlFile);
     });
 
-    SavedMasterEffectList::Get(proj).List().WriteXML(xmlFile);
+    // A recovery snapshot follows the live tracks, including unsaved edits
+    // to the master rack. A saved track snapshot has its own rack copy.
+    const auto& master = &tracklist == &TrackList::Get(proj)
+                         ? RealtimeEffectList::Get(proj)
+                         : SavedMasterEffectList::Get(proj).List();
+    master.WriteXML(xmlFile);
 
     xmlFile.EndTag(wxT("project"));
 

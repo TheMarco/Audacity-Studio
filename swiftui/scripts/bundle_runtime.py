@@ -1,0 +1,217 @@
+"""Bundle the native dependencies of a staged Audacity Studio app before signing."""
+
+import os, plistlib, re, shutil, subprocess, sys
+from pathlib import Path
+
+app = Path(sys.argv[1]).resolve()
+fw_dir = app / "Contents" / "Frameworks"
+macos_dir = app / "Contents" / "MacOS"
+
+SYSTEM_PREFIXES = ("/System/", "/usr/lib/")
+framework_dirs = []
+
+def run(cmd, check=True):
+    return subprocess.run(cmd, check=check, capture_output=True, text=True)
+
+def is_macho(path: Path) -> bool:
+    if path.is_symlink() or not path.is_file():
+        return False
+    out = run(["file", "-b", str(path)], check=False).stdout
+    return "Mach-O" in out
+
+def otool_deps(path: Path):
+    out = run(["otool", "-L", str(path)]).stdout
+    deps = []
+    for line in out.splitlines()[1:]:
+        m = re.match(r"^\s+(.+?)\s+\(compatibility version", line)
+        if m:
+            deps.append(m.group(1))
+    return deps
+
+def otool_rpaths(path: Path):
+    out = run(["otool", "-l", str(path)]).stdout
+    rpaths = []
+    lines = out.splitlines()
+    for i, line in enumerate(lines):
+        if "cmd LC_RPATH" in line:
+            for j in range(i + 1, min(i + 4, len(lines))):
+                m = re.match(r"^\s+path\s+(.+?)\s+\(offset", lines[j])
+                if m:
+                    rpaths.append(m.group(1))
+    return rpaths
+
+def ensure_writable(p: Path):
+    if p.exists() and not p.is_symlink():
+        os.chmod(p, os.stat(p).st_mode | 0o200)
+
+def copy_framework(fw_name: str, src_fw: Path) -> Path:
+    dst_fw = fw_dir / f"{fw_name}.framework"
+    if dst_fw.exists():
+        return dst_fw
+    src_real = src_fw.resolve()
+    if src_real.parent not in framework_dirs:
+        framework_dirs.append(src_real.parent)
+    dst_ver_a = dst_fw / "Versions" / "A"
+    dst_ver_a.mkdir(parents=True, exist_ok=True)
+    # The app targets arm64. Qt's SDK also ships an Intel slice.
+    source = src_real / "Versions" / "A" / fw_name
+    arches = run(["lipo", "-archs", str(source)]).stdout.split()
+    if len(arches) > 1:
+        run(["lipo", str(source), "-thin", "arm64", "-output", str(dst_ver_a / fw_name)])
+    else:
+        shutil.copy2(source, dst_ver_a / fw_name)
+    ensure_writable(dst_ver_a / fw_name)
+    # Copy Resources (Info.plist required for strict codesign)
+    src_res = src_real / "Versions" / "A" / "Resources"
+    if src_res.exists():
+        shutil.copytree(src_res, dst_ver_a / "Resources", symlinks=True)
+    # Create standard macOS framework symlinks
+    os.symlink("A", dst_fw / "Versions" / "Current")
+    os.symlink(f"Versions/Current/{fw_name}", dst_fw / fw_name)
+    if (dst_ver_a / "Resources").exists():
+        os.symlink("Versions/Current/Resources", dst_fw / "Resources")
+    # Set clean install id & rpath pointing to Contents/Frameworks
+    bin_path = dst_ver_a / fw_name
+    run(["install_name_tool", "-id", f"@rpath/{fw_name}.framework/Versions/A/{fw_name}", str(bin_path)])
+    existing_rpaths = otool_rpaths(bin_path)
+    for rp in existing_rpaths:
+        if rp.startswith("/") and not rp.startswith("/usr/lib"):
+            run(["install_name_tool", "-delete_rpath", rp, str(bin_path)], check=False)
+    for needed in ("@loader_path/../../..", "@loader_path"):
+        if needed not in existing_rpaths:
+            run(["install_name_tool", "-add_rpath", needed, str(bin_path)], check=False)
+    print(f"  + Bundled framework: {fw_name}.framework")
+    return dst_fw
+
+def copy_dylib(src_path: Path) -> str:
+    base = src_path.name
+    dst = fw_dir / base
+    if not dst.exists():
+        real = src_path.resolve()
+        shutil.copy2(real, dst)
+        ensure_writable(dst)
+        run(["install_name_tool", "-id", f"@rpath/{base}", str(dst)])
+        existing_rpaths = otool_rpaths(dst)
+        for rp in existing_rpaths:
+            if rp.startswith("/") and not rp.startswith("/usr/lib"):
+                run(["install_name_tool", "-delete_rpath", rp, str(dst)], check=False)
+        if "@loader_path" not in existing_rpaths:
+            run(["install_name_tool", "-add_rpath", "@loader_path", str(dst)], check=False)
+        print(f"  + Bundled dylib: {base}")
+    return f"@rpath/{base}"
+
+def resolve_dep_source(dep: str, rpaths):
+    if dep.startswith("/"):
+        p = Path(dep)
+        return p if p.exists() else None
+    if dep.startswith("@rpath/"):
+        rel = dep[len("@rpath/"):]
+        # Check already bundled
+        if (fw_dir / rel).exists():
+            return None  # already present
+        # Resolve against the actual linked SDK, including siblings of
+        # previously copied frameworks (for example QtGui -> QtDBus).
+        for base in [Path(rp) for rp in rpaths if rp.startswith("/")] + framework_dirs:
+            cand = base / rel
+            if cand.is_file():
+                return cand
+    return None
+
+# Fixed-point traversal until zero external non-system dependencies remain
+processed = set()
+while True:
+    all_bins = []
+    for root in (macos_dir, fw_dir):
+        for p in root.rglob("*"):
+            if is_macho(p):
+                all_bins.append(p)
+    pending = [p for p in all_bins if p not in processed]
+    if not pending:
+        break
+
+    for binary in pending:
+        processed.add(binary)
+        ensure_writable(binary)
+        deps = otool_deps(binary)
+        # Keep the original search paths for lookup until dependencies are copied.
+        rpaths = otool_rpaths(binary)
+        changes = []
+        for rp in rpaths:
+            if rp.startswith("/") and not rp.startswith(SYSTEM_PREFIXES):
+                changes += ["-delete_rpath", rp]
+        if binary.parent == macos_dir and "@executable_path/../Frameworks" not in rpaths:
+            changes += ["-add_rpath", "@executable_path/../Frameworks"]
+        if binary.parent == fw_dir and "@loader_path" not in rpaths:
+            changes += ["-add_rpath", "@loader_path"]
+        if changes:
+            run(["install_name_tool", *changes, str(binary)])
+
+        for dep in deps:
+            if dep.startswith(SYSTEM_PREFIXES):
+                continue
+            # Framework dependency (either /opt/homebrew/.../Foo.framework/... or @rpath/Foo.framework/...)
+            fw_match = re.search(r"([^/]+)\.framework/", dep)
+            if fw_match:
+                fw_name = fw_match.group(1)
+                target_ref = f"@rpath/{fw_name}.framework/Versions/A/{fw_name}"
+                if not (fw_dir / f"{fw_name}.framework").exists():
+                    # Locate source .framework
+                    source = resolve_dep_source(dep, rpaths)
+                    if source:
+                        src_fw = next(p for p in source.parents if p.name == f"{fw_name}.framework")
+                        copy_framework(fw_name, src_fw)
+                        # Newly added framework will be discovered in next outer iteration
+                if dep != target_ref:
+                    run(["install_name_tool", "-change", dep, target_ref, str(binary)])
+                continue
+
+            # Regular dylib dependency
+            if dep.startswith("/"):
+                src = Path(dep)
+                if not src.exists():
+                    raise RuntimeError(f"Missing dylib dependency: {dep} (referenced by {binary})")
+                new_ref = copy_dylib(src)
+                run(["install_name_tool", "-change", dep, new_ref, str(binary)])
+            elif dep.startswith("@rpath/"):
+                rel = dep[len("@rpath/"):]
+                if not (fw_dir / rel).exists():
+                    src = resolve_dep_source(dep, rpaths)
+                    if src and src.exists():
+                        copy_dylib(src)
+
+# Check the staged files, including targets of symlinks and @rpath references.
+missing = []
+for binary in sorted(processed):
+    for dep in otool_deps(binary):
+        if dep.startswith(SYSTEM_PREFIXES):
+            continue
+        prefix, _, relative = dep.partition("/")
+        root = {"@rpath": fw_dir, "@loader_path": binary.parent,
+                "@executable_path": macos_dir}.get(prefix)
+        if root is None or not (root / relative).is_file():
+            missing.append((binary, dep))
+if missing:
+    print("ERROR: Unresolved bundle dependencies:", file=sys.stderr)
+    for binary, dep in missing:
+        print(f"  {binary} -> {dep}", file=sys.stderr)
+    sys.exit(1)
+print(f"  Verified dependencies for {len(processed)} binaries")
+
+# Respect the system requirement advertised by the installer. A local
+# Homebrew Qt may link libraries built only for the build machine's OS.
+info_path = app / "Contents" / "Info.plist"
+if info_path.exists():
+    with info_path.open("rb") as f:
+        minimum = plistlib.load(f)["LSMinimumSystemVersion"]
+    def version(value):
+        return (tuple(int(n) for n in value.split(".")) + (0, 0))[:3]
+    for binary in sorted(processed):
+        commands = run(["otool", "-arch", "arm64", "-l", str(binary)]).stdout
+        target = re.search(r"\bminos ([\d.]+)|LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version ([\d.]+)", commands)
+        if not target:
+            sys.exit(f"Cannot determine arm64 deployment target for {binary}")
+        required = target.group(1) or target.group(2)
+        if version(required) > version(minimum):
+            sys.exit(f"{binary.name} requires macOS {required}, but the app targets {minimum}. "
+                     "Rebuild with a compatible Qt SDK and dependencies before signing.")
+    print(f"  Verified arm64 deployment targets for macOS {minimum}")

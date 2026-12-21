@@ -36,7 +36,8 @@ for drawing different aspects of the label and its text box.
 
 #include <wx/log.h>
 #include <wx/tokenzr.h>
-#include <wx/datetime.h>
+#include <cmath>
+#include <limits>
 
 #include "au3-preferences/Prefs.h"
 #include "au3-project/Project.h"
@@ -453,17 +454,30 @@ void LabelStruct::MoveLabel(int iEdge, double fNewTime)
     updated = true;
 }
 
-static double SubRipTimestampToDouble(const wxString& ts)
+// Subtitle timecodes are elapsed durations, including hours beyond 23.
+static double SubtitleTimestamp(const wxString& ts, bool webvtt)
 {
-    wxString::const_iterator end;
-    wxDateTime dt;
-
-    if (!dt.ParseFormat(ts, wxT("%H:%M:%S,%l"), &end) || end != ts.end()) {
+    const auto parts = wxSplit(ts, ':');
+    const bool hasHours = parts.size() == 3;
+    if (!hasHours && !(webvtt && parts.size() == 2)) {
         throw LabelStruct::BadFormatException{};
     }
-
-    return dt.GetHour() * 3600 + dt.GetMinute() * 60 + dt.GetSecond()
-           + dt.GetMillisecond() / 1000.0;
+    const auto number = [](const wxString& field, size_t width, unsigned long maximum) {
+        unsigned long value;
+        if (field.size() != width || field.find_first_not_of(wxT("0123456789")) != wxString::npos
+            || !field.ToULong(&value) || value > maximum) {
+            throw LabelStruct::BadFormatException{};
+        }
+        return value;
+    };
+    const auto& last = parts.back();
+    if (last.size() != 6 || last[2] != (webvtt ? '.' : ',')) {
+        throw LabelStruct::BadFormatException{};
+    }
+    const auto hours = hasHours ? number(parts[0], std::max<size_t>(2, parts[0].size()), UINT_MAX) : 0;
+    const auto minutes = number(parts[hasHours ? 1 : 0], 2, 59);
+    const auto seconds = number(last.Left(2), 2, 59);
+    return hours * 3600.0 + minutes * 60.0 + seconds + number(last.Right(3), 3, 999) / 1000.0;
 }
 
 LabelStruct LabelStruct::Import(wxTextFile& file, int& index, LabelFormat format)
@@ -502,6 +516,9 @@ LabelStruct LabelStruct::Import(wxTextFile& file, int& index, LabelFormat format
                 token = toker.GetNextToken();
             }
 
+            if (!std::isfinite(t0) || !std::isfinite(t1)) {
+                throw BadFormatException{};
+            }
             sr.setTimes(t0, t1);
 
             title = token;
@@ -547,47 +564,37 @@ LabelStruct LabelStruct::Import(wxTextFile& file, int& index, LabelFormat format
         break;
     }
     case LabelFormat::SUBRIP:
+    case LabelFormat::WEBVTT:
     {
-        if ((int)file.GetLineCount() < index + 2) {
+        const bool webvtt = format == LabelFormat::WEBVTT;
+        const auto count = static_cast<int>(file.GetLineCount());
+        wxString timing = firstLine;
+        // A WebVTT cue identifier is optional and need not be numeric.
+        if (!webvtt || !firstLine.Contains(wxT("-->"))) {
+            long identifier;
+            if ((!webvtt && !firstLine.ToLong(&identifier)) || index >= count) {
+                throw BadFormatException{};
+            }
+            timing = file.GetLine(index++);
+        }
+        wxStringTokenizer fields(timing, wxT(" \t"));
+        const double t0 = SubtitleTimestamp(fields.GetNextToken(), webvtt);
+        if (fields.GetNextToken() != wxT("-->")) {
             throw BadFormatException{};
         }
-
-        long identifier;
-        // The first line should be a numeric counter; we can ignore it otherwise
-        if (!firstLine.ToLong(&identifier)) {
+        // Ignore positioning/style settings following the end time.
+        const double t1 = SubtitleTimestamp(fields.GetNextToken(), webvtt);
+        if (t1 < t0) {
             throw BadFormatException{};
         }
-
-        wxString timestamp = file.GetLine(index++);
-        // Parsing data of the form 'HH:MM:SS,sss --> HH:MM:SS,sss'
-        // Assume that the line is in exactly that format, with no extra whitespace
-        // and less than 24 hours.
-        if (timestamp.length() != 29) {
-            throw BadFormatException{};
-        }
-        if (!timestamp.substr(12, 5).IsSameAs(" --> ")) {
-            throw BadFormatException{};
-        }
-
-        double t0 = SubRipTimestampToDouble(timestamp.substr(0, 12));
-        double t1 = SubRipTimestampToDouble(timestamp.substr(17, 12));
-
         sr.setTimes(t0, t1);
-
-        // Assume that if there is an empty subtitle, there still is a second
-        // blank line after it
-        title = file[index++];
-
-        // Labels in audacity should be only one line, so join multiple lines
-        // with spaces.  This is not reversed on export.
-        while (index < (int)file.GetLineCount()
-               && !file.GetLine(index).IsEmpty()) {
-            title += " " + file.GetLine(index);
-            index++;
+        // Labels contain one line. Flatten multi-line captions as on SRT import.
+        while (index < count && !file.GetLine(index).empty()) {
+            if (!title.empty()) {
+                title += wxT(" ");
+            }
+            title += file.GetLine(index++);
         }
-
-        index++; // Skip over empty line
-
         break;
     }
     default:
@@ -597,21 +604,17 @@ LabelStruct LabelStruct::Import(wxTextFile& file, int& index, LabelFormat format
     return LabelStruct{ sr, title };
 }
 
-static wxString SubRipTimestampFromDouble(double timestamp, bool webvtt)
+static wxString SubtitleTimecode(double timestamp, bool webvtt)
 {
-    // Note that the SubRip format always uses the comma as its separator...
-    static constexpr auto subripFormat = wxT("%H:%M:%S,%l");
-    // ... while WebVTT always used the period.
-    // WebVTT also allows skipping the hour part, but doesn't require doing so.
-    static constexpr auto webvttFormat = wxT("%H:%M:%S.%l");
-
-    // dt is the datetime that is timestamp seconds after Jan 1, 1970 UTC.
-    wxDateTime dt { (time_t)timestamp };
-    dt.SetMillisecond(wxRound(timestamp * 1000) % 1000);
-
-    // As such, we need to use UTC when formatting it, or else the time will
-    // be shifted (assuming the user is not in the UTC timezone).
-    return dt.Format(webvtt ? webvttFormat : subripFormat, wxDateTime::UTC);
+    // Round the whole duration once so 59.9996 carries to the next minute.
+    const auto millis = std::round(std::max(0.0, timestamp) * 1000.0);
+    if (millis >= static_cast<double>(std::numeric_limits<long long>::max())) {
+        throw LabelStruct::BadFormatException{};
+    }
+    const auto total = static_cast<long long>(millis);
+    return wxString::Format(wxT("%02lld:%02lld:%02lld%c%03lld"),
+                            total / 3600000, total / 60000 % 60, total / 1000 % 60,
+                            webvtt ? '.' : ',', total % 1000);
 }
 
 void LabelStruct::Export(wxTextFile& file, LabelFormat format, int index) const
@@ -653,8 +656,8 @@ void LabelStruct::Export(wxTextFile& file, LabelFormat format, int index) const
         file.AddLine(wxString::Format(wxT("%d"), index + 1));
 
         file.AddLine(wxString::Format(wxT("%s --> %s"),
-                                      SubRipTimestampFromDouble(getT0(), format == LabelFormat::WEBVTT),
-                                      SubRipTimestampFromDouble(getT1(), format == LabelFormat::WEBVTT)));
+                                      SubtitleTimecode(getT0(), format == LabelFormat::WEBVTT),
+                                      SubtitleTimecode(getT1(), format == LabelFormat::WEBVTT)));
 
         file.AddLine(title);
         file.AddLine(wxT(""));
@@ -754,21 +757,35 @@ LabelFormat LabelTrack::FormatForFileName(const wxString& fileName)
 /// Import labels, handling files with or without end-times.
 void LabelTrack::Import(wxTextFile& in, LabelFormat format)
 {
-    if (format == LabelFormat::WEBVTT) {
-        BasicUI::ShowMessageBox(TranslatableString("label-track", "Importing WebVTT files is not currently supported."));
-        return;
-    }
-
-    int lines = in.GetLineCount();
-
+    const int lines = in.GetLineCount();
     mLabels.clear();
     mLabels.reserve(lines);
+    int index = 0;
+    const bool webvtt = format == LabelFormat::WEBVTT;
+    if (webvtt) {
+        if (!lines || !in.GetLine(0).StartsWith(wxT("WEBVTT"))) {
+            return;
+        }
+        // Skip the header and its optional metadata.
+        while (index < lines && !in.GetLine(index).empty()) {
+            ++index;
+        }
+    }
 
-    //Currently, we expect a tag file to have two values and a label
-    //on each line. If the second token is not a number, we treat
-    //it as a single-value label.
     bool error = false;
-    for (int index = 0; index < lines;) {
+    while (index < lines) {
+        const auto& line = in.GetLine(index);
+        if (line.empty()) {
+            ++index;
+            continue;
+        }
+        if (webvtt && (line == wxT("NOTE") || line.StartsWith(wxT("NOTE "))
+                       || line.StartsWith(wxT("NOTE\t")) || line == wxT("STYLE") || line == wxT("REGION"))) {
+            while (index < lines && !in.GetLine(index).empty()) {
+                ++index;
+            }
+            continue;
+        }
         try {
             // Let LabelStruct::Import advance index
             LabelStruct l { LabelStruct::Import(in, index, format) };

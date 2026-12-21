@@ -10,6 +10,9 @@ Paul Licameli split from Mix.cpp
 
 #include "MixAndRender.h"
 
+#include <cmath>
+#include <numeric>
+
 #include "au3-basic-ui/BasicUI.h"
 #include "au3-mixer/Mix.h"
 #include "au3-realtime-effects/RealtimeEffectList.h"
@@ -44,7 +47,12 @@ Track::Holder MixAndRender(const TrackIterRange<const WaveTrack>& trackRange,
 
     size_t numWaves = 0; /* number of wave tracks in the selection */
     size_t numMono = 0; /* number of mono, centre-panned wave tracks in selection*/
+    const auto outRate = std::llround(rate);
+    auto commonRate = outRate;
+    bool resampling = false;
     for (auto wt : trackRange) {
+        resampling |= wt->GetRate() != rate;
+        commonRate = std::gcd(commonRate, std::llround(wt->GetRate()));
         numWaves += wt->NChannels();
         if (IsMono(*wt) && wt->GetPan() == 0) {
             numMono++;
@@ -108,16 +116,30 @@ Track::Holder MixAndRender(const TrackIterRange<const WaveTrack>& trackRange,
     if (!oneinput) {
         mix->SetName(newTrackName);
     }
-    mix->MoveTo(mixStartTime);
-
     auto maxBlockLen = mix->GetIdealBlockSize();
 
     // If the caller didn't specify a time range, use the whole range in which
     // any input track had clips in it.
+    size_t preroll = 0;
     if (startTime == endTime) {
         startTime = mixStartTime;
         endTime = mixEndTime;
+        // Starting each resampler at its independently rounded first sample
+        // shifts the mix relative to playback. Start on a common source and
+        // output frame boundary, then discard the short lead-in. This avoids
+        // processing hours of silence for clips late on the timeline.
+        if (resampling && commonRate > 0 && outRate > 0 && mixStartTime > 0) {
+            const auto firstFrame = std::llround(mixStartTime * rate);
+            const auto period = outRate / commonRate;
+            // Leave 50 ms for the resampling filters when silence precedes
+            // the clip, even for integer rate ratios.
+            const auto aligned = std::max(0LL, firstFrame - outRate / 20) / period * period;
+            startTime = static_cast<double>(aligned) / rate;
+            preroll = static_cast<size_t>(firstFrame - aligned);
+        }
+        mixStartTime = std::round(mixStartTime * rate) / rate;
     }
+    mix->MoveTo(mixStartTime);
 
     Mixer mixer(
         std::move(waveArray), std::nullopt,
@@ -139,9 +161,13 @@ Track::Holder MixAndRender(const TrackIterRange<const WaveTrack>& trackRange,
                 break;
             }
 
-            for (auto channel : mix->Channels()) {
-                auto buffer = mixer.GetBuffer(channel->GetChannelIndex());
-                channel->AppendBuffer(buffer, format, blockLen, 1, effectiveFormat);
+            const auto skip = std::min(preroll, blockLen);
+            preroll -= skip;
+            if (skip < blockLen) {
+                for (auto channel : mix->Channels()) {
+                    auto buffer = mixer.GetBuffer(channel->GetChannelIndex());
+                    channel->AppendBuffer(buffer + skip * SAMPLE_SIZE(format), format, blockLen - skip, 1, effectiveFormat);
+                }
             }
 
             updateResult = pProgress->Poll(

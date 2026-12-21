@@ -57,7 +57,6 @@ final class LocalMCPServerManager {
         if d.object(forKey: Self.prefRequireAuthKey) != nil {
             requireBearerAuth = d.bool(forKey: Self.prefRequireAuthKey)
         }
-        ensurePersistentToken()
     }
 
     func attach(store: StudioStore) {
@@ -74,6 +73,7 @@ final class LocalMCPServerManager {
 
     func setRequireAuth(_ required: Bool) {
         requireBearerAuth = required
+        if listener != nil { prepareTokenIfNeeded() }
         UserDefaults.standard.set(required, forKey: Self.prefRequireAuthKey)
     }
 
@@ -87,7 +87,10 @@ final class LocalMCPServerManager {
         }
     }
 
-    private func ensurePersistentToken() {
+    // Opening an audio project should never need a Keychain for an unused
+    // server. Prepare it only on start or an explicit connection action.
+    func prepareTokenIfNeeded() {
+        guard requireBearerAuth, authToken.isEmpty else { return }
         switch MCPKeychainVault.readStatus(account: Self.tokenKeychainAccount) {
         case .found(let existing) where existing.hasPrefix("as_") && existing.count >= 24:
             authToken = existing
@@ -118,6 +121,7 @@ final class LocalMCPServerManager {
     func start() {
         guard !isRunning else { return }
         lastError = nil
+        prepareTokenIfNeeded()
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
@@ -179,7 +183,7 @@ final class LocalMCPServerManager {
             "port": Int(port),
             "authRequired": requireBearerAuth,
             "protocol": "streamable-http",
-            "version": "4.0.2"
+            "version": StudioVersion.current
         ]
         let url = StudioStore.appSupportDir.appendingPathComponent("agent-mcp-connection.json")
         if let data = try? JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted]) {
@@ -424,7 +428,7 @@ final class LocalMCPServerManager {
             ])
         }
         if method == "GET" && (path == "/health" || path == "/") {
-            let info: [String: Any] = ["ok": true, "service": "audacity-studio-mcp", "version": "4.0.2", "endpoint": endpointURL]
+            let info: [String: Any] = ["ok": true, "service": "audacity-studio-mcp", "version": StudioVersion.current, "endpoint": endpointURL]
             let d = (try? JSONSerialization.data(withJSONObject: info)) ?? Data()
             return ("200 OK", d, [:])
         }
@@ -528,7 +532,7 @@ final class LocalMCPServerManager {
                     "resources": ["subscribe": false, "listChanged": false],
                     "prompts": ["listChanged": false]
                 ],
-                "serverInfo": ["name": "audacity-studio", "version": "4.0.2"]
+                "serverInfo": ["name": "audacity-studio", "version": StudioVersion.current]
             ])
 
         case "ping":
@@ -633,6 +637,7 @@ final class LocalMCPServerManager {
                     "lufsMomentary": Double(loud.momentary_lufs),
                     "lufsShortTerm": Double(loud.short_term_lufs),
                     "lufsIntegrated": Double(loud.integrated_lufs),
+                    "loudnessIncomplete": loud.incomplete,
                     "truePeakMaxDbtp": Double(loud.true_peak_max)
                 ]
                 return (true, jsonString(obj))
@@ -641,8 +646,15 @@ final class LocalMCPServerManager {
 
         case "audacity_new_project":
             let sr = dbl("sampleRate", 48000.0)
+            guard (8000...384000).contains(sr) else {
+                return (false, "Sample rate must be between 8000 and 384000 Hz.")
+            }
+            guard store.refreshSnapshot(), !store.telemetry.recording && !store.snapshot.dirty else {
+                return (false, "Finish recording and save or discard the current project in Audacity Studio first.")
+            }
             let ok = au_project_new(sr)
             if ok {
+                store.resetWorkspaceUIState()
                 store.refreshSnapshot(invalidateWaveforms: true)
                 store.recordProvenance(actor: "external-agent", serverOrAgent: "Local MCP", action: name, detail: "New project @ \(Int(sr)) Hz")
             }
@@ -1042,7 +1054,7 @@ final class LocalMCPServerManager {
             case "by_tracks":
                 ok = path.withCString { p in format.withCString { f in au_export_multiple_by_tracks(p, f, sr, nil) } }
             case "by_labels":
-                ok = path.withCString { p in format.withCString { f in au_export_multiple_by_labels(p, f, sr, nil) } }
+                ok = path.withCString { p in format.withCString { f in au_export_multiple_by_labels_ex(p, f, sr, Int32(ch), nil) } }
             case "selection":
                 let t0 = dbl("t0", store.snapshot.selection.t0), t1 = dbl("t1", store.snapshot.selection.t1)
                 ok = path.withCString { p in format.withCString { f in au_export_audio_ex(p, f, sr, Int32(ch), true, boolVal("selectedTracksOnly", false), t0, t1, nil) } }

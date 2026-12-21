@@ -18,9 +18,11 @@
 *//*******************************************************************/
 #include "EffectBase.h"
 
+#include <algorithm>
 #include <thread>
 #include "au3-basic-ui/BasicUI.h"
 #include "au3-module-manager/ConfigInterface.h"
+#include "EffectManager.h"
 #include "EffectOutputTracks.h"
 #include "au3-module-manager/PluginManager.h"
 #include "au3-project-rate/QualitySettings.h"
@@ -119,14 +121,25 @@ bool EffectBase::DoEffect(EffectSettings& settings,
     mT0 = selectedRegion.t0();
     mT1 = selectedRegion.t1();
     if (mT1 > mT0) {
-        // there is a selection: let's fit in there...
-        // MJS: note that this is just for the TTC and is independent of the track rate
-        // but we do need to make sure we have the right number of samples at the project rate
-        double quantMT0 = QUANTIZED_TIME(mT0, mProjectRate);
-        double quantMT1 = QUANTIZED_TIME(mT1, mProjectRate);
-        duration = quantMT1 - quantMT0;
+        // Keep the original endpoints for GetBounds on each track. A
+        // selection may contain many track samples but no project frames.
+        // For generators use the selected tracks' sample grid if shared.
+        duration = mT1 - mT0;
+        const auto selected = mTracks->Selected<WaveTrack>();
+        if (!selected.empty()) {
+            const auto& first = **selected.begin();
+            const auto rate = first.GetRate();
+            if (std::all_of(selected.begin(), selected.end(),
+                            [rate](const auto* track) { return track->GetRate() == rate; })) {
+                duration = (first.TimeToLongSamples(mT1) - first.TimeToLongSamples(mT0)).as_double() / rate;
+            }
+        }
         isSelection = true;
-        mT1 = mT0 + duration;
+    } else if (GetType() == EffectTypeGenerate && (flags & EffectManager::kConfigured)
+               && settings.extra.GetDuration() > 0) {
+        // A configured generator can insert at a cursor. Keep the replacement
+        // range empty and use the requested duration for its new audio.
+        duration = settings.extra.GetDuration();
     }
 
     // This is happening inside EffectSettingsAccess::ModifySettings
