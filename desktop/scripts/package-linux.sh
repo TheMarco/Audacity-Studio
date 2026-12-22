@@ -37,8 +37,12 @@ chmod 755 "$root/AppRun"
 # Preserve the unmodified type-2 runtime from this build, replacing its
 # compressed filesystem only. Never write a partial output over the original.
 head -c "$offset" "$image" > "$work/Studio.AppImage"
-mksquashfs "$root" "$work/app.squashfs" -quiet -noappend -all-root -comp xz -b 1M
+# The type-2 runtime in this toolchain decodes zstd and zlib.
+mksquashfs "$root" "$work/app.squashfs" -quiet -noappend -all-root -comp zstd -b 1M
 cat "$work/app.squashfs" >> "$work/Studio.AppImage"
 chmod 755 "$work/Studio.AppImage"
 test "$("$work/Studio.AppImage" --appimage-offset)" = "$offset"
+mkdir "$work/verify"
+(cd "$work/verify" && "$work/Studio.AppImage" --appimage-extract >/dev/null)
+cmp "$root/AppRun" "$work/verify/squashfs-root/AppRun"
 mv "$work/Studio.AppImage" "$image"
