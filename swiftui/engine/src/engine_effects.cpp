@@ -960,8 +960,8 @@ static bool updateEffectParams(EffectPlugin* plugin, EffectSettings& settings, c
 
 using namespace au_studio;
 
-extern "C" {
-
+// Public definitions inherit C linkage from audacity_engine.h.
+// Keep file-local helpers with C++ return types outside that linkage.
 char* au_effects_list_json(void) {
     try {
         auto& st = EngineState::get();
@@ -1774,7 +1774,6 @@ char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
     } AU_CATCH_ALL_RET(dupCString("{\"ok\":false,\"log\":[\"Macro execution error\"]}"))
 }
 
-} // extern "C"
 
 bool au_studio::applyLoudnessStep(EngineState& st, const std::string& id, const std::string& params,
                                 const std::vector<int64_t>& tracks, double t0, double t1) {

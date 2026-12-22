@@ -1,7 +1,6 @@
 """Run the same worker protocol as the editor with only generated audio."""
 import json
 import math
-import os
 from pathlib import Path
 import shutil
 import struct
@@ -17,7 +16,10 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
     def job(op, src=None, **params):
         folder = root / str(len(list(root.iterdir())))
         folder.mkdir()
-        if src:
+        if isinstance(src, list):
+            for i, track in enumerate(src):
+                shutil.copy(track, folder / f'track-{i}.wav')
+        elif src:
             shutil.copy(src, folder / ("input" + src.suffix))
             params["extension"] = src.suffix[1:]
         (folder / "request.json").write_text(json.dumps({"op": op, **params}))
@@ -51,4 +53,16 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
     keep, remove = tones(filtered)
     print("Spectral repair 440/2200 Hz:", keep, remove)
     assert abs(keep-6000)<100 and abs(remove)<600
-    print("PASS WAV, FLAC, project reopen, invert and spectral repair")
+    multi, _ = job("save", [src, inv / "output.wav"], tracks=[
+        dict(name="Original", gain=-6, pan=-.2, mute=True),
+        dict(name="Inverted", gain=3, pan=.4, solo=True)])
+    folder, reopened = job("project", multi / "output.aup3", separate=True, float32=True)
+    left, right = reopened["tracks"]
+    assert left["name"] == "Original" and left["mute"] and abs(left["gainDb"]+6)<.001
+    assert right["name"] == "Inverted" and right["solo"] and abs(right["pan"]-.4)<.001
+    for i, sign in enumerate((1,-1)):
+        wav = (folder / f'track-{i}.wav').read_bytes()
+        assert struct.unpack_from("<H",wav,20)[0] == 3, "Intermediate render must be float"
+        pcm = struct.unpack_from("<48000f",wav,wav.index(b"data")+8)
+        assert abs(sign*pcm[4]-.209)<.005, pcm[4]
+    print("PASS WAV, FLAC, project reopen, invert, spectral repair and independent float stems")

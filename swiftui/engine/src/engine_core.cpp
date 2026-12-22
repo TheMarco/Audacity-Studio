@@ -7,6 +7,7 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <sqlite3.h>
+#include <sndfile.h>
 
 // Required static registration for SQLite sample blocks (mirrors au3wrap/internal/au3project.cpp)
 #include "au3-project-file-io/SqliteSampleBlock.cpp"
@@ -59,7 +60,8 @@
 #include <locale>
 #include <sstream>
 #include <thread>
-#include <sys/stat.h>
+#include <filesystem>
+#include <string_view>
 
 namespace au_studio {
 
@@ -529,9 +531,10 @@ bool EngineSettings::Flush() noexcept {
 // ============================================================================
 
 static bool sameFile(const std::string& first, const std::string& second) {
-    struct stat a{}, b{};
-    return !first.empty() && !second.empty() && stat(first.c_str(), &a) == 0
-        && stat(second.c_str(), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+    if (first.empty() || second.empty()) return false;
+    std::error_code error;
+    return std::filesystem::equivalent(std::filesystem::u8path(first),
+                                       std::filesystem::u8path(second), error);
 }
 
 std::string uniqueExportPath(std::set<std::string>& usedLowerNames, const std::string& rawStem,
@@ -739,8 +742,8 @@ protected:
 
 using namespace au_studio;
 
-extern "C" {
-
+// Public definitions inherit C linkage from audacity_engine.h.
+// Keep file-local helpers with C++ return types outside that linkage.
 int au_engine_abi_version(void) {
     return 1;
 }
@@ -1118,8 +1121,8 @@ bool au_project_open_version(const char* path, bool use_autosave) {
             st.setError("This project is already open");
             return false;
         }
-        struct stat info{};
-        if (stat(path, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size == 0) {
+        const QFileInfo info(QString::fromUtf8(path));
+        if (!info.isFile() || info.size() <= 0) {
             st.setError("Project file is missing or empty: " + std::string(path));
             return false;
         }
@@ -1746,7 +1749,7 @@ char* au_export_formats_json(void) {
 
 static bool doExportRange(AudacityProject& project, const char* path, const char* format_id,
                           double sample_rate, int channels, bool use_time_range, bool selected_tracks_only,
-                          double t0, double t1) {
+                          double t0, double t1, bool floatWave = false) {
     auto& reg = ExportPluginRegistry::Get();
     auto [plugin, fmtIdx] = reg.FindFormat(utf8ToWx(format_id && format_id[0] ? format_id : "WAV"));
     if (!plugin) {
@@ -1788,6 +1791,12 @@ static bool doExportRange(AudacityProject& project, const char* path, const char
                 return std::abs(rate - a) < std::abs(rate - b);
             });
         }
+        // Intermediate desktop renders must preserve quiet material and
+        // samples over 0 dBFS. Leave the normal export defaults unchanged.
+        if (floatWave && !editor->SetValue(SF_FORMAT_WAV, int(SF_FORMAT_FLOAT))) {
+            EngineState::get().setError("Float WAV export is unavailable");
+            return false;
+        }
         params = ExportUtils::ParametersFromEditor(*editor);
     }
 
@@ -1813,13 +1822,17 @@ static bool doExportRange(AudacityProject& project, const char* path, const char
 }
 
 bool au_export_audio_ex(const char* path, const char* format_id, double sample_rate, int channels,
-                        bool use_time_range, bool selected_tracks_only, double t0, double t1, const char*) {
+                        bool use_time_range, bool selected_tracks_only, double t0, double t1, const char* options) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !path || !path[0]) return false;
+        rapidjson::Document opts;
+        const bool floatWave = format_id && std::string_view(format_id) == "WAV" && options
+            && !opts.Parse(options).HasParseError() && opts.IsObject() && opts.HasMember("float32")
+            && opts["float32"].IsBool() && opts["float32"].GetBool();
         return doExportRange(*st.project, path, format_id, sample_rate, channels,
-                             use_time_range, selected_tracks_only, t0, t1);
+                             use_time_range, selected_tracks_only, t0, t1, floatWave);
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -2136,5 +2149,3 @@ bool au_prefs_set_json(const char* json) {
         return ok;
     } AU_CATCH_ALL_RET(false)
 }
-
-} // extern "C"

@@ -1,6 +1,11 @@
 name: Studio native engine
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      platforms:
+        type: string
+        default: '["linux", "windows"]'
   push:
     branches: [codex/studio-desktop]
     paths:
@@ -12,38 +17,51 @@ permissions:
 jobs:
   engine:
     name: Engine on ${{ matrix.platform }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.platform == 'windows' && 'windows-2022' || 'ubuntu-24.04' }}
     timeout-minutes: 55
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { platform: linux, runner: ubuntu-24.04, qt: linux_gcc_64 }
-          - { platform: windows, runner: windows-2022, qt: win64_msvc2022_64 }
+        platform: ${{ fromJSON(inputs.platforms || '["linux","windows"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
           submodules: true
           persist-credentials: false
+      - name: Identify engine and pinned dependencies
+        shell: bash
+        id: source
+        run: |
+          echo "key=$(git ls-tree HEAD -- au3 muse muse_deps swiftui/engine src share buildscripts .github/workflows/studio-engine.yml | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+      - name: Reuse a tested engine for an unchanged source tree
+        id: runtime
+        uses: actions/cache@v4
+        with:
+          key: au3-runtime-${{ matrix.platform }}-${{ steps.source.outputs.key }}
+          path: studio-runtime
       - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && steps.runtime.outputs.cache-hit != 'true'
       - name: Install audio development libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build patchelf p7zip-full libasound2-dev libpulse-dev libjack-jackd2-dev libudev-dev libgtk-3-dev libgl1-mesa-dev libsndfile1-dev libxkbcommon-dev libxkbcommon-x11-0
       - uses: jurplel/install-qt-action@v4
+        if: steps.runtime.outputs.cache-hit != 'true'
         with:
           version: '6.10.1'
           host: ${{ matrix.platform }}
           target: desktop
-          arch: ${{ matrix.qt }}
+          arch: ${{ matrix.platform == 'windows' && 'win64_msvc2022_64' || 'linux_gcc_64' }}
           cache: true
       - name: Configure shared AU3 engine
+        if: steps.runtime.outputs.cache-hit != 'true'
         run: cmake -S swiftui/engine -B build-engine -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Compile native worker
+        if: steps.runtime.outputs.cache-hit != 'true'
         run: cmake --build build-engine --target studio-engine --parallel 4
       - name: Collect runtime libraries and Nyquist
+        if: steps.runtime.outputs.cache-hit != 'true'
         run: python swiftui/engine/stage_desktop.py build-engine studio-runtime
       - name: Process generated audio and reopen an Audacity project
         run: python swiftui/engine/tests/desktop_roundtrip.py studio-runtime/studio-engine${{ runner.os == 'Windows' && '.exe' || '' }}

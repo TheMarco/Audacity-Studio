@@ -371,8 +371,8 @@ static void pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
 
 using namespace au_studio;
 
-extern "C" {
-
+// Public definitions inherit C linkage from audacity_engine.h.
+// Keep file-local helpers with C++ return types outside that linkage.
 // ============================================================================
 // Transport, Playback, Recording & Live Metering
 // ============================================================================
@@ -1188,5 +1188,3 @@ bool au_loudness_normalize_target(double t0, double t1, double target_lufs,
         return false;
     } AU_CATCH_ALL_RET(false)
 }
-
-} // extern "C"

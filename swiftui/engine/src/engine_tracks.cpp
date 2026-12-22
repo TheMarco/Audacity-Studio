@@ -20,8 +20,8 @@
 
 using namespace au_studio;
 
-extern "C" {
-
+// Public definitions inherit C linkage from audacity_engine.h.
+// Keep file-local helpers with C++ return types outside that linkage.
 // ============================================================================
 // Tracks & Multitrack Mixer
 // ============================================================================
@@ -1383,5 +1383,3 @@ bool au_label_delete(int64_t label_track_id, int64_t label_id) {
         return true;
     } AU_CATCH_ALL_RET(false)
 }
-
-} // extern "C"

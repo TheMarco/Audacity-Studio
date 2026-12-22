@@ -38,8 +38,19 @@ QJsonDocument run(const QJsonObject& request) {
     if (op == "effects") return take(au_effects_list_json());
     if (op == "parameters") return take(au_effect_get_params_json(plugin.constData()));
     if (op == "formats") return take(au_export_formats_json());
+    const auto stems = request["tracks"].toArray();
     if (op == "project") {
-        check(au_project_open_version(file("input.aup3"), false), "Cannot open this project");
+        check(au_project_open_version(file(request["extension"] == "aup4" ? "input.aup4" : "input.aup3"), false),
+              "Cannot open this project");
+    } else if (op == "save" && !stems.isEmpty()) {
+        for (qsizetype i = 0; i < stems.size(); ++i) {
+            const auto stem = stems.at(i).toObject();
+            const auto path = file(QString("track-%1.wav").arg(i));
+            const auto name = stem["name"].toString().toUtf8();
+            const char* paths[] = {path.constData()};
+            const char* names[] = {name.constData()};
+            check(au_import_stems(paths, names, 1, 0), "Track import failed");
+        }
     } else {
         const auto ext = request["extension"].toString("wav").toLower();
         if (!QStringList{"wav","aiff","aif","flac","ogg","oga","opus","mp3","mp2","wv","m4a","wma","mp4","aac","caf"}.contains(ext))
@@ -54,8 +65,39 @@ QJsonDocument run(const QJsonObject& request) {
     const auto first = tracks.at(0).toObject();
     const auto channels = first["channels"].toInt(2);
     if (op == "save") {
+        for (qsizetype i = 0; i < stems.size(); ++i) {
+            const auto t = stems.at(i).toObject();
+            const auto id = tracks.at(i).toObject()["id"].toInteger();
+            check(au_track_set_gain_db(id, t["gain"].toDouble()) && au_track_set_pan(id, t["pan"].toDouble())
+                  && au_track_set_solo(id, t["solo"].toBool()) && au_track_set_mute(id, t["mute"].toBool()),
+                  "Could not set track mix");
+        }
         check(au_project_save_as(file("output.aup3")), "Cannot save project");
         return QJsonDocument(snapshot);
+    }
+    const char* precision = request["float32"].toBool() ? R"({"float32":true})" : nullptr;
+    if (op == "project" && request["separate"].toBool()) {
+        // Work on the disposable project copy only. Preserve gain, pan and
+        // mute/solo as editable controls instead of baking them into the PCM.
+        QJsonArray exported;
+        for (const auto& entry : tracks) {
+            const auto id = entry.toObject()["id"].toInteger();
+            check(au_track_set_selected(id, false) && au_track_set_mute(id, false)
+                  && au_track_set_solo(id, false) && au_track_set_gain_db(id, 0)
+                  && au_track_set_pan(id, 0), "Cannot isolate project track");
+        }
+        for (const auto& entry : tracks) {
+            const auto t = entry.toObject();
+            if (t["clips"].toArray().isEmpty()) continue;
+            const auto id = t["id"].toInteger();
+            const auto path = file(QString("track-%1.wav").arg(exported.size()));
+            check(au_track_set_selected(id, true)
+                  && au_export_audio_ex(path, "WAV", 48000, t["channels"].toInt(2), false, true, 0, 0, precision)
+                  && au_track_set_selected(id, false), "Cannot render project track");
+            exported.append(entry);
+        }
+        check(!exported.isEmpty(), "Project contains no audio clips");
+        return QJsonDocument(QJsonObject{{"tracks",exported}});
     }
     if (op == "loudness") return take(au_analyze_loudness_json(0, snapshot["duration"].toDouble(), false));
     if (op == "effect") {
@@ -72,7 +114,7 @@ QJsonDocument run(const QJsonObject& request) {
         throw std::runtime_error("Unsupported export format");
     const auto out = file("output." + format.toLower());
     check(au_export_audio(out, format.toUtf8(), 48000, tracks.size() > 1 ? 2 : channels,
-                          false, 0, 0, nullptr), "Audio export failed");
+                          false, 0, 0, precision), "Audio export failed");
     return take(au_state_snapshot_json());
 }
 }
