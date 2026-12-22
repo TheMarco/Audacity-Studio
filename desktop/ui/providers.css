@@ -342,3 +342,8 @@
 .pv-dialog .song{background:#191a20;border-radius:8px;padding:12px;margin-block:8px}
 .song strong{display:block;margin-bottom:6px}
 .song button{color:#8fcbff;background:#2c303a;margin:2px}
+.pv-dialog [hidden]{display:none}
+.pv-form .pv-lookup{align-self:flex-start;color:#9bcaff;background:#333c4c}
+.pv-recent{max-width:200px;text-overflow:ellipsis}
+.pv-detail{min-width:0}
+.pv-body{grid-template-columns:minmax(160px,220px) minmax(0,1fr)}

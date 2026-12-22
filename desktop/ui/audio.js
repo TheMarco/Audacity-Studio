@@ -1,3 +1,4 @@
+import {automate} from './envelope.js';
 import {RATE, db, schedule, duration} from './session.js';
 import {decodeWav, encodeWav} from './wav.js';
 
@@ -58,18 +59,38 @@ export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infin
     if(bypassPan)gain.connect(bus);else gain.connect(pan).connect(bus);
     gain.gain.value=db(t.gain);
     pan.pan.value=t.pan;
-    return {input:low,low:low.gain,high:high.gain,gain:gain.gain,pan:pan.pan};
+    // Do not sum stereo channels for metering. Opposite phases would
+    // cancel, making an audible channel look silent. Attach on demand.
+    let taps;
+    function tap(){
+      if(!taps){
+        const splitter=ctx.createChannelSplitter(2);
+        pan.connect(splitter);
+        taps=[0,1].map(i=>{
+          const analyzer=ctx.createAnalyser();analyzer.fftSize=1024;
+          splitter.connect(analyzer,i);return analyzer;
+        });
+      }
+      return taps;
+    }
+    return {input:low,low:low.gain,high:high.gain,gain:gain.gain,pan:pan.pan,tap};
   });
   const cues=schedule(tracks,frame).filter(c=>frame+c.delay<until);
-  for(const cue of cues)cue.frames=Math.min(cue.frames,until-frame-cue.delay);
+  const ramps=[];
   for(const cue of cues){
     const src=ctx.createBufferSource();
     src.buffer=bufferFor(ctx,tracks[cue.index].channels);
-    src.connect(strips[cue.index].input);
+    const input=strips[cue.index].input;
+    if(cue.curve){
+      const fade=ctx.createGain();
+      src.connect(fade).connect(input);
+      ramps.push([fade.gain,cue]);
+    }else src.connect(input);
     sources.push(src);
   }
   const start=ctx.currentTime+(monitor ? .021:0);
-  cues.forEach(({delay,offset,frames},i)=>sources[i].start(start+delay/RATE,offset/RATE,frames/RATE));
+  for(const [param,cue] of ramps)automate(param,cue.curve,start+cue.delay/RATE,cue.frames/RATE);
+  cues.forEach(({delay,offset,frames},i)=>sources[i].start(start+delay/RATE,offset/RATE,Math.min(frames,until-frame-delay)/RATE));
   return {meters,ctx,start,frame,strips,
     stop(){for(const src of sources){src.stop();src.disconnect()} bus.disconnect()},
     update(i,k,value){strips[i][k].setTargetAtTime(k==='gain'?db(value):value,ctx.currentTime,.012)}

@@ -20,6 +20,10 @@ const tools=[
   tool('studio_split','Split a clip at an absolute time in seconds, retaining both halves.',{
     track,clip:{type:'integer',minimum:1},seconds:number(0,86400)
   },['track','clip','seconds']),
+  tool('studio_delete','Delete one clip with undo. Deleting the last clip removes its track.',target,['track','clip']),
+  tool('studio_marker','Add a named point or region in seconds.',{title:{type:'string',maxLength:4096},start:number(0,86400),end:number(0,86400)},['start','title']),
+  tool('studio_gain_point','Set one volume point in clip-relative seconds, with linear level from silent (0) to unity (1).',{...target,seconds:number(0,86400),level:number(0,1)},['track','clip','seconds','level']),
+  tool('studio_fades','Set non-destructive linear fades in seconds. Zero for both removes the clip envelope.',{...target,fadeIn:number(0,86400),fadeOut:number(0,86400)},['track','clip','fadeIn','fadeOut']),
   tool('studio_move','Move a clip to an absolute position in seconds.',{...target,seconds:number(0,86400)},['track','clip','seconds']),
   tool('studio_trim','Trim seconds from one or both ends of a clip.',{...target,left:number(0,86400),right:number(0,86400)},['track','clip']),
   tool('studio_duplicate','Copy a clip to an absolute position in seconds.',{...target,seconds:number(0,86400)},['track','clip','seconds']),

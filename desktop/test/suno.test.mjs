@@ -8,6 +8,7 @@ test('artwork and song pages are distinct from audio and keep their clip IDs',()
   assert.equal(songs(result)[0].id,'song-1');
   assert.deepEqual(extractAudio(result),[]);
   assert.equal(songs({content:[{text:'{"clip_ids":["take-A","take-B"]}'}]}).length,2);
+  assert.equal(songs({structuredContent:{},content:[{text:'{"clips":[],"clip_ids":["take-A"]}'}]})[0].id,'take-A');
   assert.equal(rankTools([{name:'account-upgrade',description:'Buy Suno credits to create a song'},{name:'audio-create'}])[0].name,'audio-create');
   assert.equal(extractAudio({content:[{type:'audio',mimeType:'audio/mpeg',data:'YQ=='}]})[0].url,'data:audio/mpeg;base64,YQ==');
 });

@@ -4,7 +4,7 @@ const groups=new Map();
 export function clearSplits(){groups.clear()}
 export function payload(result){
   let body=result.structuredContent;
-  if(!body)for(const {text} of result.content||[]){
+  if(!body||!Object.keys(body).length)for(const {text} of result.content||[]){
     if(!text)continue;
     try{body=JSON.parse(text);break}catch{}
   }
@@ -14,7 +14,8 @@ export function payload(result){
 }
 export function songs(result){
   const data=payload(result);
-  const items=data.clips??data.items??data.songs??data.clip_ids?.map(id=>({id}))??[data];
+  const versions=data.clips??data.items??data.songs;
+  const items=versions?.length?versions:Array.isArray(data.clip_ids)?data.clip_ids.map(id=>({id})):[data];
   return Array.isArray(items)?items.map(c=>({...c,id:c.id??c.clip_id}))
     .filter(c=>typeof c.id==='string'&&/^[a-zA-Z0-9_-]{1,255}$/.test(c.id)):[];
 }
@@ -91,11 +92,12 @@ export function songActions(out,{result,tools,call,preview,importAudio,approve})
     box.append(heading,actions,options,message);out.append(box);
     const active=()=>box.isConnected;
     const progress=text=>message.textContent=text;
-    const run=fn=>async()=>{
+    const run=(fn,listen=false)=>async()=>{
       if(box.inert)return;
       box.inert=true;progress('Contacting Suno…');
       try{
-        if(!['complete','completed','ready'].includes(item.status)&&names.has('audio-wait')){
+        if(item.failure||['failed','error'].includes(item.status))return progress(item.failure||'This take could not be generated.');
+        if(!(listen&&item.status==='streaming')&&!['complete','completed','ready'].includes(item.status)&&names.has('audio-wait')){
           const updated=payload(await call('audio-wait',{id:item.id,until:'complete'}));
           if(updated.status!=='complete')return progress('Still finishing. Try again shortly.');
           item.status='complete';
@@ -109,7 +111,7 @@ export function songActions(out,{result,tools,call,preview,importAudio,approve})
       const url='https://api.suno.com/v0/audio/'+item.id+'/stream';
       await preview(playing?null:url); playing=!playing;
       progress(playing?'Playing · click Listen to stop':'Stopped');
-    }));
+    },true));
     const format=document.createElement('select');
     format.setAttribute('aria-label','Download format');
     format.add(new Option('MP3','mp3'));format.add(new Option('WAV','wav'));

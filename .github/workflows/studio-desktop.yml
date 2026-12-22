@@ -117,7 +117,7 @@ jobs:
             libayatana-appindicator3-dev patchelf libfuse2t64 \
             librsvg2-dev \
             libssl-dev \
-            libxdo-dev xvfb xauth libxkbcommon-x11-0 libsndfile1 libjack-jackd2-0
+            libxdo-dev xvfb xauth dbus-daemon libxkbcommon-x11-0 libsndfile1 libjack-jackd2-0
 
       - name: Install dependencies
         working-directory: desktop
@@ -152,21 +152,39 @@ jobs:
         working-directory: desktop/src-tauri
         run: "cargo test --locked --release"
 
-      - name: Exercise packaged Linux engine and AppImage editor
+      - name: Exercise the Debian package's engine and editor
         working-directory: desktop
         timeout-minutes: 5
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-          APPIMAGE_EXTRACT_AND_RUN: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          NO_AT_BRIDGE: "1"
         run: |
           set -euo pipefail
           dpkg-deb -x src-tauri/target/release/bundle/deb/*.deb "$RUNNER_TEMP/debian"
           worker=$(find "$RUNNER_TEMP/debian" -type f -path '*/engine/studio-engine' -print -quit)
           test -x "$worker"
-          python3 ../swiftui/engine/tests/desktop_roundtrip.py "$worker"
+          python3 -u ../swiftui/engine/tests/desktop_roundtrip.py "$worker"
+          python3 -u test/codec-smoke.py "$worker"
+          xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$RUNNER_TEMP/debian/usr/bin/audacity-studio-desktop" --engine
+
+      - name: Exercise the AppImage entry point and bundled engine
+        working-directory: desktop
+        timeout-minutes: 4
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          NO_AT_BRIDGE: "1"
+        run: |
+          set -euo pipefail
           image=$(realpath src-tauri/target/release/bundle/appimage/*.AppImage)
           chmod +x "$image"
-          xvfb-run -a python3 test/native-smoke.py "$image" --engine
+          # Extract on runners without FUSE. Launch the image's own AppRun
+          # so its runtime and library setup are exercised with stdio intact.
+          (cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null)
+          root="$RUNNER_TEMP/squashfs-root"
+          test -x "$root/AppRun"
+          xvfb-run -a dbus-run-session -- env APPIMAGE="$image" APPDIR="$root" python3 -u test/native-smoke.py "$root/AppRun" --engine
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
@@ -239,7 +257,21 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "Install failed ($($install.ExitCode))" }
           python ../swiftui/engine/tests/desktop_roundtrip.py "$dest/engine/studio-engine.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Installed engine test failed' }
-          python test/native-smoke.py "$dest/audacity-studio-desktop.exe" --engine
+          python -u test/codec-smoke.py "$dest/engine/studio-engine.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed codec test failed' }
+          python -u test/native-smoke.py "$dest/audacity-studio-desktop.exe" --engine
+
+      - name: Verify MSI administrative image
+        working-directory: desktop
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $msi = Get-Item src-tauri/target/release/bundle/msi/*.msi
+          $dest = Join-Path $env:RUNNER_TEMP 'StudioMSI'
+          $admin = Start-Process -FilePath msiexec.exe -ArgumentList @('/a', ('"' + $msi.FullName + '"'), '/qn', ('TARGETDIR="' + $dest + '"')) -Wait -PassThru
+          if ($admin.ExitCode -ne 0) { throw "MSI extraction failed ($($admin.ExitCode))" }
+          $app = Get-ChildItem $dest -Recurse -Filter audacity-studio-desktop.exe | Select-Object -First 1
+          if (!$app -or !(Test-Path (Join-Path $app.DirectoryName 'engine/studio-engine.exe'))) { throw 'Incomplete MSI' }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

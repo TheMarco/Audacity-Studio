@@ -44,7 +44,7 @@ Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whis
 | Edition | Availability |
 | --- | --- |
 | **Mac · 4.0.5** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
-| **Desktop Preview · Windows, Linux and Mac** | [Preview guide](desktop/README.md) · [Build artifacts](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml). A separate WAV multitrack editor with its own session format and a smaller set of MCP tools. |
+| **Desktop Preview · Windows, Linux and Mac** | [Preview guide](desktop/README.md) · [Build artifacts](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml). Windows and Linux include the Audacity C++ worker, waveform and multitrack views, spectral repair, mixer, AI Studio and local MCP. The portable Mac build is an interface preview. |
 
 Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upgrading from 4.0.4 or earlier, save your work and quit Studio first. Starting with 4.0.5, choose **Audacity Studio → Check for Updates…** to manage automatic updates.
 
@@ -52,7 +52,7 @@ Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upg
 
 ## Under the hood
 
-The [native Mac editor](swiftui/README.md#build--run) uses the Audacity C++ audio engine, SwiftUI and Metal. The [cross-platform preview](desktop/) uses Tauri and Web Audio. The [website](website/) includes the interactive demo, film and searchable manual.
+The [native Mac editor](swiftui/README.md#build--run) uses the Audacity C++ audio engine, SwiftUI and Metal. The [cross-platform preview](desktop/) uses Tauri and Web Audio for playback. Windows and Linux run the same C++ engine in a separate process for formats, Audacity projects, analysis and offline effects. The [website](website/) includes the interactive demo, film and searchable manual.
 
 Audacity Studio is an independent fork of [Audacity 4.0.2](https://github.com/audacity/audacity). Thanks to the Audacity contributors whose work makes Studio possible.
 

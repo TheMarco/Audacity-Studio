@@ -46,14 +46,37 @@ export async function importNative(data,extension){
   const {files}=await job({op:'convert',extension,float32:true},[data]);
   return pcm(files[0]);
 }
+// The underlying track is rendered once, from timeline zero. Retain clip
+// boundaries only where doing so cannot throw away audible tails or double
+// an overlap. Otherwise return an empty layout for a single complete stem.
+export function renderedLayout(channels,clips){
+  const ordered=clips.map(({at,frames})=>({at,frames})).sort((a,b)=>a.at-b.at);
+  const hasAudio=(a,b)=>a<b&&channels.some(ch=>ch.subarray(a,b).some(v=>Math.abs(v)>1e-7));
+  let last=0;
+  for(const {at,frames} of ordered){
+    if(!Number.isSafeInteger(at)||!Number.isSafeInteger(frames)||frames<=0||
+      at<last||at+frames>channels[0].length||hasAudio(last,at))return [];
+    last=at+frames;
+  }
+  return hasAudio(last,channels[0].length)?[]:ordered;
+}
 export async function importProject(data,extension){
   const {files,state}=await job({op:'project',extension,float32:true,separate:true},[data]);
   if(!files.length||files.length!==state.tracks?.length)throw Error('Project has no readable tracks');
-  return files.map((file,i)=>{
+  const tracks=files.map((file,i)=>{
     const track=state.tracks[i];
     const t=makeTrack(track.name.slice(0,512),pcm(file));
+    const clips=renderedLayout(t.channels,(track.clips||[]).map(c=>{
+      const at=Math.round(c.start*RATE);
+      return {at,frames:Math.round(c.end*RATE)-at};
+    }));
+    if(clips.length)t.clips=clips.map(c=>({...c,start:c.at}));
     return {...t,gain:clamp(track.gainDb,-60,12),pan:track.pan,mute:track.mute,solo:track.solo};
   });
+  const markers=(state.markers||[]).map(({title,t0,t1})=>({
+    title:String(title).slice(0,4096),t0:clamp(t0,0,86400),t1:clamp(Math.max(t0,t1),0,86400)
+  }));
+  return {tracks,markers};
 }
 export function clipAudio(track,c){
   return track.channels.map(ch=>ch.subarray(c.start,c.start+c.frames));
@@ -83,7 +106,7 @@ export function replaceRange(track,index,range,changed){
   if(!range)return replaceClip(track,index,changed);
   const {start,end}=range;
   const clip=track.clips[index];
-  if(!(0<=start && start<end && end<=clip.frames) || changed.length!==track.channels.length)
+  if(!(0<=start && start<=end && end<=clip.frames) || changed.length!==track.channels.length)
     throw Error('Invalid clip selection');
   return replaceClip(track,index,clipAudio(track,clip).map((source,i)=>{
     const out=new Float32Array(source.length-(end-start)+changed[i].length);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {jobRequest,jobResult,replaceClip,replaceRange,clipAudio,floatWave} from '../ui/engine.js';
+import {jobRequest,jobResult,replaceClip,replaceRange,renderedLayout,clipAudio,floatWave} from '../ui/engine.js';
 import {decodeWav} from '../ui/wav.js';
 import {makeTrack,split,pack,unpack} from '../ui/session.js';
 
@@ -40,4 +40,13 @@ test('waveform edits respect a trimmed clip offset, untouched stereo samples and
   assert.deepEqual(cut.channels[0],Float32Array.of(1,2,3,6));
   assert.equal(track.channels[0].length,6);
   assert.throws(()=>replaceRange(track,1,{start:1,end:5},track.channels));
+});
+
+test('project cuts preserve frame order while overlaps and ringing tails fall back to a stem',()=>{
+  const pcm=[Float32Array.of(0,1,1,0,1,1)];
+  const parts=[{at:1,frames:2},{at:4,frames:2}];
+  assert.deepEqual(renderedLayout(pcm,[...parts].reverse()),parts);
+  assert.deepEqual(renderedLayout(pcm,[{at:1,frames:4},parts[1]]),[]);
+  pcm[0][3]=.00001;
+  assert.deepEqual(renderedLayout(pcm,parts),[]);
 });

@@ -6,6 +6,7 @@
 <title>Audacity Studio Preview</title>
 <link rel="icon" href="pulse.png">
 <link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="mixer.css">
 <link rel="stylesheet" href="spectrum.css" data-spx>
 <link rel="stylesheet" href="effects.css">
 <link rel="stylesheet" href="providers.css">
@@ -36,6 +37,15 @@
   <button id="undo" aria-label="Undo" data-icon="undo" title="Undo"></button>
   <button id="redo" aria-label="Redo" data-icon="redo" title="Redo"></button>
   <i></i>
+  <details id="edit-menu"><summary>Edit ▾</summary><div>
+    <button data-edit="cut">Cut <kbd>Ctrl X</kbd></button>
+    <button data-edit="copy">Copy <kbd>Ctrl C</kbd></button>
+    <button data-edit="paste">Paste <kbd>Ctrl V</kbd></button>
+    <button data-edit="duplicate">Duplicate to track <kbd>Ctrl D</kbd></button>
+    <button id="automation" data-edit="automation" aria-pressed="false">Volume envelope <kbd>V</kbd></button>
+    <button data-edit="all">Select clip audio <kbd>Ctrl A</kbd></button>
+    <button data-edit="zoom">Zoom to selection <kbd>Ctrl E</kbd></button>
+  </div></details>
   <button id="split" data-icon="split" title="Split selected clip at playhead (S)">Split</button>
   <button id="remove" data-icon="delete" title="Delete selected clip (Backspace)">Delete</button>
   <button id="grid" data-icon="grid" aria-pressed="false" title="Snap edits to 1/10 second">Snap</button>
@@ -69,7 +79,22 @@
     <div id="controls"></div>
   </aside>
 </main>
-<footer><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><span>48 kHz · Stereo</span><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
+<section id="deck" aria-label="Mixer and meters" hidden>
+  <div id="strips"></div>
+  <div id="scope" hidden><canvas width="720" height="134" aria-label="Left and right waveforms and stereo phase"></canvas><output></output></div>
+  <section id="master"><strong>Master</strong><div><div class="meter"><div></div></div><div class="meter"><div></div></div></div><output></output><button title="Clear peak hold">Reset peak</button></section>
+</section>
+<footer><button id="mixer" aria-pressed="false" title="Toggle Mixer (Ctrl/⌘ 3)">Mixer</button><button id="analyzer" aria-pressed="false" title="Toggle Meters &amp; Scope (Ctrl/⌘ 4)">Meters &amp; Scope</button><i></i><button id="marks" title="Add a marker or mark the selection (M)">Markers</button><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><span>48 kHz · Stereo</span><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
+<dialog id="marker-dialog">
+  <form method="dialog">
+    <h2>Markers</h2>
+    <div id="marker-list"></div>
+    <label>Name <input type="text" id="marker-title" maxlength="4096" required></label>
+    <label>Start (seconds) <input type="number" id="marker-start" min="0" max="86400" step="any" required></label>
+    <label>End (seconds) <input type="number" id="marker-end" min="0" max="86400" step="any" required></label>
+    <div class="right"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="save" id="marker-save">Add marker</button></div>
+  </form>
+</dialog>
 <dialog id="render">
   <form method="dialog">
     <h2>Export mix</h2>

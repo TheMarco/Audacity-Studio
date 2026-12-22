@@ -2,11 +2,24 @@
 
 The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
+## Install the preview
+
+In the latest successful [desktop workflow](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml?query=branch%3Acodex%2Fstudio-desktop), open **Artifacts** while signed in to GitHub. Download the **studio-desktop** archive for your OS. The **studio-engine** archives are components for the build system.
+
+- **Windows x64** — Extract the ZIP and run the setup EXE or MSI. Use one installer. WebView2 is required.
+- **Linux x64** — Extract the ZIP. On Ubuntu 24.04, install the .deb with your package manager, or make the AppImage executable and run it. AppImage mount support depends on your distribution.
+
+These are unsigned preview builds. Keep original projects and save test sessions to separate files.
+
 ## Try it
 
 Choose **Try the demo** for an original four-track session. Press Space to play. Use S on the selected clip to split at the playhead. Drag a clip to move it or its edges inward to trim. Click **FX** for volume, pan and two shelving EQ bands. M and S on track headers control mute and solo. Use Ctrl/⌘ Z to undo and Ctrl/⌘ Shift Z to redo.
 
 Switch to **Waveform** (W) to focus a single track. Drag across audio to select a range, then play it, process it or delete it. Drag the clip title to move it. Press Escape to clear the selection. Horizontal zoom automatically enlarges quiet passages. Choose a fixed vertical scale in the footer to compare levels. This only affects the display.
+
+The **Edit** menu supports cut, copy, paste, duplicate and zoom to selection. In Waveform mode, paste replaces the selected range or inserts samples at the playhead when the channel counts match. In Multitrack mode, paste adds a new track aligned to the cursor. Duplicate keeps the original timing.
+
+Use **Mixer** (Ctrl/⌘ 3) to balance tracks and **Meters & Scope** (Ctrl/⌘ 4) to see peak level, stereo waveforms, RMS and phase correlation. Choose a clip, then open its **FX** inspector and enter fade durations in seconds. A gold line shows the fade. For custom volume automation, press V and click on the waveform to set points. Shift-click a point to remove it and press V again to return to editing. A cut through a fade preserves its level at the split. Press M to mark the cursor or the selected range. Use **Markers** to jump to a section, rename it or delete it.
 
 Drop a set of WAV stems together to open each on a separate track, aligned at zero. **Record** captures a new take starting at the cursor when the system webview supports microphone access. Stop to add it. **Save** writes a self-contained `.asdp` project with the source samples, mix and edit decisions. Open it with **Import**. **Export** renders the audible mix as stereo WAV at 48 kHz in 16-bit, 24-bit or floating point. Solo and mute affect export.
 
@@ -14,13 +27,15 @@ Drop a set of WAV stems together to open each on a separate track, aligned at ze
 
 Select a clip and open **Effects** (E) to measure loudness, preview a processor or apply it. In **Spectrum** (B), drag across time and frequency, then apply spectral delete or band EQ. Undo restores the original samples. The engine runs in a separate process for each operation. The live mixer, playback, mic capture and initial mixdown use the system webview and Web Audio.
 
-**Import** can read Audacity projects as separate rendered tracks. For interchange, choose **Export → Audacity project** to write an .aup3 file. Each track becomes a continuous stem with EQ rendered in. The mixer settings remain editable. Save the original .asdp file as well to preserve individual clip edits. The native engine also supplies FLAC, MP3 and Ogg export.
+**Import** can read Audacity projects as separate rendered tracks. For interchange, choose **Export → Audacity project** to write an .aup3 file. Markers, mixer settings and compatible cuts and gaps carry over. The editor renders EQ and clip fades into the audio. For overlapping clips or audible effect tails in gaps, it keeps a continuous track to preserve the sound. Keep the original .asdp file to retain source samples and editable fades. The native engine also supplies FLAC, MP3 and Ogg export.
 
 ### Create and import audio
 
 Open **AI Studio** and select Suno, ElevenLabs, Scenario, fal.ai or a custom HTTPS MCP server. Complete sign-in in your browser if prompted. Connections live until disconnect or quit. Available tools and costs depend on your provider and plan. Check the selected tool before running it. Generation, separation and downloads may use credits.
 
-With Suno, open **Create a song** and fill in your idea. When a song is ready, use **Listen**, **Import song**, **Vocals + music** or **12 stems** if the server offers these actions. Confirm the separation request, then import a take. The parts are placed on separate tracks at zero once every file has loaded. Other services can return playable audio files or inline audio.
+With Suno, open **Create a song** and describe an idea, supply lyrics or choose an instrumental where available. When a song is ready, use **Listen**, **Import song**, **Vocals + music** or **12 stems** if the server offers these actions. Confirm the separation request, then import a take. The parts are placed on separate tracks at zero once every file has loaded. Use **Recent results** to return to the last ten results for this connection without repeating the request. They are cleared at disconnect or quit.
+
+With ElevenLabs, use **Create voiceover**. If the workspace exposes the lookup tools, **Choose voice** lets you select a speaker by name and **Use recommended model** fills in the model for the current task. Other services can return playable audio files or inline audio.
 
 ### Preview limits
 
@@ -45,7 +60,7 @@ Configure a local stdio MCP server in your assistant. Use the installed executab
 }
 ```
 
-On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split, move, duplicate and trim clips, rename tracks and undo or redo edits. When the engine is present it can also list processors and controls, measure loudness and apply effects or spectral edits. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
+On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split, move, duplicate and trim clips, set fades, add markers, rename tracks and undo or redo edits. When the engine is present it can also list processors and controls, measure loudness and apply effects or spectral edits. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
 
 ## Build and test
 

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {categoryFor, extractAudio, groupTools, rankTools, suggestNext, validateArgs} from '../ui/providers.js';
+import {recommended,voices} from '../ui/guided.js';
 
 const sunoCreate = {name: 'suno_create_song', title: 'Create song', description: 'Suno song creation from a prompt', inputSchema: {type: 'object', properties: {}, required: []}};
 const speech = {name: 'elevenlabs_tts', title: 'Speak text', description: 'ElevenLabs speech synthesis', inputSchema: {type: 'object', properties: {}, required: []}};
@@ -52,4 +53,14 @@ test('suggestNext surfaces a follow-up tool for a discovered song id', () => {
   assert.equal(next.idValue, 'abc-123');
   assert.deepEqual(next.tools.map((t) => t.name), ['suno_extend']);
   assert.equal(suggestNext([account], {content: [], structuredContent: {}}), null);
+});
+
+test('ElevenLabs defaults to speech and uses only the workspace voice and matching model',()=>{
+  const speech={name:'creative_generate_speech'};
+  assert.equal(rankTools([account,{name:'creative_generate_in_flow'},speech])[0],speech);
+  const result={content:[{text:JSON.stringify({voices:[{name:'Demo',voice_id:'v123'},{}]})}]};
+  assert.deepEqual(voices(result),[{label:'Demo',id:'v123'}]);
+  const models={structuredContent:{node_types:[{type:'tts',default_model_id:'speech-1'},{type:'music',default_model_id:'music-1'}]}};
+  assert.equal(recommended(models,'tts'),'speech-1');
+  assert.equal(recommended(models,'sfx'),undefined);
 });

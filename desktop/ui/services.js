@@ -29,8 +29,11 @@ async function chooser(){
     if(pending)return;
     pending=true;output.textContent=method==='connect'?'Complete sign-in in your browser…':'Loading tools…';
     try{
-      const tools=sessions.get(id)?.tools??await request(id,method);
-      sessions.set(id,{id,name,tools});selected=id;
+      if(!sessions.has(id)){
+        const tools=await request(id,method);
+        sessions.set(id,{id,name,tools,recent:[]});
+      }
+      selected=id;
       if(d.open)d.close();
     }catch(e){output.textContent=e.message}
     finally{pending=false}

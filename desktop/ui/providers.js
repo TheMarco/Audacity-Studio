@@ -1,3 +1,4 @@
+import {guide,creativeLabels} from './guided.js';
 import {songActions} from './suno.js';
 // providers.js — dependency-free remote MCP provider browser for Audacity Studio.
 //
@@ -47,7 +48,8 @@ function isSongCreate(tool) {
 export function rankTools(tools) {
   const list = Array.isArray(tools) ? [...tools] : [];
   const score = (tool) => {
-    if (tool.name === "audio-create") return -100;
+    if (tool.name === "audio-create" || tool.name === "creative_generate_speech") return -100;
+    if (tool.name === "creative_generate_in_flow") return -90;
     if (/^account[-_]/.test(tool.name)) return 200;
     if (isSongCreate(tool) && isSuno(tool)) return 0;
     if (isSongCreate(tool)) return 10;
@@ -412,7 +414,9 @@ export async function openProviders({ servers = [], list, call, preview, importA
   search.className = "pv-search";
   search.placeholder = "Search tools… (e.g. Suno song, ElevenLabs speech)";
   search.setAttribute("aria-label", "Search tools");
-  toolbar.append(serverTabs, search);
+  const recent = el("select","pv-recent");
+  recent.setAttribute("aria-label","Recent results");
+  toolbar.append(serverTabs, search, recent);
 
   const body = el("div", "pv-body");
   const aside = el("div", "pv-tools");
@@ -445,7 +449,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
   };
 
   const stopPreview = () => {
-    if (state.previewUrl && canPreview) {
+    if (canPreview) {
       try { preview(null)?.catch?.(() => {}); } catch { /* host preview stop is best-effort */ }
     }
     state.previewUrl = null;
@@ -456,7 +460,30 @@ export async function openProviders({ servers = [], list, call, preview, importA
     });
   };
 
+  function history(){
+    return servers.find(s=>s.id===state.serverId)?.recent;
+  }
+  function showRecent(){
+    const list=history()||[];
+    recent.replaceChildren(new Option("Recent results ("+list.length+")",""));
+    recent.hidden=!list.length;
+    list.forEach(({label},i)=>recent.add(new Option(label,String(i))));
+  }
+  recent.onchange=async()=>{
+    const entry=history()?.[Number(recent.value)];
+    if(!entry||!recent.value||state.running)return;
+    recent.value="";
+    state.query=search.value="";
+    state.toolName=entry.name;
+    state.lastResult=entry.result;
+    state.lastAudio=extractAudio(entry.result);
+    state.args={};
+    await renderTools();
+    renderDetail();
+    detail.querySelector(".pv-out")?.scrollIntoView({block:"nearest"});
+  };
   function renderTabs() {
+    showRecent();
     serverTabs.textContent = "";
     if (!servers.length) {
       serverTabs.append(el("span", "pv-empty", "No servers configured by the host."));
@@ -513,7 +540,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
       aside.append(el("p", "pv-empty", state.loading ? "Loading…" : state.query ? `No tools match “${state.query}”.` : "This server exposed no tools."));
       return;
     }
-    if (!state.toolName || !found.some((t) => t.name === state.toolName)) {
+    if (!state.toolName) {
       state.toolName = found[0].name;
       state.args = {};
       state.lastResult = null;
@@ -524,7 +551,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
       if (!visible.length) continue;
       aside.append(el("h3", "pv-group", title));
       for (const tool of visible) {
-        const b = el("button", "pv-tool" + (tool.name === state.toolName ? " pv-active" : ""), tool.title || tool.name);
+        const b = el("button", "pv-tool" + (tool.name === state.toolName ? " pv-active" : ""), creativeLabels[tool.name] || tool.title || tool.name);
         b.type = "button";
         b.title = tool.description || tool.name;
         b.onclick = () => {
@@ -550,7 +577,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
     detail.textContent = "";
     const tool = currentTools().find((t) => t.name === state.toolName);
     if (!tool) { detail.append(el("p", "pv-empty", "Pick a tool on the left.")); return; }
-    detail.append(el("h3", "pv-toolname", tool.title || tool.name));
+    detail.append(el("h3", "pv-toolname", creativeLabels[tool.name] || tool.title || tool.name));
     if (tool.description) {
       const details = el("details","pv-adv");
       details.append(el("summary","","Tool details"),el("p","pv-desc",tool.description));
@@ -569,6 +596,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
       if (adv && document.activeElement !== adv) adv.value = JSON.stringify(state.args, null, 2);
     };
     const form = el("div", "pv-form");
+    const fields = new Map();
     const generatedKey=state.serverId==="suno" && props.idempotency_key;
     const keys = Object.keys(props).filter(k=>!generatedKey || k!=="idempotency_key")
       .sort((a,b)=>Number(required.has(b))-Number(required.has(a)));
@@ -577,6 +605,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
       const spec = props[key] || {};
       const title = spec.title || key.replace(/[_-]/g," ").replace(/^./,c=>c.toUpperCase());
       const labeled = fieldControl(required.has(key) ? `${title} *` : title, key, spec, get, set);
+      fields.set(key,labeled);
       form.append(labeled);
     }
     detail.append(form);
@@ -591,9 +620,10 @@ export async function openProviders({ servers = [], list, call, preview, importA
     json.setAttribute("aria-label", "Arguments as JSON");
     adv.append(sum, json);
     detail.append(adv);
+    guide({id:state.serverId,tool,tools:currentTools(),form,fields,get,set,call});
 
     const row = el("div", "pv-actions");
-    const runLabel = tool.name==="audio-create" ? "Create song" : "Run";
+    const runLabel = tool.name==="audio-create" ? "Create song" : creativeLabels[tool.name] || "Run";
     const run = el("button", "pv-run", runLabel);
     run.type = "button";
     const err = el("p", "pv-err");
@@ -635,24 +665,34 @@ export async function openProviders({ servers = [], list, call, preview, importA
         return;
       }
       state.running = true;
+      recent.disabled = search.disabled = true;
       run.disabled = true;
       run.textContent = "Running…";
-      prog.textContent = `Running ${tool.title || tool.name}…`;
-      say(`Running ${tool.title || tool.name}…`, "busy");
+      prog.textContent = `Running ${creativeLabels[tool.name] || tool.title || tool.name}…`;
+      say(`Running ${creativeLabels[tool.name] || tool.title || tool.name}…`, "busy");
       stopPreview();
       try {
         const result = await call(state.serverId, tool.name, args);
+        const list=history();
+        if(list&&!result.isError){
+          const label=(creativeLabels[tool.name]||tool.title||tool.name)+' · '+new Date().toLocaleTimeString();
+          list.unshift({name:tool.name,result,label});
+          list.splice(10);
+          showRecent();
+        }
         state.lastResult = result;
         state.lastAudio = extractAudio(result);
         if (!result.isError) retry = null;
         state.args = userArgs;
         say(state.lastAudio.length ? `Done — ${state.lastAudio.length} audio file${state.lastAudio.length === 1 ? "" : "s"} found.` : "Done.");
         renderResult(out, tool);
+        if(dialog.open)out.scrollIntoView({block:"nearest"});
       } catch (e) {
         err.textContent = e?.message || String(e);
         say("The run failed; nothing was imported.", "error");
       } finally {
         state.running = false;
+        recent.disabled = search.disabled = false;
         run.disabled = false;
         run.textContent = runLabel;
         prog.textContent = "";
@@ -742,6 +782,8 @@ export async function openProviders({ servers = [], list, call, preview, importA
         const b = el("button", "", f.title || f.name);
         b.type = "button";
         b.onclick = () => {
+          if(state.running)return;
+          state.query=search.value="";
           state.toolName = f.name;
           const props = schemaOf(f).properties || {};
           const target = Object.keys(props).find((k) => k === next.idKey) ||

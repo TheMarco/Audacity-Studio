@@ -1,3 +1,4 @@
+import {validCurve,crop} from './envelope.js';
 // Times are integral project frames. Undo snapshots share immutable PCM.
 export const RATE = 48000;
 export const clamp = (x, min, max) => Math.max(min, Math.min(x, max));
@@ -13,16 +14,19 @@ export function makeTrack(name, channels, at = 0) {
 export function split(clip, frame) {
   const left = frame - clip.at;
   if (left <= 0 || left >= clip.frames) return [clip];
-  return [{...clip, frames: left},
-    {at: frame, start: clip.start + left, frames: clip.frames - left}];
+  return [{...clip, frames: left, ...crop(clip.curve,0,left/clip.frames)},
+    {at: frame, start: clip.start + left, frames: clip.frames - left, ...crop(clip.curve,left/clip.frames,1)}];
 }
 
 export function adjust(clip, edge, delta) {
   if (edge === 'start') {
     const cut = clamp(delta, 0, clip.frames - 1);
-    return {at:clip.at+cut, start:clip.start+cut, frames:clip.frames-cut};
+    return {at:clip.at+cut, start:clip.start+cut, frames:clip.frames-cut,...crop(clip.curve,cut/clip.frames,1)};
   }
-  if (edge === 'end') return {...clip, frames:clamp(clip.frames+delta,1,clip.frames)};
+  if (edge === 'end') {
+    const frames=clamp(clip.frames+delta,1,clip.frames);
+    return {...clip,frames,...crop(clip.curve,0,frames/clip.frames)};
+  }
   return {...clip, at:Math.max(0,clip.at+delta)};
 }
 
@@ -34,7 +38,7 @@ export function schedule(tracks, frame) {
     for (const c of t.clips) {
       const trim = Math.max(frame-c.at,0);
       if (c.frames > trim) cues.push({index, delay:Math.max(0,c.at-frame),
-        offset:c.start+trim, frames:c.frames-trim});
+        offset:c.start+trim, frames:c.frames-trim,...crop(c.curve,trim/c.frames,1)});
     }
   });
   return cues;
@@ -49,17 +53,22 @@ function validTrack(t) {
     && inRange(t.gain,-60,12) && inRange(t.pan,-1,1)
     && inRange(t.low,-12,12) && inRange(t.high,-12,12)
     && Array.isArray(t.clips) && t.clips.length && t.clips.every(c =>
-      c && int(c.at) && int(c.start) && int(c.frames) && c.frames>0
+      c && validCurve(c.curve) && int(c.at) && int(c.start) && int(c.frames) && c.frames>0
       && c.start+c.frames<=t.size && c.at+c.frames <= RATE*86400);
 }
 
 // ASDP v1: four-byte magic, little-endian JSON length, padded UTF-8, planar Float32.
-export function pack(tracks) {
+function validMarkers(markers){
+  return Array.isArray(markers)&&markers.every(m=>m&&typeof m.title==='string'&&
+    m.title.length<=4096&&Number.isFinite(m.t0)&&Number.isFinite(m.t1)&&
+    m.t0>=0&&m.t1>=m.t0&&m.t1<=86400);
+}
+export function pack(tracks,markers=[]) {
   const info = tracks.map(({channels,...meta}) => ({
     ...meta, count:channels.length, size:channels[0].length
   }));
-  if (!info.every(validTrack)) throw Error('Cannot save an invalid edit');
-  const json = new TextEncoder().encode(JSON.stringify({version:1, rate:RATE, tracks:info}));
+  if (!info.every(validTrack)||!validMarkers(markers)) throw Error('Cannot save an invalid edit');
+  const json = new TextEncoder().encode(JSON.stringify({version:1, rate:RATE, tracks:info, markers}));
   const start = 8+4*Math.ceil(json.length/4);
   const bytes = info.reduce((n,t) => n+4*t.size*t.count,start);
   const out = new Uint8Array(bytes);
@@ -74,7 +83,8 @@ export function pack(tracks) {
   return out.buffer;
 }
 
-export function unpack(buf) {
+export function unpack(buf) { return unpackSession(buf).tracks }
+export function unpackSession(buf) {
   const bad = () => { throw Error('Invalid or incomplete Studio Preview project'); };
   if (buf.byteLength < 8) bad();
   const view = new DataView(buf);
@@ -96,5 +106,7 @@ export function unpack(buf) {
     return {...meta,channels};
   });
   if (pos!==buf.byteLength) bad();
-  return result;
+  const markers=data.markers??[];
+  if(!validMarkers(markers))bad();
+  return {tracks:result,markers};
 }

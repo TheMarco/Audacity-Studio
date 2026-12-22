@@ -97,3 +97,29 @@ body > nav [hidden],#depth[hidden]{display:none}
 .range-overlay{position:absolute;top:22px;bottom:0;pointer-events:none;background:#429cfa45;box-shadow:inset 1px 0 #89bcff,inset -1px 0 #89bcff}
 #amplitude{white-space:nowrap}
 #vertical{background:#303238;padding:2px 6px;font-size:12px}
+
+#controls input[type=number]{width:46%;padding:5px;border:1px solid #3e4148;background:#17181b;border-radius:5px;font:12px var(--mono)}
+#controls label:has(input){align-items:center}
+#apply-fades{margin-top:8px}
+.clip .fade-line{position:absolute;inset:22px 0 0;width:100%;height:calc(100% - 22px);fill:none;stroke:#ffce74;stroke-width:1.5;pointer-events:none}
+
+footer #marks{font-size:12px;padding:2px 6px}
+#marker-dialog{width:510px}
+#marker-list{overflow:auto;max-height:32vh;margin-block:12px}
+#marker-list>div{display:flex;align-items:center;border-bottom:1px solid #ffffff0c}
+#marker-list button:first-child{flex:1;text-align:left;display:block;overflow:hidden;text-overflow:ellipsis;color:#81bcff}
+#marker-dialog label{margin:12px 0}
+#marker-dialog input{width:62%;background:#16171b;border:1px solid #3d4047;padding:7px;border-radius:5px}
+
+#edit-menu{position:relative;font-size:12px;z-index:6}
+#edit-menu summary{list-style:none;cursor:pointer;padding:7px;white-space:nowrap;font-weight:550;color:#d2d4db}
+#edit-menu summary::-webkit-details-marker{display:none}
+#edit-menu[open] summary,#edit-menu summary:hover{background:#353941;border-radius:5px}
+#edit-menu>div{display:grid;gap:2px;position:absolute;top:100%;left:0;background:#25272c;box-shadow:0 8px 22px #0008;width:222px;padding:5px;border:1px solid #41444d;border-radius:8px}
+#edit-menu button{justify-content:space-between}
+#edit-menu kbd{font:11px var(--mono);color:var(--soft)}
+@media(max-width:1040px){body > nav button:is(#split,#remove,#grid,#add,#new) svg{display:none}body>nav{gap:1px;padding-inline:5px}#zoom{width:65px}}
+
+#world.automation .clip,#world.automation .clip em{cursor:crosshair}
+.gain-points{position:absolute;inset:22px 0 0;pointer-events:none}
+.gain-points span{position:absolute;width:9px;height:9px;transform:translate(-50%,-50%);border-radius:50%;background:#ffcc68;border:1px solid #2d201b}
