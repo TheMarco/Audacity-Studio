@@ -8,6 +8,7 @@
 *.woff2 -text
 *.icns -text
 *.wav -text
+*.mp4 -text
 *.au -text
 *.ico -text
 # and weird stuff in lib-src
