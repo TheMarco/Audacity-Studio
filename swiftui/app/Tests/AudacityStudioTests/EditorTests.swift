@@ -119,6 +119,65 @@ final class EditorTests: XCTestCase {
     }
 
     @MainActor
+    func testQuietWaveformsFollowZoomWithoutChangingSamples() throws {
+        let suite = "WaveformZoomTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = StudioStore(workspaceDefaults: defaults)
+        store.snapshot.duration = 10
+        store.fitSessionToViewport()
+        let samples: [Float] = [-1, 1, 0.8, -0.02, 0.04, 0.015, -0.01, 0.02, 0.01]
+        let left = WaveformSliceResult(peaks: samples, revision: 1)
+        let right = WaveformSliceResult(peaks: [0,0,0, -0.1,0.01,0.02, 0,0,0], revision: 2)
+        let visible = 0.34..<1.0
+        func scale() -> Float {
+            store.waveformMagnification.scale(zoom: store.timelineMagnification,
+                                              left: left, right: right, visible: visible)
+        }
+        XCTAssertEqual(store.waveformMagnification, .automatic)
+        XCTAssertEqual(scale(), 1)
+        store.zoom(by: 2)
+        XCTAssertEqual(scale(), 3)
+        store.zoom(by: 12)
+        XCTAssertEqual(scale(), 9, accuracy: 0.001)
+        XCTAssertEqual(WaveformMagnification.automatic.scale(zoom: 20, left: left, right: right), 1)
+        store.waveformMagnification = .original
+        XCTAssertEqual(scale(), 1)
+        XCTAssertEqual(StudioStore(workspaceDefaults: defaults).waveformMagnification, .original)
+        store.waveformMagnification = .fit
+        store.fitSessionToViewport()
+        XCTAssertEqual(scale(), 9, accuracy: 0.001)
+        XCTAssertEqual(WaveformMagnification.fit.scale(zoom: 1, left: left, right: nil, visible: visible), 22.5, accuracy: 0.001)
+        for (peak, expected) in [(Float.zero, Float(1)), (0.0001, 64), (0.97, 1)] {
+            let mono = WaveformSliceResult(peaks: [-peak,peak,0], revision: 3)
+            XCTAssertEqual(WaveformMagnification.fit.scale(zoom: 1, left: mono, right: nil), expected)
+        }
+        XCTAssertEqual(WaveformMagnification.decibelLabel(1, scale: 10), "-20")
+        XCTAssertEqual(WaveformMagnification.decibelLabel(-0.5, scale: 10), "-26")
+        XCTAssertEqual(WaveformMagnification.decibelLabel(0, scale: 10), "−∞")
+        XCTAssertEqual(left.peaks, samples)
+    }
+
+    @MainActor
+    func testWaveformSliderAnchorsAtPlayheadIndependentlyOfSpeed() {
+        let store = StudioStore()
+        store.snapshot.duration = 10
+        store.switchEditorMode(.waveform)
+        store.telemetry.speed = 1.44
+        store.telemetry.playhead = 6
+        let initialTimelineScale = store.pixelsPerSecond
+        for zoom in [2.0, 15.5, 2000, 8, 1] {
+            store.setWaveformZoom(span: 1 / zoom)
+            XCTAssertEqual(store.waveformTimeZoom, zoom, accuracy: 1e-8)
+            XCTAssertEqual(store.waveformViewStartFrac + 0.6 / zoom, 0.6, accuracy: 1e-8)
+            XCTAssertEqual(store.pixelsPerSecond, initialTimelineScale)
+            XCTAssertEqual(store.telemetry.speed, 1.44)
+        }
+        XCTAssertEqual(store.waveformViewStartFrac, 0, accuracy: 1e-8)
+        XCTAssertEqual(store.waveformViewEndFrac, 1, accuracy: 1e-8)
+    }
+
+    @MainActor
     func testEditorGridAndTimeDisplay() {
         let store = StudioStore()
         store.snapshot.tempo = 120

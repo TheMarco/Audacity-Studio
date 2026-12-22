@@ -103,6 +103,11 @@ final class StudioStore {
     var spectrogramScaleMode: Int = 1        // 0=Linear, 1=Logarithmic, 2=Mel
 
     // Timeline Zoom, Scroll, Follow & Snap (supports 0.05 px/s multi-hour fit .. 24,000 px/s sample edit!)
+    var waveformMagnification: WaveformMagnification = .automatic {
+        didSet { workspaceDefaults.set(waveformMagnification.rawValue, forKey: "Studio.waveformMagnification") }
+    }
+    var timelineMagnification: Double { Double(pixelsPerSecond / fittedScale) }
+    var waveformTimeZoom: Double { 1 / max(0.0005, waveformViewEndFrac - waveformViewStartFrac) }
     var pixelsPerSecond: CGFloat = 95.0
     var lastViewportWidth: CGFloat = 1040.0
     var multitrackScrollOffset: CGFloat = 0.0
@@ -228,6 +233,9 @@ final class StudioStore {
 
     init(workspaceDefaults: UserDefaults = .standard) {
         self.workspaceDefaults = workspaceDefaults
+        waveformMagnification = WaveformMagnification(
+            rawValue: workspaceDefaults.string(forKey: "Studio.waveformMagnification") ?? ""
+        ) ?? .automatic
         let n = 2048
         fftSetup = vDSP_create_fftsetup(11, FFTRadix(kFFTRadix2))
         fftWindow = (0..<n).map { i in
@@ -1358,7 +1366,7 @@ final class StudioStore {
         if fitted { pixelsPerSecond = fittedScale }
     }
 
-    private var fittedScale: CGFloat {
+    var fittedScale: CGFloat {
         let width = max(1, lastViewportWidth - 48)
         return max(0.05, min(4000, width / max(0.25, snapshot.duration)))
     }

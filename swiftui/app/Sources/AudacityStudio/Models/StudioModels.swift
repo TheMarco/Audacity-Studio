@@ -232,6 +232,7 @@ struct LightroomSlider: View {
     var compact: Bool = false
     var adjustmentName: String? = nil
     var step: Double? = nil
+    var jumpOnClick: Bool = false
     var onEditingEnd: (() -> Void)? = nil
 
     @State private var isHovering = false
@@ -274,7 +275,7 @@ struct LightroomSlider: View {
                 let thumbCenterX = thumbD * 0.5 + thumbX
                 let zeroCenterX = thumbD * 0.5 + travel * zeroNorm
 
-                ZStack(alignment: .leading) {
+                let track = ZStack(alignment: .leading) {
                     // Recessed dark track groove
                     Capsule()
                         .fill(Color.black.opacity(0.65))
@@ -316,22 +317,25 @@ struct LightroomSlider: View {
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
+                let reset = TapGesture(count: 2).onEnded {
                     value = defaultValue
                     onEditingEnd?()
                 }
-                .gesture(
-                    DragGesture(minimumDistance: 2)
-                        .onChanged { g in
-                            let frac = max(0, min(1, Double((g.location.x - thumbD * 0.5) / travel)))
-                            value = range.lowerBound + frac * (range.upperBound - range.lowerBound)
-                        }
-                        .onEnded { _ in
-                            onEditingEnd?()
-                        }
-                )
+                let drag = DragGesture(minimumDistance: jumpOnClick ? 0 : 2)
+                    .onChanged { g in
+                        let frac = max(0, min(1, Double((g.location.x - thumbD * 0.5) / travel)))
+                        value = range.lowerBound + frac * (range.upperBound - range.lowerBound)
+                    }
+                    .onEnded { _ in onEditingEnd?() }
+                if jumpOnClick {
+                    // Let mouse-down update the value while the reset recognizer
+                    // is still waiting to see whether a second click follows.
+                    track.gesture(drag.simultaneously(with: reset))
+                } else {
+                    track.gesture(reset).gesture(drag)
+                }
             }
-            .frame(height: compact ? 14 : 16)
+            .frame(height: jumpOnClick ? 22 : (compact ? 14 : 16))
         }
         .onHover { isHovering = $0 }
         .modifier(StudioAdjustment(

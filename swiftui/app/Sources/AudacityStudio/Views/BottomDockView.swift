@@ -81,6 +81,14 @@ private struct StudioStatusRibbon: View {
     private let minLogZoom = log2(0.05)
     private let maxLogZoom = log2(24000.0)
 
+    private var zoomLabel: String {
+        let zoom = store.editorMode == .waveform ? store.waveformTimeZoom : store.timelineMagnification
+        if zoom < 0.01 { return "<0.01×" }
+        if zoom < 10 { return String(format: "%.2f×", zoom) }
+        if zoom < 100 { return String(format: "%.1f×", zoom) }
+        return String(format: "%.0f×", zoom)
+    }
+
     var body: some View {
         HStack(spacing: width < 990 ? 8 : 12) {
             // Segmented Dock Mode Switcher (Mixer | Meters & Scope)
@@ -138,12 +146,14 @@ private struct StudioStatusRibbon: View {
 
             Spacer(minLength: 8)
 
-            // Live Playback Speed Shuttle (wired directly to DefaultPlaybackPolicy!)
             HStack(spacing: 6) {
-                Text(String(format: "%.2fx", telemetry.speed))
+                Text("Speed")
+                    .font(StudioTheme.badgeFont)
+                    .foregroundStyle(StudioTheme.textSecondary)
+                Text(String(format: "%.2f×", telemetry.speed))
                     .font(StudioTheme.valueFont)
                     .monospacedDigit()
-                    .foregroundStyle(StudioTheme.textSecondary)
+                    .foregroundStyle(telemetry.speed == 1 ? StudioTheme.textSecondary : StudioTheme.auditionCyan)
                     .frame(width: 40, alignment: .trailing)
                 LightroomSlider(
                     title: "",
@@ -155,17 +165,35 @@ private struct StudioStatusRibbon: View {
                     defaultValue: 1.0,
                     accent: StudioTheme.auditionCyan,
                     valueFormatter: { String(format: "%.2f×", $0) },
-                    compact: true, adjustmentName: "Playback speed", step: 0.05
+                    compact: true, adjustmentName: "Playback speed", step: 0.05, jumpOnClick: true
                 )
                 .frame(width: 72)
             }
             .fixedSize()
-            .help("Live Playback Speed Shuttle (Double-click to reset 1.00x)")
+            .help("Playback speed · Press Space to listen. Double-click the slider for normal speed.")
 
             Rectangle().fill(StudioTheme.borderSubtle).frame(width: 1, height: 14)
 
             // Logarithmic Zoom (0.05..24,000 px/s in Multitrack OR span zoom in Waveform!) + One-Click Fit
             HStack(spacing: 5) {
+                Menu {
+                    Picker("Waveform height", selection: $store.waveformMagnification) {
+                        ForEach(WaveformMagnification.allCases, id: \.self) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }.pickerStyle(.inline)
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up.and.down")
+                        Text(store.waveformMagnification.rawValue)
+                    }
+                    .font(StudioTheme.badgeFont)
+                    .foregroundStyle(store.waveformMagnification == .original ? StudioTheme.textSecondary : StudioTheme.auditionCyan)
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .accessibilityLabel("Waveform height")
+                .accessibilityValue(store.waveformMagnification.title)
+                .help("Vertical waveform zoom · Changes the display only, never the sound")
                 Button("Fit") {
                     store.fitSessionToViewport()
                 }
@@ -177,6 +205,15 @@ private struct StudioStatusRibbon: View {
                 .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .help("Fit Entire Session to Window (⌘0)")
 
+                Text("Zoom")
+                    .font(StudioTheme.badgeFont)
+                    .foregroundStyle(StudioTheme.textSecondary)
+                    .padding(.leading, 5)
+                Text(zoomLabel)
+                    .font(StudioTheme.valueFont.monospacedDigit())
+                    .foregroundStyle(StudioTheme.textPrimary)
+                    .frame(width: 56, alignment: .trailing)
+                    .help("Time zoom relative to the entire recording")
                 ProIconButton(systemName: "minus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom Out (-)") {
                     store.zoom(by: 0.70)
                 }
@@ -184,10 +221,7 @@ private struct StudioStatusRibbon: View {
                     LightroomSlider(
                         title: "",
                         value: Binding(
-                            get: {
-                                let span = max(0.0005, store.waveformViewEndFrac - store.waveformViewStartFrac)
-                                return log2(1.0 / span)
-                            },
+                            get: { log2(store.waveformTimeZoom) },
                             set: { logZoom in
                                 let targetSpan = max(0.0005, min(1.0, 1.0 / pow(2.0, logZoom)))
                                 store.setWaveformZoom(span: targetSpan)
@@ -197,26 +231,31 @@ private struct StudioStatusRibbon: View {
                         defaultValue: 0.0,
                         accent: Color(white: 0.65),
                         valueFormatter: { String(format: "%.2f×", pow(2, $0)) },
-                        compact: true, adjustmentName: "Waveform zoom", step: 0.25
+                        compact: true, adjustmentName: "Waveform zoom", step: 0.25, jumpOnClick: true
                     )
                     .frame(width: 96)
+                    .help("Click or drag to zoom around the playhead. Double-click to fit.")
                 } else {
                     LightroomSlider(
                         title: "",
                         value: Binding(
                             get: { log2(max(0.05, Double(store.pixelsPerSecond))) },
                             set: { nextLog in
-                                let target = CGFloat(pow(2.0, nextLog))
-                                store.setZoom(pixelsPerSecond: target)
+                                if nextLog == log2(store.fittedScale) {
+                                    store.fitSessionToViewport()
+                                } else {
+                                    store.setZoom(pixelsPerSecond: CGFloat(pow(2.0, nextLog)))
+                                }
                             }
                         ),
                         range: minLogZoom...maxLogZoom,
-                        defaultValue: log2(60.0),
+                        defaultValue: log2(store.fittedScale),
                         accent: Color(white: 0.65),
                         valueFormatter: { String(format: "%.2f pixels per second", pow(2, $0)) },
-                        compact: true, adjustmentName: "Timeline zoom", step: 0.25
+                        compact: true, adjustmentName: "Timeline zoom", step: 0.25, jumpOnClick: true
                     )
                     .frame(width: 96)
+                    .help("Click or drag to zoom around the playhead. Double-click to fit.")
                 }
                 ProIconButton(systemName: "plus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom In (+)") {
                     store.zoom(by: 1.42)

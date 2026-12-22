@@ -1763,38 +1763,27 @@ private struct MultitrackClipView: View {
 
                 if sliceW >= 2 && sliceEndSec > sliceStartSec + 1e-5 {
                     let sliceL = store.fetchWaveformSlice(trackId: track.id, clip: clip, channel: 0, t0: sliceStartSec, t1: sliceEndSec, columns: cols)
+                    let sliceR = isStereo ? store.fetchWaveformSlice(trackId: track.id, clip: clip, channel: 1, t0: sliceStartSec, t1: sliceEndSec, columns: cols) : nil
+                    // The scroll cache extends past the viewport on both sides.
+                    let x0 = store.multitrackScrollOffset - clipX - localStart
+                    let x1 = x0 + max(1, store.lastViewportWidth)
+                    let scale = store.waveformMagnification.scale(
+                        zoom: store.timelineMagnification, left: sliceL, right: sliceR,
+                        visible: Double(x0 / sliceW)..<Double(x1 / sliceW))
+                    let channelHeight = isStereo ? max(10, (wfTotalH - 1) * 0.5) : wfTotalH
                     VStack(spacing: 1) {
-                        if isStereo {
-                            let chH = max(10, (wfTotalH - 1) * 0.5)
-                            let sliceR = store.fetchWaveformSlice(trackId: track.id, clip: clip, channel: 1, t0: sliceStartSec, t1: sliceEndSec, columns: cols)
+                        ForEach(0..<(isStereo ? 2 : 1), id: \.self) { channel in
+                            let slice = channel == 0 ? sliceL : (sliceR ?? sliceL)
                             MetalWaveformView(
-                                peaks: sliceL.peaks,
-                                revision: sliceL.revision,
+                                peaks: slice.peaks,
+                                revision: slice.revision,
                                 accentColor: accent,
                                 backgroundColor: StudioTheme.bgVoid,
+                                gainScale: scale,
                                 fadeInFraction: localStart < 2 ? Float(fadeInPreviewSec / max(0.01, sliceEndSec - sliceStartSec)) : 0,
                                 fadeOutFraction: (clipWidth - (localStart + sliceW)) < 2 ? Float(fadeOutPreviewSec / max(0.01, sliceEndSec - sliceStartSec)) : 0
                             )
-                            .frame(width: sliceW, height: chH)
-                            MetalWaveformView(
-                                peaks: sliceR.peaks,
-                                revision: sliceR.revision,
-                                accentColor: accent,
-                                backgroundColor: StudioTheme.bgVoid,
-                                fadeInFraction: localStart < 2 ? Float(fadeInPreviewSec / max(0.01, sliceEndSec - sliceStartSec)) : 0,
-                                fadeOutFraction: (clipWidth - (localStart + sliceW)) < 2 ? Float(fadeOutPreviewSec / max(0.01, sliceEndSec - sliceStartSec)) : 0
-                            )
-                            .frame(width: sliceW, height: chH)
-                        } else {
-                            MetalWaveformView(
-                                peaks: sliceL.peaks,
-                                revision: sliceL.revision,
-                                accentColor: accent,
-                                backgroundColor: StudioTheme.bgVoid,
-                                fadeInFraction: localStart < 2 ? Float(fadeInPreviewSec / max(0.01, sliceEndSec - sliceStartSec)) : 0,
-                                fadeOutFraction: (clipWidth - (localStart + sliceW)) < 2 ? Float(fadeOutPreviewSec / max(0.01, sliceEndSec - sliceStartSec)) : 0
-                            )
-                            .frame(width: sliceW, height: wfTotalH)
+                            .frame(width: sliceW, height: channelHeight)
                         }
 
                         if showSpectral {
@@ -1816,6 +1805,16 @@ private struct MultitrackClipView: View {
                         }
                     }
                     .frame(width: sliceW, height: bodyH, alignment: .topLeading)
+                    .overlay(alignment: .topLeading) {
+                        if scale >= 1.05, min(x1, sliceW) - max(0, x0) > 110 {
+                            Text(String(format: "↕ %.1f×", scale))
+                                .font(StudioTheme.scaleFont.monospacedDigit())
+                                .foregroundStyle(StudioTheme.textSecondary)
+                                .padding(.horizontal, 5).padding(.vertical, 2)
+                                .background(StudioTheme.bgVoid.opacity(0.82), in: RoundedRectangle(cornerRadius: 4))
+                                .offset(x: max(0, x0) + 13, y: 4)
+                        }
+                    }
                     .offset(x: localStart)
                     .allowsHitTesting(false)
                 }

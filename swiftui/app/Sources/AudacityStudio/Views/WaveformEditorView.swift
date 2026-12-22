@@ -423,27 +423,31 @@ struct WaveformEditorView: View {
                         }
                         .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
 
-                        // 3. Full-Track Stereo/Mono Waveform Stage + Calibrated Per-Channel dB Amplitude Ruler
+                        // Share a display scale across both channels and their calibrated axes.
+                        let cols = max(128, min(2048, Int(canvasW * 1.5)))
+                        let sliceL = store.fetchTrackWaveformSlice(track: track, channel: 0, t0: viewT0, t1: viewT1, columns: cols)
+                        let sliceR = isStereo ? store.fetchTrackWaveformSlice(track: track, channel: 1, t0: viewT0, t1: viewT1, columns: cols) : nil
+                        let verticalScale = store.waveformMagnification.scale(
+                            zoom: store.waveformTimeZoom,
+                            left: sliceL, right: sliceR)
+                        let previewScale = verticalScale * Float(pow(10.0, hudGainDb / 20.0))
                         HStack(spacing: 0) {
                             ZStack(alignment: .topLeading) {
-                                let cols = max(128, min(2048, Int(canvasW * 1.5)))
-                                let sliceL = store.fetchTrackWaveformSlice(track: track, channel: 0, t0: viewT0, t1: viewT1, columns: cols)
                                 VStack(spacing: 1) {
                                     MetalWaveformView(
                                         peaks: sliceL.peaks,
                                         revision: sliceL.revision,
                                         accentColor: accent,
                                         backgroundColor: StudioTheme.bgVoid,
-                                        gainScale: Float(pow(10.0, hudGainDb / 20.0))
+                                        gainScale: previewScale
                                     )
-                                    if isStereo {
-                                        let sliceR = store.fetchTrackWaveformSlice(track: track, channel: 1, t0: viewT0, t1: viewT1, columns: cols)
+                                    if let sliceR {
                                         MetalWaveformView(
                                             peaks: sliceR.peaks,
                                             revision: sliceR.revision,
                                             accentColor: accent,
                                             backgroundColor: StudioTheme.bgVoid,
-                                            gainScale: Float(pow(10.0, hudGainDb / 20.0))
+                                            gainScale: previewScale
                                         )
                                     }
                                 }
@@ -605,9 +609,9 @@ struct WaveformEditorView: View {
 
                             // Calibrated Per-Channel dB Amplitude Axis (0, -6, -12, -∞, -12, -6, 0 for EACH channel!)
                             VStack(spacing: 1) {
-                                channelAmplitudeAxis(label: isStereo ? "L" : "M")
+                                channelAmplitudeAxis(label: isStereo ? "L" : "M", scale: verticalScale)
                                 if isStereo {
-                                    channelAmplitudeAxis(label: "R")
+                                    channelAmplitudeAxis(label: "R", scale: verticalScale)
                                 }
                             }
                             .frame(width: axisW, height: waveH)
@@ -846,20 +850,18 @@ struct WaveformEditorView: View {
 
     // MARK: - Calibrated Per-Channel dB & Scale-Matched Hz Rulers
 
-    private func channelAmplitudeAxis(label: String) -> some View {
+    private func channelAmplitudeAxis(label: String, scale: Float) -> some View {
         GeometryReader { geo in
             let h = geo.size.height
-            let ticks: [(amp: CGFloat, text: String)] = [
-                ( 1.0, "0"), ( 0.5, "-6"), (0.0, "-∞"), (-0.5, "-6"), (-1.0, "0")
-            ]
+            let ticks: [CGFloat] = h < 62 ? [1, 0, -1] : [1, 0.5, 0, -0.5, -1]
             ZStack(alignment: .topLeading) {
                 Text(label)
                     .font(.system(size: 8.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(StudioTheme.auditionCyan)
                     .position(x: 10, y: 10)
                 ForEach(Array(ticks.enumerated()), id: \.offset) { _, t in
-                    let y = max(7, min(h - 7, h * (1.0 - t.amp) * 0.5))
-                    Text(t.text)
+                    let y = max(7, min(h - 7, h * (1.0 - t) * 0.5))
+                    Text(WaveformMagnification.decibelLabel(Double(t), scale: scale))
                         .font(.system(size: 8.5, design: .monospaced))
                         .foregroundStyle(StudioTheme.textMuted)
                         .position(x: 28, y: y)
