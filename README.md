@@ -1,25 +1,56 @@
-# Audacity Studio
+<a href="https://themarco.github.io/Audacity-Studio/film/"><img src="website/assets/studio-banner.jpg" width="100%" alt="Audacity Studio — The artist is still you. Watch the 84-second film."></a>
 
-> [**Download Audacity Studio 4.0.4 for Apple silicon**](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.4) · macOS 14 or later
->
-> Audacity Studio is a native macOS SwiftUI and Metal fork of [Audacity 4.0.2](https://github.com/audacity/audacity/releases/tag/Audacity-4.0.2), built on Audacity's C++ AU3 audio engine. The Studio version is specific to this fork.
->
-> See **[`swiftui/README.md`](swiftui/README.md)** for architecture details, feature coverage, and one-command macOS build instructions (`./swiftui/scripts/build_app.sh`).
+<p align="center">
+  <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg">Download for Mac</a></strong>
+  &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/">Website</a>
+  &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/film/">Watch the film</a>
+  &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/manual/">Manual</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.4">Release notes</a>
+</p>
 
----
+**Audacity Studio is a free, open-source, AI-first audio editor for Mac.** Start with a microphone, a folder of recordings or a song idea. Record takes, cut clips, automate a mix and export the master in one native SwiftUI and Metal workspace.
 
-# Audacity (Upstream 4.0.2)
+[![The multitrack editor with three aligned tracks, an inspector and a live mixer](website/assets/screens/multitrack.webp)](https://themarco.github.io/Audacity-Studio/#studio)
 
-[![Coverage](https://s3.us-east-1.amazonaws.com/extensions.musescore.org/test/code_coverage/au_coverage_badge.svg)](https://github.com/audacity/audacity/actions/workflows/au4_check_unit_tests.yml)
+## From a song idea to twelve tracks
 
-[**Audacity**](https://www.audacityteam.org) is an easy-to-use, multi-track audio editor and recorder for Windows, macOS, GNU/Linux and other operating systems. More info can be found on https://www.audacityteam.org
+1. **Create a song.** Open **AI & MCP Studio**, connect Suno and describe the sound. Bring your own lyrics or start with a song from your library.
+2. **Choose a take.** Listen inside Studio, then choose **Get stems** for vocals and accompaniment or twelve individual parts.
+3. **Make it yours.** Choose **Open in Multitrack**. The parts land on separate tracks at the same starting point. Mute the original vocal, record a new one and ride the faders.
 
-## This repository is currently undergoing major structural change.
+[Follow the Suno walkthrough](https://themarco.github.io/Audacity-Studio/manual/#suno) · [Try the three-track mixer in your browser](https://themarco.github.io/Audacity-Studio/#mixer-demo)
 
-We're currently working on Audacity 4, which means an entirely new UI and also refactorings aplenty. As such, the `master` branch is currently not particularly friendly to new contributors. It is still possible to submit patches to Audacity 3.x; make sure you branch off `audacity3` if you choose to do so. Build instructions for 3.x can be found [here](https://github.com/audacity/audacity/blob/release-3.7.0/BUILDING.md); build instructions for Audacity 4 can be found [here](https://github.com/audacity/audacity/blob/master/BUILDING.md).
+<p>
+  <a href="https://themarco.github.io/Audacity-Studio/manual/#suno"><img width="49%" src="website/assets/screens/suno.webp" alt="Example song prompt and settings in the Suno composer"></a>
+  <a href="https://themarco.github.io/Audacity-Studio/manual/#mixing"><img width="49%" src="website/assets/screens/mix.webp" alt="The mixer and track controls in a Studio session"></a>
+</p>
 
-You can stay updated with our efforts on [YouTube](https://youtube.com/@audacity), [Discord](https://discord.gg/audacity) and [our blog](https://audacityteam.org/blog).
+## An assistant at the mixer
 
-## License
+**“Solo the drums.”** Turn on the [built-in MCP server](https://themarco.github.io/Audacity-Studio/manual/#agent-hub) in Agent Hub and connect a compatible assistant. Ask it to list the tracks, change the mix or play a passage. The changes happen in the session you have open.
 
-Audacity is open source software licensed GPLv3. Most code files are GPLv2-or-later, with the notable exceptions being `/au3/lib-src` (which contains third party libraries), as well as VST3-related code. Documentation is licensed CC-by 3.0 unless otherwise noted. Details can be found in the [license file](LICENSE.txt).
+Studio also works as an **MCP client**. Direct a voiceover with ElevenLabs, explore Scenario models, or connect another [compatible provider](https://themarco.github.io/Audacity-Studio/manual/#providers). Recording, editing, mixing and Mac Voices work locally without a provider account. Online services may charge separately for generation, stem separation and downloads.
+
+## Listen closely
+
+Zoom into a waveform, inspect the spectrum and trim a breath at a zero crossing. Shape individual tracks with Audio Units, VST3 and Nyquist effects. Check loudness, stereo phase and true peak before [exporting the mix](https://themarco.github.io/Audacity-Studio/manual/#export).
+
+[![Stereo waveform and frequency detail in the Studio spectrogram](website/assets/screens/spectral.webp)](https://themarco.github.io/Audacity-Studio/manual/#waveform)
+
+## Get Studio
+
+| Edition | Availability |
+| --- | --- |
+| **Mac · 4.0.4** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
+| **Mac · development** | [Build from source](swiftui/README.md#build--run) for the frequency-specific repair controls shown in the film and signed automatic updates. These changes are newer than 4.0.4. |
+| **Desktop Preview · Windows, Linux and Mac** | [Preview guide](desktop/README.md) · [Build artifacts](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml). A separate WAV multitrack editor with its own session format and a smaller set of MCP tools. |
+
+For the Mac release, open the DMG and drag **Audacity Studio** into **Applications**. [Start your first session](https://themarco.github.io/Audacity-Studio/manual/#first-session) or browse the [keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/#shortcuts).
+
+## Under the hood
+
+The [native Mac editor](swiftui/) uses the Audacity C++ audio engine, SwiftUI and Metal. The [cross-platform preview](desktop/) uses Tauri and Web Audio. The [website](website/) includes the interactive demo, film and searchable manual.
+
+Audacity Studio is an independent fork of [Audacity 4.0.2](https://github.com/audacity/audacity). Thanks to the Audacity contributors whose work makes Studio possible.
+
+**License** · [GNU GPL v3](LICENSE.txt). Most upstream code is GPL v2 or later. Third-party libraries in `au3/lib-src` and VST3-related code have separate terms. Documentation is CC BY 3.0 unless otherwise noted.

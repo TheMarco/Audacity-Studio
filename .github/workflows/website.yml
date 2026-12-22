@@ -1,0 +1,43 @@
+name: Publish Studio website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'TheMarco/Audacity-Studio' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: website
+          persist-credentials: false
+      - name: Check the public entry points and film
+        run: |
+          for file in index.html manual/index.html film/index.html assets/film/studio.mp4 assets/film/studio.en.vtt; do
+            test -s "website/$file"
+          done
+      - uses: actions/upload-pages-artifact@v5.0.1
+        with:
+          path: website
+      - id: deployment
+        uses: actions/deploy-pages@v5.0.1

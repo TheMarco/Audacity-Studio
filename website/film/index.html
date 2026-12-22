@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>The artist is still you — Audacity Studio film</title>
+  <meta name="description" content="Watch a song go from a Suno prompt to twelve tracks, a voiceover, a spectral repair and a finished mix in Audacity Studio for Mac.">
+  <link rel="canonical" href="https://themarco.github.io/Audacity-Studio/film/">
+  <meta property="og:url" content="https://themarco.github.io/Audacity-Studio/film/">
+  <meta property="og:title" content="The artist is still you — Audacity Studio">
+  <meta property="og:type" content="video.other">
+  <meta property="og:image" content="https://themarco.github.io/Audacity-Studio/assets/film/poster.jpg">
+  <meta property="og:video" content="https://themarco.github.io/Audacity-Studio/assets/film/studio.mp4">
+  <meta property="og:video:type" content="video/mp4">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="../favicon.png" type="image/png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="film.css">
+  <script src="film.js" defer></script>
+</head>
+<body class="cinema">
+  <header class="site-nav wrap">
+    <a class="brand" href="../"><img src="../assets/pulse.png" alt="" width="38" height="38">Audacity Studio</a>
+    <a class="button small" href="../#download">Download</a>
+  </header>
+  <main class="wrap">
+    <div class="film-title">
+      <h1>The artist is <span class="spectrum">still you.</span></h1>
+      <span>Studio film &nbsp; / &nbsp; 1:24</span>
+    </div>
+    <div class="player">
+      <video controls playsinline preload="metadata" width="1920" height="1080" aria-label="The artist is still you" poster="../assets/film/poster.jpg">
+        <source src="../assets/film/studio.mp4" type="video/mp4">
+        <track kind="captions" label="English" srclang="en" src="../assets/film/studio.en.vtt">
+        <a href="../assets/film/studio.mp4">Download the film</a>
+      </video>
+    </div>
+    <nav class="chapters" aria-label="Jump to a scene" hidden>
+      <button data-time="0"><time>0:00</time>Origins</button>
+      <button data-time="15"><time>0:15</time>Suno stems</button>
+      <button data-time="31"><time>0:31</time>MCP assistant</button>
+      <button data-time="48"><time>0:48</time>Voiceover</button>
+      <button data-time="54.5"><time>0:54</time>Spectral repair</button>
+      <button data-time="60.4"><time>1:00</time>Mix &amp; master</button>
+    </nav>
+    <div class="film-info">
+      <div>
+        <h2>Inside the session</h2>
+        <p>The film shows the Mac editor with an example Suno song and twelve original instrumental parts. Provider wait times are condensed. The spectral repair scene previews the development build. The 4.0.4 download can display the spectrum, but lacks those repair controls.</p>
+        <a class="detail-link" href="../manual/#suno">Learn how to import stems →</a>
+      </div>
+      <div>
+        <h2>Film credits</h2>
+        <p>Original music and sound design for Audacity Studio. Narration by Sarah from ElevenLabs. Archival footage from the Prelinger Archives via the Internet Archive.</p>
+        <p class="sources"><a href="https://archive.org/details/SoundRec1943">Sound Recording and Reproduction (1943)</a><br><a href="https://archive.org/details/LivingSt1958">Living Stereo (1958)</a></p>
+      </div>
+    </div>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="../">← Back to Studio</a>
+    <nav aria-label="Film resources"><a href="../assets/film/studio.mp4" download="Audacity-Studio.mp4">Download film</a><a href="../assets/film/studio.en.vtt" download>Captions</a><a href="../manual/">Manual</a></nav>
+  </footer>
+</body>
+</html>

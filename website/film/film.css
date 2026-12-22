@@ -1,0 +1,29 @@
+.cinema{--unit:min(90vw,1120px)}
+.cinema main{overflow:visible;background:transparent}
+.film-title{display:flex;align-items:baseline;justify-content:space-between;gap:1rem;margin:clamp(28px,4vw,52px) 0 24px}
+.film-title h1{font-size:clamp(30px,4.2vw,56px);letter-spacing:-.058em;line-height:1.12}
+.film-title>span,.chapters time{color:var(--muted);font-variant-numeric:tabular-nums;font-size:.85rem}
+.player{position:relative;margin-inline:auto;width:min(100%,118dvh)}
+.player:before{content:"";pointer-events:none;position:absolute;z-index:-1;inset:-9% -5%;background:radial-gradient(ellipse at 28% 54%,#14429770,transparent 64%),radial-gradient(ellipse at 73% 54%,#67206673,transparent 62%);filter:blur(30px)}
+video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#090b12;box-shadow:0 0 0 1px var(--line),0 20px 40px #0004;border-radius:16px}
+video:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+video:fullscreen{border-radius:0}
+.chapters:not([hidden]){display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:28px 0}
+.chapters button{display:grid;gap:6px;text-align:left;font-size:clamp(13px,1.3vw,16px);letter-spacing:-.02em;font-weight:700;padding:14px 4px;border-top:2px solid var(--line);transition:color .2s,border-color .2s}
+.chapters button:hover,.chapters button[aria-current=true]{border-color:var(--accent);color:var(--accent)}
+.chapters button:active{transform:translateY(1px)}
+.film-info{display:grid;grid-template-columns:1fr 1fr;gap:8%;margin:50px 0 70px}
+.film-info h2{font-size:24px;letter-spacing:-.035em}
+.film-info p{color:var(--muted);line-height:1.7;margin-top:16px}
+.sources a{color:var(--accent);font-size:14px}
+.sources a:hover,.film-info .detail-link:hover{text-decoration:underline;text-underline-offset:4px}
+@media(max-width:760px){
+  .cinema{--unit:90vw}
+  .film-title{display:block;margin-bottom:18px}
+  .film-title>span{display:block;margin-top:10px}
+  .chapters:not([hidden]){grid-template-columns:repeat(3,1fr);gap:8px}
+  .chapters button{padding:10px 0;font-size:12px}
+  .chapters time{font-size:12px}
+  .film-info{grid-template-columns:1fr;gap:36px;margin:36px 0 54px}
+  video{border-radius:10px}
+}

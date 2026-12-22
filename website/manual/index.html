@@ -3,8 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="canonical" href="https://themarco.github.io/Audacity-Studio/manual/">
   <title>Studio manual — Audacity Studio for Mac</title>
   <meta name="description" content="Learn recording, editing, mixing, effects, Suno stems and export in Audacity Studio. Includes keyboard shortcuts and troubleshooting for Mac.">
+  <meta property="og:title" content="Audacity Studio manual">
+  <meta property="og:image" content="https://themarco.github.io/Audacity-Studio/assets/social.jpg">
   <link rel="icon" href="../favicon.png" type="image/png">
   <link rel="stylesheet" href="../styles.css">
   <script src="../manual.js" defer></script>
@@ -47,6 +50,8 @@
 <li>Drag Audacity Studio into Applications. Open it from there, then eject the disk image.</li>
 <li>Connect your microphone or interface before setting up a recording. Allow microphone access when macOS asks.</li>
 </ol>
+<h3>Update Studio</h3>
+<p>For version 4.0.4 and earlier, download the latest Mac installer from <a href="https://github.com/TheMarco/Audacity-Studio/releases/latest">GitHub Releases</a>. Save your project and quit Studio before replacing the app. The development build adds <strong>Audacity Studio → Check for Updates…</strong>, with daily checks and installation when you quit.</p>
 <p>Studio includes effects, generators and Nyquist plug-ins. It can also load compatible Audio Units and VST3 plug-ins installed on your Mac. Some formats, including M4A, AC3, WMA and Matroska, require a separate FFmpeg installation. Restart Studio after installing it.</p>
 </section>
 
@@ -100,9 +105,10 @@
 <li>For steady background noise, select a sample of the noise alone and choose Capture Noise Print. Select the passage to repair, then preview Noise Reduction.</li>
 </ol>
 <h3>Remove a whistle without shortening the recording</h3>
-<p>In the Mac spectral editing build, open Waveform and press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>D</kbd> if the spectrogram is hidden. Drag a rectangle around the whistle in the colored display below the waveform. In Multitrack, press <kbd>B</kbd> and drag over the colored part of the clip.</p>
+<p><strong>Development build only.</strong> The frequency-specific controls in the film are not in the 4.0.4 download. In 4.0.4, Delete can shorten the recording by removing the selected time range.</p>
+<p>In the development build, open Waveform and press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>D</kbd> if the spectrogram is hidden. Drag a rectangle around the whistle in the colored display below the waveform. In Multitrack, press <kbd>B</kbd> and drag over the colored part of the clip.</p>
 <p>Check the frequency range in Hz before editing. Choose <strong>Spectral Delete</strong> to remove that band during the selected time, or use <strong>Band EQ</strong> to reduce it by 6 dB. The Inspector lets you refine the time and frequency limits. Press <kbd>⌘</kbd> <kbd>Z</kbd> to undo.</p>
-<p>Only use the Delete key for a band when the blue Spectral Delete button is visible. Older builds treat Delete as a time edit, which can shorten the track.</p>
+<p>Only use the Delete key for a band when the blue Spectral Delete button is visible. You can also use the button itself.</p>
 <p>Listen from just before the edit to catch any discontinuity. Press <kbd>⌘</kbd> <kbd>2</kbd> to return to Multitrack.</p>
 </section>
 
@@ -137,6 +143,8 @@
 <h3>Make a voiceover on your Mac</h3>
 <p>Choose Free / Local → Open Mac Voices. Type a script or try an example, choose an installed voice and set the speaking rate. Click Generate speech. Listen in Results, then add the take at the playhead or on a new track. This works locally without an account.</p>
 <img src="../assets/screens/mac.webp" width="2760" height="1790" loading="lazy" alt="Example Mac Voices script, voice choice and speaking rate">
+<h3 id="agent-hub">Control Studio from an assistant</h3>
+<p>Open <strong>AI &amp; MCP → Agent Hub</strong> to configure the local MCP server. Follow the setup instructions for your assistant, start the server and ask it to list the tracks in the current session. Try “Solo the drums” and listen to the change. Use the AI &amp; MCP menu to stop the server when you finish.</p>
 <h3>Connect other tools</h3>
 <ul>
 <li><strong>ElevenLabs.</strong> Sign in through the browser and select a workspace. For Voiceover, write your script, choose a voice and check the model.</li>
@@ -149,7 +157,7 @@
 
 <section id="suno">
 <h2>Suno music and stems</h2>
-<p>Choose AI &amp; MCP Studio → Connect → Music &amp; SFX → Sign in with Suno. Complete sign-in in the browser. Creating songs or splitting stems can use credits.</p>
+<p>Choose More tools (…) → AI &amp; MCP Studio → Connect → Music &amp; SFX → Sign in with Suno. Complete sign-in in the browser. Creating a song and splitting it into stems can each use song credits. Downloading the parts can use a separate download credit.</p>
 <ol>
 <li>Choose Song, describe the music and click Create song. For your own words, select My lyrics and provide a style. You can also open Recent songs to work with an existing track.</li>
 <li>In Results, choose Listen, then press Play in the embedded player. Previewing a song does not request a paid download.</li>
@@ -253,7 +261,7 @@
 <h3>Missing formats or plug-ins</h3>
 <p>Install a compatible FFmpeg runtime for additional formats and restart Studio. Rescan Audio Units and VST3 plug-ins from Effects.</p>
 <h3>A panel disappeared</h3>
-<p>Choose Workspace → Restore Panels, or reset the current built-in layout. If a problem persists, <a href="https://github.com/TheMarco/Audacity-Studio/issues">open an issue on GitHub</a> with the app version, macOS version and steps to reproduce it.</p>
+<p>Choose Workspace → Restore Panels, or reset the current built-in layout. To bring a single panel back, use its toggle beside the workspace menu.</p>
 </section>
       <a class="detail-link" href="#top">Back to top ↑</a>
     </article>

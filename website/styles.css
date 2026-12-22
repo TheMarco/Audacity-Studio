@@ -151,6 +151,8 @@ h1,h2,h3{text-wrap:balance;font-weight:800}
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }
 .tour{margin:38px auto 0;text-align:center}
+#mixer-demo{margin:4px auto 0;font-size:15px;min-height:48px}
+#mixer-demo svg{color:var(--accent)}
 .choices{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center}
 .choices button{border-radius:28px;font-size:14px;font-weight:700;letter-spacing:-.02em;padding:10px 18px;color:#b7bbc7;transition:background .22s,color .22s}
 .choices button:hover{background:#171920;color:white}
