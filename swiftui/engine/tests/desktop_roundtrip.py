@@ -65,4 +65,17 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
         assert struct.unpack_from("<H",wav,20)[0] == 3, "Intermediate render must be float"
         pcm = struct.unpack_from("<48000f",wav,wav.index(b"data")+8)
         assert abs(sign*pcm[4]-.209)<.005, pcm[4]
+    # Keep adjacent cuts separate and restore silence without rippling the next clip.
+    cuts = [dict(at=1200, frames=4800),dict(at=6000, frames=6000),dict(at=24000, frames=24000)]
+    edit, _ = job("save", [src], tracks=[dict(name="Edits", clips=cuts)],
+                  markers=[dict(t0=.25,t1=.5,title="Verse 1 🎵")])
+    folder, state = job("project", edit / "output.aup3", separate=True)
+    marker, = state["markers"]
+    assert marker["title"] == "Verse 1 🎵" and (marker["t0"], marker["t1"]) == (.25,.5), marker
+    assert sorted((round(c["start"]*rate), round(c["end"]*rate)) for c in state["tracks"][0]["clips"]) == [
+        (1200,6000), (6000,12000), (24000,48000)], state["tracks"][0]["clips"]
+    with wave.open(str(folder / "track-0.wav"), "rb") as f:
+        samples = struct.unpack("<48000h", f.readframes(rate))
+        assert max(map(abs,samples[13000:23000])) < 5 and max(samples[25000:26000]) > 9000
+    print("PASS clip boundaries, gaps and Unicode region marker")
     print("PASS WAV, FLAC, project reopen, invert, spectral repair and independent float stems")

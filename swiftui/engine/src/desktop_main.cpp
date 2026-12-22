@@ -8,7 +8,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <cmath>
 #include <cstdio>
+#include <set>
 #include <memory>
 #include <stdexcept>
 
@@ -30,6 +32,43 @@ QJsonDocument take(char* json) {
 
 QByteArray file(const QString& leaf) {
     return QDir::current().absoluteFilePath(leaf).toUtf8();
+}
+
+// The editor provides rendered 48 kHz tracks plus ordered, disjoint cuts.
+// Split on the exact frame boundaries. Only remove declared silent gaps.
+void restoreClips(const QJsonObject& track, const QJsonArray& clips) {
+    if (clips.isEmpty()) return;
+    constexpr double rate = 48000;
+    const auto id = track["id"].toInteger();
+    const auto source = track["clips"].toArray();
+    if (source.size() != 1) throw std::runtime_error("Expected one rendered clip");
+    const auto length = std::llround(source.first().toObject()["end"].toDouble()*rate);
+    qint64 cursor = 0;
+    std::set<qint64> gaps, cuts;
+    for (const auto& entry : clips) {
+        const auto at = entry.toObject()["at"].toInteger(-1);
+        const auto frames = entry.toObject()["frames"].toInteger(-1);
+        if (at < cursor || at >= length || frames <= 0 || frames > length-at)
+            throw std::runtime_error("Invalid clip layout");
+        if (at > cursor) gaps.insert(cursor);
+        if (at > 0) cuts.insert(at);
+        cursor = at+frames;
+        if (cursor < length) cuts.insert(cursor);
+    }
+    if (cursor != length) throw std::runtime_error("Incomplete clip layout");
+    for (auto cut : cuts)
+        check(au_clip_split_at(id, cut/rate), "Cannot split the rendered track");
+    if (gaps.empty()) return;
+    const auto state = take(au_state_snapshot_json()).object();
+    for (const auto& row : state["tracks"].toArray()) {
+        if (row.toObject()["id"].toInteger() != id) continue;
+        for (const auto& c : row.toObject()["clips"].toArray()) {
+            const auto clip = c.toObject();
+            if (gaps.erase(std::llround(clip["start"].toDouble()*rate)))
+                check(au_clip_delete(id, clip["id"].toInteger(), false), "Cannot restore a gap");
+        }
+    }
+    if (!gaps.empty()) throw std::runtime_error("Could not match a clip boundary");
 }
 
 QJsonDocument run(const QJsonObject& request) {
@@ -68,9 +107,16 @@ QJsonDocument run(const QJsonObject& request) {
         for (qsizetype i = 0; i < stems.size(); ++i) {
             const auto t = stems.at(i).toObject();
             const auto id = tracks.at(i).toObject()["id"].toInteger();
+            restoreClips(tracks.at(i).toObject(), t["clips"].toArray());
             check(au_track_set_gain_db(id, t["gain"].toDouble()) && au_track_set_pan(id, t["pan"].toDouble())
                   && au_track_set_solo(id, t["solo"].toBool()) && au_track_set_mute(id, t["mute"].toBool()),
                   "Could not set track mix");
+        }
+        for (const auto& marker : request["markers"].toArray()) {
+            const auto label = marker.toObject();
+            const auto name = label["title"].toString().toUtf8();
+            check(au_label_add(-1, label["t0"].toDouble(), label["t1"].toDouble(), name.constData()) >= 0,
+                  "Cannot save project marker");
         }
         check(au_project_save_as(file("output.aup3")), "Cannot save project");
         return QJsonDocument(snapshot);
@@ -97,7 +143,10 @@ QJsonDocument run(const QJsonObject& request) {
             exported.append(entry);
         }
         check(!exported.isEmpty(), "Project contains no audio clips");
-        return QJsonDocument(QJsonObject{{"tracks",exported}});
+        QJsonArray markers;
+        for (const auto& row : snapshot["tracks"].toArray())
+            for (const auto& label : row.toObject()["labels"].toArray()) markers.append(label);
+        return QJsonDocument(QJsonObject{{"tracks",exported}, {"markers",markers}});
     }
     if (op == "loudness") return take(au_analyze_loudness_json(0, snapshot["duration"].toDouble(), false));
     if (op == "effect") {
