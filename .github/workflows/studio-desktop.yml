@@ -117,7 +117,7 @@ jobs:
             libayatana-appindicator3-dev patchelf libfuse2t64 \
             librsvg2-dev \
             libssl-dev \
-            libxdo-dev xvfb xauth dbus-daemon libxkbcommon-x11-0 libsndfile1 libjack-jackd2-0
+            libxdo-dev xvfb xauth dbus-daemon squashfs-tools libxkbcommon-x11-0 libsndfile1 libjack-jackd2-0
 
       - name: Install dependencies
         working-directory: desktop
@@ -168,6 +168,17 @@ jobs:
           python3 -u test/codec-smoke.py "$worker"
           xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$RUNNER_TEMP/debian/usr/bin/audacity-studio-desktop" --engine
 
+      - name: Upload tested Debian package
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-desktop-linux-deb-x64
+          if-no-files-found: error
+          path: desktop/src-tauri/target/release/bundle/deb/*.deb
+
+      - name: Package AppImage with system WebKit and direct stdio
+        working-directory: desktop
+        run: scripts/package-linux.sh src-tauri/target/release/bundle/appimage/*.AppImage "$RUNNER_TEMP/debian"
+
       - name: Exercise the AppImage entry point and bundled engine
         working-directory: desktop
         timeout-minutes: 4
@@ -175,25 +186,18 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           LIBGL_ALWAYS_SOFTWARE: "1"
           NO_AT_BRIDGE: "1"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
           image=$(realpath src-tauri/target/release/bundle/appimage/*.AppImage)
-          chmod +x "$image"
-          # Extract on runners without FUSE. Launch the image's own AppRun
-          # so its runtime and library setup are exercised with stdio intact.
-          (cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null)
-          root="$RUNNER_TEMP/squashfs-root"
-          test -x "$root/AppRun"
-          xvfb-run -a dbus-run-session -- env APPIMAGE="$image" APPDIR="$root" python3 -u test/native-smoke.py "$root/AppRun" --engine
+          xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$image" --engine
 
-      - name: Upload Linux artifacts
+      - name: Upload tested AppImage
         uses: actions/upload-artifact@v4
         with:
-          name: studio-desktop-linux-x64
+          name: studio-desktop-linux-appimage-x64
           if-no-files-found: error
-          path: |
-            desktop/src-tauri/target/release/bundle/deb/*.deb
-            desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+          path: desktop/src-tauri/target/release/bundle/appimage/*.AppImage
 
   build-windows:
     needs: engine-windows

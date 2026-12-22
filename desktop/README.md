@@ -7,7 +7,7 @@ The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker b
 In the latest successful [desktop workflow](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml?query=branch%3Acodex%2Fstudio-desktop), open **Artifacts** while signed in to GitHub. Download the **studio-desktop** archive for your OS. The **studio-engine** archives are components for the build system.
 
 - **Windows x64** — Extract the ZIP and run the setup EXE or MSI. Use one installer. WebView2 is required.
-- **Linux x64** — Extract the ZIP. On Ubuntu 24.04, install the .deb with your package manager, or make the AppImage executable and run it. AppImage mount support depends on your distribution.
+- **Linux x64** — Extract the ZIP. On Ubuntu 24.04, install the .deb with your package manager, or make the AppImage executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
 
 These are unsigned preview builds. Keep original projects and save test sessions to separate files.
 
@@ -87,5 +87,14 @@ For development, set STUDIO_DEV_ENGINE to the absolute path of the staged studio
 | macOS 14+, arm64 | `npm run tauri -- build --bundles app,dmg --ci` | .app, .dmg |
 | Windows x64 with WebView2 | `npm run tauri -- build --bundles nsis,msi --ci --config src-tauri/engine.conf.json` | setup.exe, .msi |
 | Ubuntu 24.04 x64 with WebKitGTK 4.1 | `npm run tauri -- build --bundles deb,appimage --ci --config src-tauri/engine.conf.json` | .deb, .AppImage |
+
+On Linux, finish the AppImage with the direct launcher used in CI. This needs squashfs-tools and dpkg-deb.
+
+```sh
+bundle=src-tauri/target/release/bundle
+stage=$(mktemp -d)
+dpkg-deb -x "$bundle"/deb/*.deb "$stage"
+scripts/package-linux.sh "$bundle"/appimage/*.AppImage "$stage"
+```
 
 The [desktop workflow](../.github/workflows/studio-desktop.yml) produces development artifacts under GitHub Actions. Local bundles land in `src-tauri/target/release/bundle/`. These builds have no distribution signing or notarization. The workflow does not publish releases or change the full macOS app.
