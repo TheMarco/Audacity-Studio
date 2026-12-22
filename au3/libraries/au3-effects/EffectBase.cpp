@@ -161,6 +161,10 @@ bool EffectBase::DoEffect(EffectSettings& settings,
 
     mF0 = selectedRegion.f0();
     mF1 = selectedRegion.f1();
+    // A host can pass a spectral region without an attached track view.
+    // Refresh this state on every invocation, including time-only selections.
+    mCenterFrequency = selectedRegion.fc();
+    mSpectralSelectionEnabled = mF0 >= 0.0 || mF1 >= 0.0;
     if (mF0 != SelectedRegion::UndefinedFrequency) {
         mPresetNames.push_back(L"control-f0");
     }

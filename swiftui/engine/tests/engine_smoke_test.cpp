@@ -256,6 +256,23 @@ int main(int argc, char** argv) {
     for (float v : spec) maxSpec = std::max(maxSpec, v);
     CHECK(maxSpec > 0.3f);
 
+    // A headless spectral selection must reach Nyquist. Remove a narrow
+    // band from the middle of the tone and verify the untouched lead-in.
+    {
+        CHECK(au_project_new(48000.0));
+        const auto id = au_track_add_wave("Spectral repair", 1, 48000.0);
+        CHECK(id >= 0);
+        CHECK(au_effect_apply_targeted("builtin:Tone", id, 0, 3, -1, -1,
+                                       R"({"Frequency":2290,"Amplitude":0.4})"));
+        CHECK(au_effect_apply_targeted("nyquist:spectral-delete", id, 1, 2, 2090, 2500, nullptr));
+        float peaks[3]{};
+        CHECK(au_waveform_get_track_peaks(id, 0, 0.2, 0.8, 1, peaks));
+        CHECK(peaks[2] > 0.2f);
+        CHECK(au_waveform_get_track_peaks(id, 0, 1.2, 1.8, 1, peaks));
+        CHECK(peaks[2] < 0.02f);
+        CHECK(!au_effect_apply_targeted("nyquist:spectral-delete", id, 1, 2, -1, -1, nullptr));
+    }
+
     // 11. UX Parity: 0-based Undo/Redo/History Jump Safety (no off-by-one crash & can undo first edit!)
     {
         CHECK(au_project_new(48000.0));
