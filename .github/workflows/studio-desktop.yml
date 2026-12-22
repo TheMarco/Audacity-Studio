@@ -60,7 +60,7 @@ jobs:
 
       - name: Check native updater on this platform
         working-directory: desktop/src-tauri
-        run: cargo test --locked --release updates::
+        run: "cargo test --locked --release updates::"
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -127,7 +127,7 @@ jobs:
 
       - name: Check native updater on this platform
         working-directory: desktop/src-tauri
-        run: cargo test --locked --release updates::
+        run: "cargo test --locked --release updates::"
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
@@ -184,7 +184,7 @@ jobs:
 
       - name: Check native updater on this platform
         working-directory: desktop/src-tauri
-        run: cargo test --locked --release updates::
+        run: "cargo test --locked --release updates::"
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
