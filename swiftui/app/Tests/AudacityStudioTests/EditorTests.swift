@@ -216,6 +216,16 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(store.waveformViewStartFrac, 0.9995, accuracy: 1e-8)
     }
 
+    func testSpectralMarqueeBounds() {
+        XCTAssertEqual(SelectionModel.spectralBounds(0.8, 0.3, height: 200), 0.3...0.8)
+        for y in [-1.0, 0, 0.4, 1, 2] {
+            let bounds = SelectionModel.spectralBounds(y, y, height: 200)
+            XCTAssertGreaterThanOrEqual(bounds.lowerBound, 0)
+            XCTAssertLessThanOrEqual(bounds.upperBound, 1)
+            XCTAssertEqual(bounds.upperBound - bounds.lowerBound, 0.01, accuracy: 1e-9)
+        }
+    }
+
     @MainActor
     func testEditorCommands() throws {
         // The engine is process-wide. Run the command sequence in a single
@@ -364,6 +374,48 @@ final class EditorTests: XCTestCase {
         XCTAssertFalse(store.snapshot.tracks[0].selected)
         store.undo()
         XCTAssertEqual(store.selectedTrackId, processed.id)
+
+        // The normal Delete command on a frequency box must preserve timing,
+        // unaffected frequencies, other tracks and the ability to undo.
+        XCTAssertTrue(au_project_new(48000))
+        let whistle = au_track_add_wave("Whistle", 1, 48000)
+        let backing = au_track_add_wave("Backing", 1, 48000)
+        for id in [whistle, backing] {
+            XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", id, 0, 3, -1, -1,
+                                                   #"{"Frequency":2290,"Amplitude":0.4}"#))
+        }
+        XCTAssertTrue(store.refreshSnapshot())
+        store.selectOnlyWaveTrack(whistle)
+        func rms(_ track: Int64, _ start: Double) -> Float {
+            var values = [Float](repeating: 0, count: 3)
+            XCTAssertTrue(au_waveform_get_track_peaks(track, 0, start, start + 0.5, 1, &values))
+            return values[2]
+        }
+        let originalRMS = rms(whistle, 1.25)
+        XCTAssertEqual(originalRMS, 0.4 / sqrt(2), accuracy: 0.001)
+        store.setSelection(t0: 2, t1: 1, f0: 2090, f1: 2500)
+        store.deleteSelectionOrSelectedClip(ripple: true)
+        XCTAssertEqual(store.selectedTrack?.clips?.first?.duration ?? 0, 3, accuracy: 0.0001)
+        XCTAssertLessThan(rms(whistle, 1.25), 0.02)
+        XCTAssertEqual(rms(whistle, 0.25), originalRMS, accuracy: 0.001)
+        XCTAssertEqual(rms(backing, 1.25), originalRMS, accuracy: 0.001)
+        store.undo()
+        XCTAssertEqual(rms(whistle, 1.25), originalRMS, accuracy: 0.001)
+        store.redo()
+        XCTAssertLessThan(rms(whistle, 1.25), 0.02)
+        store.undo()
+        store.setSelection(t0: 1, t1: 2, f0: 5000, f1: 6000)
+        store.deleteSelectionOrSelectedClip(ripple: false)
+        XCTAssertEqual(rms(whistle, 1.25), originalRMS, accuracy: 0.002)
+        store.undo()
+        store.setSelection(t0: 1, t1: 2, f0: 2090, f1: 2500)
+        XCTAssertTrue(store.editSpectralBand(gainDB: -12), store.errorMessage ?? "")
+        XCTAssertLessThan(rms(whistle, 1.25), originalRMS * 0.5)
+        XCTAssertGreaterThan(rms(whistle, 1.25), originalRMS * 0.1)
+        store.undo()
+        store.setSelection(t0: 1, t1: 2)
+        store.deleteSelectionOrSelectedClip(ripple: true)
+        XCTAssertEqual(store.trackEndTime(try XCTUnwrap(store.selectedTrack)), 2, accuracy: 0.0001)
 
         // Moving one of two clips must not redirect Delete to its neighbor.
         XCTAssertTrue(au_project_new(48000))

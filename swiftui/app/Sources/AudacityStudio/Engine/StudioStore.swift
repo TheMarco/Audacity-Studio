@@ -1802,6 +1802,30 @@ final class StudioStore {
 
     // MARK: - Range Editing, Automation, Markers & History
 
+    /// A spectral edit must never fall back to processing all tracks or the
+    /// entire time range. Keep the same target for the keyboard, menus and HUD.
+    @discardableResult
+    func editSpectralBand(gainDB: Double? = nil) -> Bool {
+        let sel = snapshot.selection
+        guard sel.hasSpectralRange, sel.hasTimeRange, let track = selectedTrack, track.isWave,
+              sel.f0 < (track.sampleRate ?? snapshot.sampleRate) / 2,
+              track.clips?.contains(where: { $0.start < sel.t1 && $0.end > sel.t0 }) == true else {
+            statusMessage = "Drag a box over audio in the spectrogram to select a frequency band."
+            return false
+        }
+        let effect = gainDB == nil ? "nyquist:spectral-delete" : "nyquist:SpectralEditParametricEQ"
+        let params = gainDB.map { "{\"CONTROL-GAIN\":\($0)}" }
+        let ok = applyEffectTargeted(pluginId: effect, trackId: track.id,
+                                     t0: sel.t0, t1: sel.t1, f0: sel.f0, f1: sel.f1,
+                                     paramsJson: params)
+        if ok {
+            errorMessage = nil
+            let action = gainDB.map { String(format: "Band EQ %+.1f dB", $0) } ?? "Spectral Delete"
+            statusMessage = String(format: "%@ · %.0f–%.0f Hz · %.3f–%.3f s", action, sel.f0, sel.f1, sel.t0, sel.t1)
+        }
+        return ok
+    }
+
     func cutSelection(splitCut: Bool = false) {
         let sel = snapshot.selection
         guard sel.hasTimeRange else { return }
@@ -1829,13 +1853,17 @@ final class StudioStore {
 
     func deleteSelection(ripple: Bool) {
         let sel = snapshot.selection
+        if sel.hasSpectralRange {
+            editSpectralBand()
+            return
+        }
         guard sel.hasTimeRange else { return }
         reportLastErrorIf(au_edit_delete(sel.t0, sel.t1, ripple), successMsg: ripple ? "Ripple Deleted" : "Split Deleted")
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func deleteSelectionOrSelectedClip(ripple: Bool) {
-        if snapshot.selection.hasTimeRange {
+        if snapshot.selection.hasTimeRange || snapshot.selection.hasSpectralRange {
             deleteSelection(ripple: ripple)
         } else if editorMode == .multitrack, let tid = selectedTrackId, let cid = selectedClipId {
             deleteClip(trackId: tid, clipId: cid, ripple: ripple)
@@ -1844,6 +1872,10 @@ final class StudioStore {
 
     func silenceSelection() {
         let sel = snapshot.selection
+        if sel.hasSpectralRange {
+            editSpectralBand()
+            return
+        }
         guard sel.hasTimeRange else { return }
         reportLastErrorIf(au_edit_silence(sel.t0, sel.t1), successMsg: "Silenced selection")
         refreshSnapshot(invalidateWaveforms: true)

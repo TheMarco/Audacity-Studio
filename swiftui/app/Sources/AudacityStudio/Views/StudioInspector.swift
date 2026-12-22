@@ -293,8 +293,17 @@ struct StudioInspector: View {
                 }
             }
             if range.hasSpectralRange {
-                Text("\(Int(range.f0)) – \(Int(range.f1)) Hz")
-                    .font(StudioTheme.valueFont).foregroundStyle(StudioTheme.textSecondary)
+                let ceiling = max(range.f1, (store.selectedTrack?.sampleRate ?? store.snapshot.sampleRate) / 2)
+                HStack(spacing: 10) {
+                    InspectorNumber(title: "Low", unit: "Hz", value: range.f0, range: 0...range.f1.nextDown, digits: 1) {
+                        guard $0 < range.f1 else { return }
+                        store.setSelection(t0: range.t0, t1: range.t1, f0: $0, f1: range.f1)
+                    }
+                    InspectorNumber(title: "High", unit: "Hz", value: range.f1, range: range.f0.nextUp...ceiling, digits: 1) {
+                        guard $0 > range.f0 else { return }
+                        store.setSelection(t0: range.t0, t1: range.t1, f0: range.f0, f1: $0)
+                    }
+                }
             }
             HStack(spacing: 6) {
                 Button("Zoom") { store.zoomToSelection() }

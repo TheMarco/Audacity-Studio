@@ -554,7 +554,9 @@ struct MultitrackEditorView: View {
             }
             Spacer(minLength: 2)
 
-            if width >= 835 {
+            if store.snapshot.selection.hasSpectralRange && store.snapshot.selection.hasTimeRange {
+                SpectralBandActions(store: store, compact: width < 850)
+            } else if width >= 835 {
                 HStack(spacing: 6) {
                     Text(store.activeTool.rawValue)
                     Text(store.activeTool.shortcut)
@@ -567,7 +569,7 @@ struct MultitrackEditorView: View {
                 .lineLimit(1)
                 Divider().frame(height: 16)
             }
-            if compact {
+            if !store.snapshot.selection.hasSpectralRange && compact {
                 Menu {
                     Picker("Playback follow", selection: $store.followMode) {
                         ForEach(FollowMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
@@ -580,7 +582,7 @@ struct MultitrackEditorView: View {
                 .accessibilityLabel("Playback follow")
                 .accessibilityValue(store.followMode.rawValue)
                 .help("Playback follow · \(store.followMode.rawValue)")
-            } else {
+            } else if !store.snapshot.selection.hasSpectralRange {
                 Text("Follow").font(StudioTheme.captionFont).foregroundStyle(StudioTheme.textMuted)
                 Picker("Playback follow", selection: $store.followMode) {
                     ForEach(FollowMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
@@ -1494,7 +1496,6 @@ private struct MultitrackClipView: View {
     @State private var fadeInPreviewSec: Double = 0
     @State private var fadeOutPreviewSec: Double = 0
     @State private var clipSelectOriginSec: Double? = nil
-    @State private var spectralDragStartY: CGFloat? = nil
 
     private var accent: Color { StudioTheme.trackColor(clip.colorIndex) }
     private var isSelected: Bool { store.selectedClipId == clip.id && store.selectedTrackId == track.id }
@@ -1564,9 +1565,8 @@ private struct MultitrackClipView: View {
         max(1, track.sampleRate ?? store.snapshot.sampleRate)
     }
 
-    private func freqForInlineSpecY(_ y: CGFloat, specH: CGFloat) -> Double {
+    private func freqForInlineSpecY(_ u: Double) -> Double {
         let nyquist = trackSampleRate * 0.5
-        let u = max(0.0, min(1.0, 1.0 - Double(y / max(1, specH))))
         if store.spectrogramScaleMode == 1 {
             return 20.0 * pow(nyquist / 20.0, u)
         } else if store.spectrogramScaleMode == 2 {
@@ -1579,7 +1579,7 @@ private struct MultitrackClipView: View {
 
     private func inlineSpectralSelectionRect(sliceT0: Double, sliceT1: Double) -> CGRect? {
         let sel = store.snapshot.selection
-        guard sel.hasTimeRange && sel.hasSpectralRange && sliceT1 > sliceT0 else { return nil }
+        guard store.selectedTrackId == track.id, sel.hasTimeRange && sel.hasSpectralRange && sliceT1 > sliceT0 else { return nil }
         let span = sliceT1 - sliceT0
         let x0 = CGFloat((sel.t0 - sliceT0) / span)
         let x1 = CGFloat((sel.t1 - sliceT0) / span)
@@ -1911,7 +1911,18 @@ private struct MultitrackClipView: View {
                             store.selectOnlyWaveTrack(track.id)
                             store.selectedClipId = clip.id
                         }
-                        if store.activeTool == .timeSelect || store.activeTool == .move {
+                        let specTop = wfTotalH + 1
+                        let startsInSpectrum = showSpectral && val.startLocation.y >= specTop
+                        if startsInSpectrum && (store.activeTool == .spectralBox || store.activeTool == .move) {
+                            let specH = max(20, bodyH - specTop)
+                            let a = 1 - Double((val.startLocation.y - specTop) / specH)
+                            let b = 1 - Double((val.location.y - specTop) / specH)
+                            let band = SelectionModel.spectralBounds(a, b, height: specH)
+                            let t0 = max(clip.start, min(clip.end, clip.start + Double(val.startLocation.x / pps)))
+                            let t1 = max(clip.start, min(clip.end, clip.start + Double(val.location.x / pps)))
+                            store.setSelection(t0: t0, t1: t1, f0: freqForInlineSpecY(band.lowerBound),
+                                               f1: freqForInlineSpecY(band.upperBound))
+                        } else if store.activeTool == .timeSelect || store.activeTool == .move {
                             let rawStart = min(clip.end, clip.start + Double(val.startLocation.x / pps))
                             let rawCur = min(clip.end, clip.start + Double(val.location.x / pps))
                             let bypass = NSEvent.modifierFlags.contains(.option)
@@ -1921,15 +1932,6 @@ private struct MultitrackClipView: View {
                         } else if store.activeTool == .slip {
                             let rawDt = Double(val.translation.width / pps)
                             slipPreviewSec = max(-clip.trimRight, min(clip.trimLeft, rawDt))
-                        } else if store.activeTool == .spectralBox && showSpectral {
-                            let specTopY = wfTotalH + 1
-                            let specH = max(20, bodyH - wfTotalH - 1)
-                            let t0 = min(clip.end, clip.start + Double(val.startLocation.x / pps))
-                            let t1 = min(clip.end, clip.start + Double(val.location.x / pps))
-                            if spectralDragStartY == nil { spectralDragStartY = val.startLocation.y - specTopY }
-                            let fA = freqForInlineSpecY(spectralDragStartY ?? (val.startLocation.y - specTopY), specH: specH)
-                            let fB = freqForInlineSpecY(val.location.y - specTopY, specH: specH)
-                            store.setSelection(t0: t0, t1: t1, f0: min(fA, fB), f1: max(fA, fB))
                         }
                     }
                     .onEnded { val in
@@ -1939,8 +1941,6 @@ private struct MultitrackClipView: View {
                             let dt = Double(val.translation.width / pps)
                             slipPreviewSec = 0
                             store.slipClip(trackId: track.id, clipId: clip.id, deltaSeconds: dt)
-                        } else if store.activeTool == .spectralBox {
-                            spectralDragStartY = nil
                         }
                     }
             )

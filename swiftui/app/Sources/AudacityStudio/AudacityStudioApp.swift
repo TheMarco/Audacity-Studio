@@ -158,8 +158,9 @@ struct AudacityStudioApp: App {
                                     MainActor.assumeIsolated { store.togglePlayPause() }
                                     return nil
                                 }
-                            case 51, 117: // Backspace / Forward Delete -> Ripple Delete (Shift = Split Delete)
+                            case 51, 117: // A spectral box takes precedence over ripple or split delete.
                                 MainActor.assumeIsolated {
+                                    if ev.isARepeat && store.snapshot.selection.hasSpectralRange { return }
                                     store.deleteSelectionOrSelectedClip(ripple: !hasShift)
                                 }
                                 return nil
@@ -408,7 +409,7 @@ struct AudacityStudioApp: App {
                 }
                 .disabled(store.hasOpenSheet)
                 Divider()
-                Button("Delete (Ripple)") {
+                Button(store.snapshot.selection.hasSpectralRange ? "Spectral Delete" : "Delete (Ripple)") {
                     guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.deleteSelectionOrSelectedClip(ripple: true)
                 }
@@ -418,7 +419,7 @@ struct AudacityStudioApp: App {
                     guard !isModalOrSheetActive(store) else { return }
                     store.deleteSelectionOrSelectedClip(ripple: false)
                 }
-                .disabled(store.hasOpenSheet)
+                .disabled(store.hasOpenSheet || store.snapshot.selection.hasSpectralRange)
                 Button("Silence Audio") {
                     guard !isModalOrSheetActive(store) else { return }
                     store.silenceSelection()

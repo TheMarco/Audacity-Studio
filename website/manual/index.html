@@ -98,8 +98,11 @@
 <li>Select the problem area with Time Selection and zoom in. Press <kbd>Z</kbd> to move the cut boundaries to nearby zero crossings.</li>
 <li>Use Silence Audio to preserve timing or ripple Delete to close the gap. For a quieter phrase, adjust the gain of the selection.</li>
 <li>For steady background noise, select a sample of the noise alone and choose Capture Noise Print. Select the passage to repair, then preview Noise Reduction.</li>
-<li>For a whistle or narrow band of noise, draw a Spectral Marquee around it and try Spectral EQ or Spectral Delete.</li>
 </ol>
+<h3>Remove a whistle without shortening the recording</h3>
+<p>In the Mac spectral editing build, open Waveform and press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>D</kbd> if the spectrogram is hidden. Drag a rectangle around the whistle in the colored display below the waveform. In Multitrack, press <kbd>B</kbd> and drag over the colored part of the clip.</p>
+<p>Check the frequency range in Hz before editing. Choose <strong>Spectral Delete</strong> to remove that band during the selected time, or use <strong>Band EQ</strong> to reduce it by 6 dB. The Inspector lets you refine the time and frequency limits. Press <kbd>⌘</kbd> <kbd>Z</kbd> to undo.</p>
+<p>Only use the Delete key for a band when the blue Spectral Delete button is visible. Older builds treat Delete as a time edit, which can shorten the track.</p>
 <p>Listen from just before the edit to catch any discontinuity. Press <kbd>⌘</kbd> <kbd>2</kbd> to return to Multitrack.</p>
 </section>
 

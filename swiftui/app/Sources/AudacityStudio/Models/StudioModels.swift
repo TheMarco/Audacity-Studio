@@ -483,6 +483,17 @@ struct SelectionModel: Codable, Equatable {
     var hasTimeRange: Bool { t1 > t0 }
     var hasSpectralRange: Bool { f0 >= 0 && f1 > f0 }
     var duration: Double { max(0, t1 - t0) }
+
+    /// A horizontal stroke still selects a narrow band. Equal bounds would
+    /// otherwise be treated as a full-band time selection by the engine.
+    static func spectralBounds(_ a: Double, _ b: Double, height: CGFloat) -> ClosedRange<Double> {
+        let lo = max(0, min(1, min(a, b)))
+        let hi = max(0, min(1, max(a, b)))
+        let minimum = min(1, 2 / max(1, Double(height)))
+        if hi - lo >= minimum { return lo...hi }
+        let start = max(0, min(1 - minimum, (lo + hi - minimum) / 2))
+        return start...min(1, start + minimum)
+    }
 }
 
 struct RealtimeRackModel: Codable, Equatable {

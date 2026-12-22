@@ -1,6 +1,52 @@
 import SwiftUI
 import AppKit
 
+/// Kept outside the drag surface so the selection never moves under the pointer.
+struct SpectralBandActions: View {
+    let store: StudioStore
+    let compact: Bool
+
+    var body: some View {
+        let band = store.snapshot.selection
+        HStack(spacing: 8) {
+            if !compact {
+                Text(String(format: "%.0f–%.0f Hz", band.f0, band.f1))
+                    .font(StudioTheme.valueFont).monospacedDigit()
+                    .foregroundStyle(StudioTheme.auditionCyan)
+                    .fixedSize()
+            }
+            Menu("Band EQ") {
+                ForEach([-18, -12, -6, -3, 3, 6, 12], id: \.self) { gain in
+                    Button(String(format: "%+d dB", gain)) {
+                        store.editSpectralBand(gainDB: Double(gain))
+                    }
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Boost or reduce the selected frequencies with a parametric EQ")
+            Button {
+                store.editSpectralBand()
+            } label: {
+                Label("Spectral Delete", systemImage: "delete.left")
+                    .font(StudioTheme.labelFont)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(height: 23)
+                    .foregroundStyle(.white)
+                    .background(StudioTheme.actionBlue, in: RoundedRectangle(cornerRadius: 5))
+            }
+            .buttonStyle(.plain)
+            .help("Remove this band without shortening the track (Delete)")
+            ProIconButton(systemName: "xmark", size: 20, iconSize: 10, helpText: "Clear selection (Esc)") {
+                store.deselectAll()
+            }
+        }
+        .controlSize(.small)
+        .disabled(!band.hasTimeRange)
+    }
+}
+
 private enum NavDragMode {
     case zoomBox(anchorFrac: Double)
     case pan(startLo: Double, startHi: Double)
@@ -196,24 +242,12 @@ struct WaveformEditorView: View {
                             .fixedSize()
                     }
                 }
-                if hasClips && range.hasTimeRange {
+                if hasClips && range.hasTimeRange && !range.hasSpectralRange {
                     Button { store.captureNoisePrint() } label: {
                         Label("Noise Print", systemImage: "waveform.badge.magnifyingglass")
                             .labelStyle(AdaptiveActionLabel(compact: compact))
                     }
                     .help("Capture Noise Print from Selection")
-                    if range.hasSpectralRange && store.showSpectralDisplay {
-                        Button {
-                            _ = store.applyEffectTargeted(
-                                pluginId: "nyquist:spectral-delete", trackId: activeTrack?.id ?? -1,
-                                t0: range.t0, t1: range.t1, f0: range.f0, f1: range.f1
-                            )
-                        } label: {
-                            Label("Spectral Delete", systemImage: "wand.and.stars")
-                                .labelStyle(AdaptiveActionLabel(compact: compact))
-                        }
-                        .help("Delete selected frequencies")
-                    }
                 }
             }
         }
@@ -237,7 +271,8 @@ struct WaveformEditorView: View {
                     let specEnabled = store.showSpectralDisplay
                     let navH: CGFloat = 34
                     let rulerH: CGFloat = 26
-                    let usableH = max(140, geo.size.height - navH - rulerH)
+                    let bandBarH: CGFloat = specEnabled ? 32 : 0
+                    let usableH = max(140, geo.size.height - navH - rulerH - bandBarH)
                     let specH: CGFloat = specEnabled ? max(64, min(usableH - 72, usableH * store.spectralSplitRatio - 6)) : 0
                     let waveH: CGFloat = specEnabled ? max(64, usableH - specH - 6) : usableH
                     let axisW: CGFloat = 46
@@ -430,7 +465,8 @@ struct WaveformEditorView: View {
                         let verticalScale = store.waveformMagnification.scale(
                             zoom: store.waveformTimeZoom,
                             left: sliceL, right: sliceR)
-                        let previewScale = verticalScale * Float(pow(10.0, hudGainDb / 20.0))
+                        let previewScale = store.snapshot.selection.hasSpectralRange
+                            ? verticalScale : verticalScale * Float(pow(10.0, hudGainDb / 20.0))
                         HStack(spacing: 0) {
                             ZStack(alignment: .topLeading) {
                                 VStack(spacing: 1) {
@@ -653,6 +689,9 @@ struct WaveformEditorView: View {
                                         }
                                 )
 
+                            spectralBar(width: geo.size.width)
+                                .frame(height: bandBarH)
+                                .background(StudioTheme.bgPanel)
                             HStack(spacing: 0) {
                                 ZStack(alignment: .topLeading) {
                                     let sw = max(128, min(1024, Int(canvasW)))
@@ -674,22 +713,12 @@ struct WaveformEditorView: View {
 
                                     WaveformPlayheadLine(telemetry: store.telemetry, viewT0: viewT0, viewDur: viewDur, canvasW: canvasW, height: specH)
 
-                                    if store.snapshot.selection.hasSpectralRange {
-                                        Text(String(format: "%.0f Hz – %.0f Hz · %.2fs – %.2fs",
-                                                    store.snapshot.selection.f0, store.snapshot.selection.f1,
-                                                    store.snapshot.selection.t0, store.snapshot.selection.t1))
-                                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
-                                            .foregroundStyle(.white.opacity(0.92))
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 4)
-                                            .background(StudioTheme.bgVoid.opacity(0.85), in: Capsule())
-                                            .overlay(Capsule().strokeBorder(StudioTheme.borderLight, lineWidth: 0.6))
-                                            .padding(10)
-                                            .allowsHitTesting(false)
-                                    }
                                 }
                                 .frame(width: canvasW, height: specH)
                                 .contentShape(Rectangle())
+                                .studioCursor(.crosshair)
+                                .accessibilityLabel("Spectrogram")
+                                .accessibilityHint("Drag a rectangle to select time and frequencies. Press Delete to remove the band.")
                                 .onContinuousHover { phase in
                                     switch phase {
                                     case .active(let loc):
@@ -711,8 +740,9 @@ struct WaveformEditorView: View {
                                                 let u1 = max(0, min(1, Double(val.location.x / canvasW)))
                                                 let v0 = 1.0 - max(0, min(1, Double(val.startLocation.y / max(1, specH))))
                                                 let v1 = 1.0 - max(0, min(1, Double(val.location.y / max(1, specH))))
-                                                let f0 = freqForNormY(min(v0, v1), scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)
-                                                let f1 = freqForNormY(max(v0, v1), scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)
+                                                let bounds = SelectionModel.spectralBounds(v0, v1, height: specH)
+                                                let f0 = freqForNormY(bounds.lowerBound, scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)
+                                                let f1 = freqForNormY(bounds.upperBound, scaleMode: store.spectrogramScaleMode, minHz: 20.0, nyquist: nyquist)
                                                 store.setSelection(
                                                     t0: viewT0 + min(u0, u1) * viewDur,
                                                     t1: viewT0 + max(u0, u1) * viewDur,
@@ -761,11 +791,35 @@ struct WaveformEditorView: View {
             }
         }
         .background(StudioTheme.bgVoid)
+        .onChange(of: store.snapshot.selection.hasSpectralRange) { _, _ in hudGainDb = 0 }
         .onChange(of: store.selectedTrackId) { _, _ in
             hudGainDb = 0.0
             store.waveformViewStartFrac = 0.0
             store.waveformViewEndFrac = 1.0
         }
+    }
+
+    private func spectralBar(width: CGFloat) -> some View {
+        let range = store.snapshot.selection
+        return HStack(spacing: 9) {
+            Image(systemName: "rectangle.dashed")
+                .foregroundStyle(StudioTheme.auditionCyan)
+            if range.hasSpectralRange && range.hasTimeRange {
+                if width > 520 {
+                    Text(String(format: "%.3f–%.3f s", range.t0, range.t1))
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 0)
+                SpectralBandActions(store: store, compact: width < 420)
+            } else {
+                Text("Drag a box over the spectrogram to remove or adjust a frequency band.")
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+        }
+        .font(StudioTheme.captionFont)
+        .foregroundStyle(StudioTheme.textSecondary)
+        .padding(.horizontal, 12)
     }
 
     // MARK: - Targeted Draggable Floating Gain HUD
@@ -793,7 +847,7 @@ struct WaveformEditorView: View {
                         .onEnded { _ in hudDragStartOffset = nil }
                 )
 
-            Text("Gain")
+            Text(store.snapshot.selection.hasSpectralRange ? "Band EQ" : "Gain")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(StudioTheme.textPrimary)
 
@@ -803,7 +857,7 @@ struct WaveformEditorView: View {
                 defaultValue: 0,
                 accent: StudioTheme.auditionBlue,
                 size: 24,
-                adjustmentName: "Waveform gain"
+                adjustmentName: store.snapshot.selection.hasSpectralRange ? "Band EQ gain" : "Waveform gain"
             )
 
             Text(String(format: "%+.1f dB", hudGainDb))
@@ -815,6 +869,10 @@ struct WaveformEditorView: View {
             if abs(hudGainDb) > 0.05 {
                 Button("Apply") {
                     let sel = store.snapshot.selection
+                    if sel.hasSpectralRange {
+                        if store.editSpectralBand(gainDB: hudGainDb) { hudGainDb = 0 }
+                        return
+                    }
                     let t0 = sel.hasTimeRange ? sel.t0 : 0.0
                     let t1 = sel.hasTimeRange ? sel.t1 : fullDur
                     let ok = store.applyEffectTargeted(
