@@ -1,16 +1,16 @@
 <a href="https://themarco.github.io/Audacity-Studio/film/"><img src="website/assets/studio-banner.jpg" width="100%" alt="Audacity Studio — The artist is still you. Watch the 84-second film."></a>
 
 <p align="center">
-  <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg">Download for Mac</a></strong>
+  <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg">Download for Mac</a></strong>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/">Website</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/film/">Watch the film</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/manual/">Manual</a>
-  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.4">Release notes</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.5">Release notes</a>
 </p>
 
 **Audacity Studio is a free, open-source, AI-first audio editor for Mac.** Start with a microphone, a folder of recordings or a song idea. Record takes, cut clips, automate a mix and export the master in one native SwiftUI and Metal workspace.
 
-**Audacity engine updates** · We review changes to Audacity’s C++ engine and bring relevant fixes into Studio. GitHub’s “behind” count includes changes across all of Audacity, even fixes we’ve applied independently. [See what changed, what we tested and which updates are in development](docs/engine-updates.md).
+**Audacity engine updates** · We review changes to Audacity’s C++ engine and bring relevant fixes into Studio. GitHub’s “behind” count includes changes across all of Audacity, even fixes we’ve applied independently. [See the fixes and test results in 4.0.5](docs/engine-updates.md).
 
 [![The multitrack editor with three aligned tracks, an inspector and a live mixer](website/assets/screens/multitrack.webp)](https://themarco.github.io/Audacity-Studio/#studio)
 
@@ -35,7 +35,7 @@ Studio also works as an **MCP client**. Direct a voiceover with ElevenLabs, expl
 
 ## Listen closely
 
-Zoom into a waveform, inspect the spectrum and trim a breath at a zero crossing. Shape individual tracks with Audio Units, VST3 and Nyquist effects. Check loudness, stereo phase and true peak before [exporting the mix](https://themarco.github.io/Audacity-Studio/manual/#export).
+Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whistle without cutting time, [select its frequency range in the spectrogram](https://themarco.github.io/Audacity-Studio/manual/#waveform) and use Band EQ or Spectral Delete. Shape individual tracks with Audio Units, VST3 and Nyquist effects. Check loudness, stereo phase and true peak before [exporting the mix](https://themarco.github.io/Audacity-Studio/manual/#export).
 
 [![Stereo waveform and frequency detail in the Studio spectrogram](website/assets/screens/spectral.webp)](https://themarco.github.io/Audacity-Studio/manual/#waveform)
 
@@ -43,15 +43,16 @@ Zoom into a waveform, inspect the spectrum and trim a breath at a zero crossing.
 
 | Edition | Availability |
 | --- | --- |
-| **Mac · 4.0.4** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
-| **Mac · development** | [Build from source](swiftui/README.md#build--run) for the frequency-specific repair controls shown in the film and signed automatic updates. These changes are newer than 4.0.4. |
+| **Mac · 4.0.5** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
 | **Desktop Preview · Windows, Linux and Mac** | [Preview guide](desktop/README.md) · [Build artifacts](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml). A separate WAV multitrack editor with its own session format and a smaller set of MCP tools. |
 
-For the Mac release, open the DMG and drag **Audacity Studio** into **Applications**. [Start your first session](https://themarco.github.io/Audacity-Studio/manual/#first-session) or browse the [keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/#shortcuts).
+Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upgrading from 4.0.4 or earlier, save your work and quit Studio first. Starting with 4.0.5, choose **Audacity Studio → Check for Updates…** to manage automatic updates.
+
+[Start your first session](https://themarco.github.io/Audacity-Studio/manual/#first-session) or browse the [keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/#shortcuts).
 
 ## Under the hood
 
-The [native Mac editor](swiftui/) uses the Audacity C++ audio engine, SwiftUI and Metal. The [cross-platform preview](desktop/) uses Tauri and Web Audio. The [website](website/) includes the interactive demo, film and searchable manual.
+The [native Mac editor](swiftui/README.md#build--run) uses the Audacity C++ audio engine, SwiftUI and Metal. The [cross-platform preview](desktop/) uses Tauri and Web Audio. The [website](website/) includes the interactive demo, film and searchable manual.
 
 Audacity Studio is an independent fork of [Audacity 4.0.2](https://github.com/audacity/audacity). Thanks to the Audacity contributors whose work makes Studio possible.
 

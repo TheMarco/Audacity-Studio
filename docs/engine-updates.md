@@ -6,9 +6,9 @@ The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal inter
 
 GitHub counts commits across both projects. That includes changes to Audacity’s interface, translations and build system. When we bring a fix into Studio independently, it gets a new commit ID. GitHub still counts the original commit as missing, even when both editors contain the fix.
 
-## December 22, 2026 · Mac development build
+## December 22, 2026 · Mac 4.0.5
 
-**Available in source.** [Studio commit 9b9f08a](https://github.com/TheMarco/Audacity-Studio/commit/9b9f08a0211b7fdcde601ca22403a094cb691969) adapts 21 upstream changes. These updates came after [Studio 4.0.4](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.4). The 4.0.4 download is unchanged.
+**Released in [Studio 4.0.5](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.5).** [Studio commit 9b9f08a](https://github.com/TheMarco/Audacity-Studio/commit/9b9f08a0211b7fdcde601ca22403a094cb691969) adapts 21 upstream changes. If you use 4.0.4 or earlier, install 4.0.5 manually to get these fixes and enable future in-app updates.
 
 We reviewed the changes between our common ancestor and [Audacity’s December 22 snapshot](https://github.com/audacity/audacity/commit/dbf07d358b883b569557e0422de2123c002902ea) against the files Studio builds. The links below credit the original Audacity work.
 

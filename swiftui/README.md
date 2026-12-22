@@ -126,7 +126,7 @@ After configuring the engine, run these commands from the repository root with t
 
 ```bash
 engine_dir="${STUDIO_ENGINE_BUILD_DIR:-swiftui/build-engine}"
-cmake --build "$engine_dir" --target audacity_engine_smoke_test audacity_project_test audacity_meter_test audacity_recording_test
+cmake --build "$engine_dir" --target audacity_core_test audacity_engine_smoke_test audacity_project_test audacity_meter_test audacity_recording_test
 ctest --test-dir "$engine_dir" -R '^studio\.' --output-on-failure
 swift test --package-path swiftui/app --filter EditorTests
 ```

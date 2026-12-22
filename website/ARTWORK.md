@@ -13,6 +13,6 @@ Composition: headphones are the center of this asset, fill about 85% of image he
 
 ## The artist is still you
 
-The 84-second web film is encoded from the 1080p Evolution master, with English WebVTT captions and a poster frame at 0:13. The score and sound design are original. Narration uses Sarah from ElevenLabs. The Suno example uses demonstration data. The spectral repair scene shows a development build.
+The 84-second web film is encoded from the 1080p Evolution master, with English WebVTT captions and a poster frame at 0:13. The score and sound design are original. Narration uses Sarah from ElevenLabs. The Suno example uses demonstration data. The spectral repair scene shows an early build of the controls released in 4.0.5.
 
 Archival excerpts come from [Living Stereo (1958)](https://archive.org/details/LivingSt1958) and [Sound Recording and Reproduction (1943)](https://archive.org/details/SoundRec1943) via the Prelinger Archives. Both archive entries carry public-domain labels. The film uses no archival audio.

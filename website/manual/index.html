@@ -39,7 +39,7 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Audacity Studio 4.0.4 · Mac</p>
+      <p class="eyebrow">Audacity Studio 4.0.5 · Mac</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Take a recording from the first take to the finished mix, or jump to the tool you need.</p>
 <section id="install">
@@ -51,7 +51,8 @@
 <li>Connect your microphone or interface before setting up a recording. Allow microphone access when macOS asks.</li>
 </ol>
 <h3>Update Studio</h3>
-<p>For version 4.0.4 and earlier, download the latest Mac installer from <a href="https://github.com/TheMarco/Audacity-Studio/releases/latest">GitHub Releases</a>. Save your project and quit Studio before replacing the app. The development build adds <strong>Audacity Studio → Check for Updates…</strong>, with daily checks and installation when you quit.</p>
+<p>Using 4.0.4 or earlier? Save your work, quit Studio and install the latest <a href="https://github.com/TheMarco/Audacity-Studio/releases/latest">Mac disk image</a> manually. Replace the app in Applications, then open it from there.</p>
+<p>In 4.0.5 and later, choose <strong>Audacity Studio → Check for Updates…</strong> to check now or change your preferences. You can enable daily checks, skip a version or have Studio install a signed update when you quit.</p>
 <p>Studio includes effects, generators and Nyquist plug-ins. It can also load compatible Audio Units and VST3 plug-ins installed on your Mac. Some formats, including M4A, AC3, WMA and Matroska, require a separate FFmpeg installation. Restart Studio after installing it.</p>
 </section>
 
@@ -105,8 +106,8 @@
 <li>For steady background noise, select a sample of the noise alone and choose Capture Noise Print. Select the passage to repair, then preview Noise Reduction.</li>
 </ol>
 <h3>Remove a whistle without shortening the recording</h3>
-<p><strong>Development build only.</strong> The frequency-specific controls in the film are not in the 4.0.4 download. In 4.0.4, Delete can shorten the recording by removing the selected time range.</p>
-<p>In the development build, open Waveform and press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>D</kbd> if the spectrogram is hidden. Drag a rectangle around the whistle in the colored display below the waveform. In Multitrack, press <kbd>B</kbd> and drag over the colored part of the clip.</p>
+<p><strong>Requires 4.0.5 or later.</strong> In older versions, Delete can remove the entire time range and shorten your recording.</p>
+<p>Open Waveform and press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>D</kbd> if the spectrogram is hidden. Drag a rectangle around the whistle in the colored display below the waveform. In Multitrack, press <kbd>B</kbd> and drag over the colored part of the clip.</p>
 <p>Check the frequency range in Hz before editing. Choose <strong>Spectral Delete</strong> to remove that band during the selected time, or use <strong>Band EQ</strong> to reduce it by 6 dB. The Inspector lets you refine the time and frequency limits. Press <kbd>⌘</kbd> <kbd>Z</kbd> to undo.</p>
 <p>Only use the Delete key for a band when the blue Spectral Delete button is visible. You can also use the button itself.</p>
 <p>Listen from just before the edit to catch any discontinuity. Press <kbd>⌘</kbd> <kbd>2</kbd> to return to Multitrack.</p>
