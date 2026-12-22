@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audacity Studio Preview</title>
+<link rel="icon" href="pulse.png">
+<link rel="stylesheet" href="studio.css">
+<script src="studio.js" type="module"></script>
+</head>
+<body>
+<header>
+  <div class="left"><img src="pulse.png" width="40" height="40" alt="">
+    <div class="identity"><strong>Audacity Studio</strong><small id="session">Untitled session</small></div>
+  </div>
+  <div class="transport">
+    <button id="home" aria-label="Go to start" title="Go to start (Home)" data-icon="home"></button>
+    <button id="stop" aria-label="Stop" title="Stop" data-icon="stop"></button>
+    <button id="play" aria-label="Play" title="Play or pause (Space)" data-icon="play"></button>
+    <button id="rec" aria-label="Record" title="Record a new track" data-icon="rec"></button>
+    <button id="loop" aria-label="Loop" title="Loop session" aria-pressed="false" data-icon="loop"></button>
+    <div class="display"><canvas width="488" height="86" id="clock" aria-label="Playback position"></canvas></div>
+  </div>
+  <div class="right"><button id="save" class="raised" title="Save a self-contained project" data-icon="save">Save</button>
+    <button id="export" class="primary" data-icon="export">Export</button></div>
+</header>
+<nav>
+  <button id="new" data-icon="new" title="New session">New</button>
+  <button id="add" data-icon="add" title="Open a project or import audio (Ctrl/⌘ O)">Import</button>
+  <input id="files" type="file" multiple accept=".wav,.aif,.aiff,.mp3,.m4a,.ogg,.flac,.opus,.webm,.asdp,audio/*" hidden>
+  <i></i>
+  <button id="undo" aria-label="Undo" data-icon="undo" title="Undo"></button>
+  <button id="redo" aria-label="Redo" data-icon="redo" title="Redo"></button>
+  <i></i>
+  <button id="split" data-icon="split" title="Split selected clip at playhead (S)">Split</button>
+  <button id="remove" data-icon="delete" title="Delete selected clip (Backspace)">Delete</button>
+  <button id="grid" data-icon="grid" aria-pressed="false" title="Snap edits to 1/10 second">Snap</button>
+  <span class="spacer"></span>
+  <button id="fit" title="Fit entire session">Fit</button>
+  <button id="minus" data-icon="minus" aria-label="Zoom out"></button>
+  <input id="zoom" aria-label="Timeline zoom" type="range" min="0" max="100" value="0">
+  <button id="plus" data-icon="plus" aria-label="Zoom in"></button>
+  <i></i><button id="inspect" aria-label="Track inspector" data-icon="side" aria-pressed="false" title="Toggle track inspector"></button>
+</nav>
+<main>
+  <section id="view" aria-label="Multitrack timeline">
+    <div id="world">
+      <div class="headrow"><div class="trackhead" id="trackcount">TRACKS</div><canvas id="ruler"></canvas></div>
+      <div id="rows"></div><div id="line"></div>
+    </div>
+    <div id="welcome">
+      <div class="emblem" aria-hidden="true"></div>
+      <h1>Start a session</h1>
+      <p>Drop audio files here. Each opens on its own track.</p>
+      <div><button id="browse" class="primary" data-icon="add">Open files</button><button id="demo" class="raised" data-icon="play">Try the demo</button></div>
+      <p class="note">Open a saved .asdp session or choose WAV stems for a mix.</p>
+    </div>
+  </section>
+  <aside hidden>
+    <div class="trackhead">TRACK INSPECTOR</div>
+    <div id="controls"></div>
+  </aside>
+</main>
+<footer><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><span>48 kHz · Stereo</span><i></i><span>Desktop preview</span></footer>
+<dialog id="render">
+  <form method="dialog">
+    <h2>Export mix</h2>
+    <p id="summary"></p>
+    <label>Wave audio <select id="bits"><option value="24">24-bit PCM</option><option value="16">16-bit PCM</option></select></label>
+    <p class="note">Exports the entire audible mix, including solo, mute, gain, pan and EQ.</p>
+    <div class="right"><button>Cancel</button><button class="primary" value="export">Export WAV</button></div>
+  </form>
+</dialog>
+<dialog id="confirm"><form method="dialog">
+  <h2 id="question"></h2><p id="why"></p><div class="right"><button>Cancel</button><button value="yes" id="yes" class="primary"></button></div>
+</form></dialog>
+</body>
+</html>
