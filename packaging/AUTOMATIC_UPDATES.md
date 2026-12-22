@@ -4,7 +4,7 @@ Install the first updater-enabled build manually. The full Mac app and Desktop P
 
 ## Publishing a full Mac update
 
-1. Use a new stable `vX.Y.Z` tag in `TheMarco/Audacity-SwiftUI`. Match the version in `swiftui/scripts/build_app.sh` and `StudioVersion.current`. Increment the bundle build number as well.
+1. Use a new stable `vX.Y.Z` tag in `TheMarco/Audacity-Studio`. Match the version in `swiftui/scripts/build_app.sh` and `StudioVersion.current`. Increment the bundle build number as well.
 2. On the signing Mac, run `bash swiftui/scripts/build_app.sh` and `bash swiftui/scripts/sign_and_notarize.sh` with the same `STUDIO_DIST_DIR`. The release script requires Node.js and the Studio update signing key in addition to the Apple signing and notarization configuration.
 3. Upload the stapled DMG, its checksum, `Audacity-Studio-X.Y.Z-macos-arm64.tar.gz` and the matching `.tar.gz.update.json` to the draft. Verify the file names and sizes before publishing as the latest stable release. The archive must contain the stapled `Audacity Studio.app` at its root.
 4. The installed app checks the release at `/releases/latest`. Running from an installer volume or a location the user cannot write to requires a manual install. A newer release with only a DMG will offer the download page.

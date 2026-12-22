@@ -19,7 +19,7 @@ final class SoftwareUpdateTests: XCTestCase {
         }
         XCTAssertFalse(release("v5.0.0", signed: false).hasPackage)
         XCTAssertEqual(release("v4.0.4").packageURL.appendingPathExtension("update.json").absoluteString,
-                       "https://github.com/TheMarco/Audacity-SwiftUI/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.tar.gz.update.json")
+                       "https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.tar.gz.update.json")
     }
 
     func testManifestBindsNameLengthAndPayload() throws {

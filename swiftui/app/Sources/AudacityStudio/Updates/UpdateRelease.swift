@@ -14,8 +14,8 @@ struct UpdateRelease: Decodable {
     let assets: [Asset]
     let body: String?
 
-    static let releases = URL(string: "https://github.com/TheMarco/Audacity-SwiftUI/releases")!
-    static let feed = URL(string: "https://api.github.com/repos/TheMarco/Audacity-SwiftUI/releases/latest")!
+    static let releases = URL(string: "https://github.com/TheMarco/Audacity-Studio/releases")!
+    static let feed = URL(string: "https://api.github.com/repos/TheMarco/Audacity-Studio/releases/latest")!
 
     static func number(_ version: String) -> [UInt32]? {
         let parts = version.split(separator: ".", omittingEmptySubsequences: false)

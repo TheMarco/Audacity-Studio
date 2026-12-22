@@ -21,11 +21,11 @@ use tempfile::TempDir;
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const PUBLIC_KEY: &str = include_str!("../update-key.pub");
-const RELEASES: &str = "https://github.com/TheMarco/Audacity-SwiftUI/releases/download";
+const RELEASES: &str = "https://github.com/TheMarco/Audacity-Studio/releases/download";
 const FAILED: &str = "update-incomplete";
 const LIMIT: u64 = 1024 * 1024 * 1024;
 
-const API: &str = "https://api.github.com/repos/TheMarco/Audacity-SwiftUI/releases?per_page=100";
+const API: &str = "https://api.github.com/repos/TheMarco/Audacity-Studio/releases?per_page=100";
 
 fn version_number(raw: &str) -> Option<(u32, u32, u32)> {
     let mut parts = raw.trim().split('.');
@@ -179,7 +179,7 @@ pub(super) async fn check_for_updates(app: AppHandle) -> Result<Value, String> {
 
 #[tauri::command]
 pub(super) fn open_update_releases() -> Result<(), String> {
-    open::that("https://github.com/TheMarco/Audacity-SwiftUI/releases").map_err(|e| e.to_string())
+    open::that("https://github.com/TheMarco/Audacity-Studio/releases").map_err(|e| e.to_string())
 }
 
 struct Target {
