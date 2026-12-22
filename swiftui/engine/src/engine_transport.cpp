@@ -283,7 +283,6 @@ void stopStreamAndReset(EngineState& st) {
     st.activeStreamToken = -1;
     st.playbackClockTarget.reset();
     st.consumedSamplesSoFar = 0;
-    st.pendingSeekTarget = -1.0;
     ++st.transportGeneration;
 }
 
@@ -349,20 +348,8 @@ static void pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
         if (activeNow) {
             double t = aio->GetStreamTime();
             if (t >= 0.0 && std::isfinite(t)) {
-                if (st.pendingSeekTarget >= 0.0) {
-                    auto now = steady_clock::now();
-                    if (std::abs(t - st.pendingSeekTarget) < 0.08 || now >= st.pendingSeekUntil) {
-                        st.pendingSeekTarget = -1.0;
-                        playhead = t;
-                        st.playheadFallback = t;
-                    } else {
-                        playhead = st.pendingSeekTarget;
-                        st.playheadFallback = st.pendingSeekTarget;
-                    }
-                } else {
-                    playhead = t;
-                    st.playheadFallback = t;
-                }
+                playhead = t;
+                st.playheadFallback = t;
             }
         }
     }
@@ -482,7 +469,6 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
 
         st.playbackClockTarget.reset();
         st.consumedSamplesSoFar = 0;
-        st.pendingSeekTarget = -1.0;
         int token = aio->StartStream(seqs, schedT0, schedT1, trackEnd, options);
         if (token <= 0) {
             st.retainedPlaybackTracks.clear();
@@ -548,12 +534,8 @@ bool au_transport_seek(double time_sec) {
                 double dur = TrackList::Get(*st.project).GetEndTime();
                 if (dur > 0.0) target = std::min(target, dur);
             }
-            double cur = aio->GetStreamTime();
-            if (cur < 0.0 || !std::isfinite(cur)) cur = st.playheadFallback;
             st.playheadFallback = target;
-            st.pendingSeekTarget = target;
-            st.pendingSeekUntil = std::chrono::steady_clock::now() + std::chrono::milliseconds(140);
-            aio->SeekStream(target - cur);
+            aio->SeekTo(target);
             AudioIoCallback::AudioCallbackInfo stale{};
             while (aio->GetAudioCallbackInfoQueue().Get(stale)) {}
             st.playbackClockTarget.reset();
@@ -561,7 +543,6 @@ bool au_transport_seek(double time_sec) {
         } else {
             // When stopped, allow positioning playhead freely anywhere >= 0 (e.g., past track end!)
             st.playheadFallback = target;
-            st.pendingSeekTarget = -1.0;
         }
         ++st.transportGeneration;
         return true;
@@ -664,7 +645,6 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
         st.activeStreamToken = token;
         st.playbackClockTarget.reset();
         st.consumedSamplesSoFar = 0;
-        st.pendingSeekTarget = -1.0;
         ++st.transportGeneration;
         return true;
     } AU_CATCH_ALL_RET(false)

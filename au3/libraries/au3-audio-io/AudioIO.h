@@ -19,7 +19,9 @@
 #include "RingBuffer.h"
 #include "au3-utility/LockFreeQueue.h"
 
+#include <atomic>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -185,7 +187,7 @@ public:
     AudioCallbackInfoQueue& GetAudioCallbackInfoQueue() { return mAudioCallbackInfoQueue; }
 
     // Part of the callback
-    int CallbackDoSeek();
+    int CallbackDoSeek(double target);
 
     // Part of the callback
     void CallbackCheckCompletion(
@@ -272,7 +274,10 @@ public:
     /*! Read by a worker thread but unchanging during playback */
     bool mbMicroFades;
 
-    double mSeek;
+    // Published by the main thread and acknowledged by the audio callback
+    // only after the buffers and playhead have reached this absolute time.
+    static constexpr double NoSeek = std::numeric_limits<double>::quiet_NaN();
+    std::atomic<double> mSeekTime{ NoSeek };
     PlaybackPolicy::Duration mPlaybackRingBufferSecs;
     double mCaptureRingBufferSecs;
 
@@ -299,6 +304,7 @@ public:
     sampleFormat mCaptureFormat;
     double mCaptureRate{};
     unsigned long long mLostSamples{ 0 };
+    unsigned long long mCapturedFrames{ 0 };
     std::atomic<bool> mAudioThreadShouldCallSequenceBufferExchangeOnce;
     std::atomic<bool> mAudioThreadSequenceBufferExchangeLoopRunning;
     std::atomic<bool> mAudioThreadSequenceBufferExchangeLoopActive;
@@ -499,6 +505,7 @@ public:
     /** \brief Move the playback / recording position of the current stream
      * by the specified amount from where it is now */
     void SeekStream(double seconds);
+    void SeekTo(double time);
 
     using PostRecordingAction = std::function<void ()>;
 
@@ -574,7 +581,7 @@ public:
      */
     double GetStreamTime();
 
-    static void AudioThread(std::atomic<bool>& finish);
+    void AudioThread();
 
     static void Init();
     static void Deinit();

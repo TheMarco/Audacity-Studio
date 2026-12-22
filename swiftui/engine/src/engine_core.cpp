@@ -678,7 +678,6 @@ static void activateProject(EngineState& state, std::shared_ptr<AudacityProject>
     state.loopEnd = 0.0;
     state.playbackSpeed = 1.0;
     state.playheadFallback = 0.0;
-    state.pendingSeekTarget = -1.0;
     ProjectAudioIO::Get(*state.project).SetPlaySpeed(1.0);
     auto& vi = ViewInfo::Get(*state.project);
     vi.selectedRegion.setTimes(0.0, 0.0);

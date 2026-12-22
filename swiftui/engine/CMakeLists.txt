@@ -151,6 +151,7 @@ set(AU3_IMPORT_EXPORT_SRC
     ${IMPORT_EXPORT_MODULE}/mod-opus/ImportOpus.cpp
     ${IMPORT_EXPORT_MODULE}/mod-mp2/ExportMP2.cpp
     ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/FFmpeg.cpp
+    ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/FFmpegMetadata.cpp
     ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/ExportFFmpegOptions.cpp
     ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/FFmpegFunctions.cpp
     ${IMPORT_EXPORT_MODULE}/mod-ffmpeg/lib-ffmpeg-support/FifoBuffer.cpp
@@ -339,7 +340,13 @@ target_include_directories(audacity_recording_test SYSTEM PRIVATE
     $<TARGET_PROPERTY:AudacityEngine,INCLUDE_DIRECTORIES>)
 target_compile_definitions(audacity_recording_test PRIVATE $<TARGET_PROPERTY:AudacityEngine,COMPILE_DEFINITIONS>)
 
+add_executable(audacity_core_test tests/core_test.cpp)
+target_link_libraries(audacity_core_test PRIVATE AudacityEngine Qt6::Core wxBase)
+target_include_directories(audacity_core_test SYSTEM PRIVATE $<TARGET_PROPERTY:AudacityEngine,INCLUDE_DIRECTORIES>)
+target_compile_definitions(audacity_core_test PRIVATE $<TARGET_PROPERTY:AudacityEngine,COMPILE_DEFINITIONS>)
+
 enable_testing()
+add_test(NAME studio.core COMMAND audacity_core_test)
 add_test(NAME studio.smoke COMMAND audacity_engine_smoke_test "${AU4_ROOT}/share")
 add_test(NAME studio.project COMMAND audacity_project_test "${AU4_ROOT}/share")
 add_test(NAME studio.meters COMMAND audacity_meter_test)

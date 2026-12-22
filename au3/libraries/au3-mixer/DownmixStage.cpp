@@ -101,23 +101,12 @@ std::optional<size_t> DownmixStage::Acquire(Buffers& data, size_t maxToProcess)
             const auto pFloat = (const float*)mFloatBuffers.GetReadPosition(j);
             if (mApplyVolume != ApplyVolume::Discard) {
                 for (size_t c = 0; c < mNumChannels; ++c) {
-                    if (mNumChannels > 1) {
-                        volumes[c] = downmixSource->GetChannelGain(c);
-                    } else {
-                        volumes[c] = downmixSource->GetChannelGain(j);
-                    }
+                    volumes[c] = downmixSource->GetChannelVolume(mNumChannels, j, c);
                 }
                 if (mApplyVolume == ApplyVolume::Mixdown
-                    && mNumChannels == 1
+                    && mNumChannels == 1 && limit > 1
                     && downmixSource->CanMakeMono()) {
-                    // A mono source feeds both stereo buses with different
-                    // pan gains. Folding down only its left bus drops audio
-                    // entirely when it is panned right.
-                    if (limit == 1) {
-                        volumes[0] = 0.5f * (volumes[0] + downmixSource->GetChannelGain(1));
-                    } else {
-                        volumes[0] /= static_cast<float>(limit);
-                    }
+                    volumes[0] /= static_cast<float>(limit);
                 }
             }
 

@@ -888,6 +888,11 @@ float WaveChannel::GetChannelVolume(int channel) const
     return GetTrack().GetChannelVolume(channel);
 }
 
+float WaveChannel::GetVolume() const
+{
+    return GetTrack().GetVolume();
+}
+
 float WaveTrack::GetChannelVolume(int channel) const
 {
     // channel is not necessarily less than the channel group width but
@@ -1350,10 +1355,8 @@ void WaveTrack::ClearAndPasteAtSameTempo(
     t0 = SnapToSample(t0);
     t1 = SnapToSample(t1);
 
-    const auto srcStartTime = SnapToSample(src.GetStartTime());
     const auto srcEndTime = SnapToSample(src.GetEndTime());
     const double dur = std::min(t1 - t0, srcEndTime);
-    const auto joinEnds = merge && std::abs((srcEndTime - srcStartTime) - dur) < LongSamplesToTime(1);
 
     // A zero-width replacement is an insertion. Make room even if generated
     // audio is a separate clip, or it will overlap the existing right side.
@@ -1442,6 +1445,14 @@ void WaveTrack::ClearAndPasteAtSameTempo(
         }
     }
 
+    // Only join cuts made by this operation. Preserve the original boundaries
+    // independently, even when the replacement changes the selection length.
+    const auto mayMerge = [&](double time) {
+        return merge && std::none_of(splits.begin(), splits.end(),
+                                     [time](const SplitInfo& split) { return split.time == time; });
+    };
+    const bool mergeLeft = mayMerge(t0);
+    const bool mergeRight = mayMerge(t1);
     const auto tolerance = 2.0 / track.GetRate();
 
     constexpr auto addCutLines = false;
@@ -1458,13 +1469,11 @@ void WaveTrack::ClearAndPasteAtSameTempo(
 
     // And paste in the new data
     track.PasteWaveTrackAtSameTempo(t0, src, merge, moveClips);
+    const auto warpedT1 = t0 + srcEndTime;
 
     // First, merge the new clip(s) in with the existing clips
-    if (merge && splits.size() > 0) {
-        {
-            // Now t1 represents the absolute end of the pasted data.
-            t1 = t0 + srcEndTime;
-
+    if (merge && !splits.empty()) {
+        if (mergeRight) {
             // Get a sorted array of the clips
             auto clips = track.SortedIntervalArray();
 
@@ -1474,7 +1483,7 @@ void WaveTrack::ClearAndPasteAtSameTempo(
             for (const auto clip : clips) {
                 // Merge this clip and the previous clip if the end time
                 // falls within it and this isn't the first clip in the track.
-                if (fabs(t1 - clip->GetPlayStartTime()) < tolerance) {
+                if (fabs(warpedT1 - clip->GetPlayStartTime()) < tolerance) {
                     if (prev && clip->HasEqualPitchAndSpeed(*prev)) {
                         track.MergeClips(
                             track.GetClipIndex(*prev), track.GetClipIndex(*clip));
@@ -1485,7 +1494,7 @@ void WaveTrack::ClearAndPasteAtSameTempo(
             }
         }
 
-        {
+        if (mergeLeft) {
             // Refill the array since clips have changed.
             auto clips = track.SortedIntervalArray();
 
@@ -1586,14 +1595,12 @@ void WaveTrack::ClearAndPasteAtSameTempo(
                     // the clip leftwards. We don't want this in this case.
                     clip->ShiftBy(trim);
                     attachLeft(*clip, *split.right);
-                    break;
                 } else if (clip->GetPlayEndSample()
                            == track.TimeToLongSamples(at) && split.left) {
                     // Satisfy the precondition of attachRight first!
                     clip->Clear(
                         clip->GetPlayEndTime(), clip->GetSequenceEndTime());
                     attachRight(*clip, *split.left);
-                    break;
                 }
             }
         }
@@ -1635,10 +1642,12 @@ void WaveTrack::ClearAndPasteAtSameTempo(
         }
     }
 
-    if (joinEnds) {
-        const auto delta = LongSamplesToTime(1);
+    const auto delta = LongSamplesToTime(1);
+    if (mergeLeft) {
         track.Join(t0 - delta, t0 + delta, {}, false /* evenIfPitchOrSpeedMismatch */);
-        track.Join(t1 - delta, t1 + delta, {}, false /* evenIfPitchOrSpeedMismatch */);
+    }
+    if (mergeRight) {
+        track.Join(warpedT1 - delta, warpedT1 + delta, {}, false /* evenIfPitchOrSpeedMismatch */);
     }
 }
 

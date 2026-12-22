@@ -57,8 +57,17 @@ static int checkShortExports(const fs::path& dir) {
             const auto track = au_track_add_wave("Short tone", 2, rate);
             CHECK(au_effect_apply_targeted("builtin:Tone", track, 0, count / rate,
                                            -1, -1, R"({"Frequency":440,"Amplitude":0.5})"));
+            const bool checkTags = count == block && (id == "WMA" || id == "FFMPEG" || id == "M4A");
+            if (checkTags)
+                CHECK(au_tags_set_json(R"({"ARTIST":"Déjà vu","YEAR":"2026","DATE":"1999"})"));
             CHECK(au_export_audio(path.c_str(), id.c_str(), rate, 2, false, 0, 0, nullptr));
             CHECK(au_project_new(rate) && au_import_file(path.c_str(), -1, 0));
+            if (checkTags) {
+                const auto tags = parse(au_tags_get_json());
+                CHECK(tags.HasMember("ARTIST") && tags["ARTIST"] == "Déjà vu");
+                CHECK(tags.HasMember("YEAR") && tags["YEAR"] == "2026");
+                std::cout << "[TEST] " << id << " artist and year round trip passed\n";
+            }
             const auto state = snapshot();
             CHECK(state["tracks"].Size() == 1);
             // Account for the codec's delay and whole-block padding. Check
@@ -140,7 +149,7 @@ static int checkFlacPolarity(const fs::path& dir) {
 static int checkMarkers(const fs::path& dir) {
     CHECK(au_project_new(48000));
     auto wave = au_track_add_wave("Tone", 1, 48000);
-    CHECK(au_effect_apply_targeted("builtin:Tone", wave, 0, 2, -1, -1, "{}"));
+    CHECK(au_effect_apply_targeted("builtin:Tone", wave, 0, 2, -1, -1, R"({"Frequency":440,"Amplitude":0.5})"));
     auto id = au_track_add_label("Sections");
     auto a = au_label_add(id, 0, 0, "A");
     CHECK(a >= 0 && au_label_add(id, 0.5, 0.5, "B") >= 0 && au_label_add(id, 1, 1, "C") >= 0);
@@ -152,6 +161,7 @@ static int checkMarkers(const fs::path& dir) {
     CHECK(au_label_update(id, a, 1.5, 1.5, "A"));
     CHECK(snapshot()["historyIndex"].GetInt() == history);
     CHECK(au_label_add(id, 1, 1, "D") >= 0);
+    CHECK(au_track_set_gain_db(wave, -6.0206f));
     CHECK(au_track_set_pan(wave, 1));
     auto muted = au_track_add_wave("Muted", 1, 48000);
     CHECK(au_effect_apply_targeted("builtin:Tone", muted, 0, 1, -1, -1, "{}"));
@@ -170,7 +180,8 @@ static int checkMarkers(const fs::path& dir) {
         CHECK(mix["tracks"][0]["channels"].GetInt() == 1);
         float peak[3]{};
         CHECK(au_waveform_get_track_peaks(mix["tracks"][0]["id"].GetInt64(), 0, 0, 0.5, 1, peak));
-        CHECK(peak[1] > 0.1f);
+        // A mono export keeps the track fader but ignores its stereo pan.
+        CHECK(std::abs(peak[1] - 0.25f) < 0.001f);
     }
 
     CHECK(au_project_new(48000));
@@ -451,6 +462,24 @@ static int checkRackHistory(const fs::path& dir) {
     CHECK(room(-1) == initial);
     CHECK(au_history_undo());
     CHECK(room(-1) == 39);
+    return 0;
+}
+
+static int checkEffectSplits() {
+    CHECK(au_project_new(48000));
+    const auto track = au_track_add_wave("Adjacent clips", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", track, 0, 3, -1, -1, "{}"));
+    CHECK(au_clip_split_at(track, 1) && au_clip_split_at(track, 2));
+    // Replacing a whole clip must leave both of its neighbors independently editable.
+    CHECK(au_effect_apply_targeted("builtin:Tone", track, 1, 2, -1, -1, R"({"Frequency":880})"));
+    const auto state = snapshot();
+    const auto& clips = state["tracks"][0]["clips"];
+    CHECK(clips.Size() == 3);
+    // A replacement clip may be appended after the surviving clips in storage.
+    for (int i = 0; i < 3; ++i)
+        CHECK(std::any_of(clips.Begin(), clips.End(), [i](const auto& clip) {
+            return clip["start"].GetDouble() == i && clip["end"].GetDouble() == i + 1;
+        }));
     return 0;
 }
 
@@ -973,6 +1002,14 @@ int main(int argc, char** argv) {
     CHECK(checkAudio(0.2));
     CHECK(au_project_save_as(copy.c_str()));
     CHECK(au_project_open(original.c_str()));
+    // The new attached database must use Audacity's 64 KiB project pages.
+    sqlite3* saved = nullptr;
+    CHECK(sqlite3_open_v2(copy.c_str(), &saved, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    sqlite3_stmt* pageSize = nullptr;
+    CHECK(sqlite3_prepare_v2(saved, "PRAGMA page_size", -1, &pageSize, nullptr) == SQLITE_OK);
+    CHECK(sqlite3_step(pageSize) == SQLITE_ROW && sqlite3_column_int(pageSize, 0) == 65536);
+    CHECK(sqlite3_finalize(pageSize) == SQLITE_OK);
+    CHECK(sqlite3_close(saved) == SQLITE_OK);
     CHECK(checkAudio(0.5));
     CHECK(au_project_open(copy.c_str()));
     CHECK(checkAudio(0.2));
@@ -1096,6 +1133,7 @@ int main(int argc, char** argv) {
     CHECK(checkRenderedClip(dir) == 0);
     CHECK(checkMixdown(dir) == 0);
     CHECK(checkClipEdges(dir) == 0);
+    CHECK(checkEffectSplits() == 0);
     CHECK(checkSamples(dir) == 0);
     CHECK(checkClipping(dir) == 0);
     CHECK(checkEffectSettings() == 0);

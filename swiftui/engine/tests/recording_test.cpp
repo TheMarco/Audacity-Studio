@@ -1,6 +1,8 @@
 #include "engine_internal.h"
 #include "test_workspace.h"
+#include "au3-audio-io/AudioIO.h"
 
+#include <cmath>
 #include <iostream>
 
 #define CHECK(expr) do { \
@@ -9,6 +11,51 @@
         return 1; \
     } \
 } while (false)
+
+// Hold the playhead still while capture outruns the consumer. No audio device
+// is involved, so the dropped intervals have known sample positions.
+class CaptureProbe final : public AudioIoCallback {
+public:
+    CaptureProbe() {
+        mStreamToken = 1;
+        mRate = 48000;
+        mNumCaptureChannels = 1;
+        mNumPlaybackChannels = 0;
+        mCaptureFormat = floatSample;
+        mPlaybackSchedule.mT0 = 2;
+        mPlaybackSchedule.mT1 = 5;
+        mPlaybackSchedule.SetSequenceTime(2);
+        mPlaybackSchedule.GetPolicy().Initialize(mPlaybackSchedule, mRate);
+        mRecordingSchedule.mLatencyCompensation = -12 / mRate;
+        mCaptureBuffers.push_back(std::make_unique<RingBuffer>(floatSample, 128));
+    }
+    void StopStream() override {}
+    void StopMonitoring() override {}
+
+    size_t feed(size_t frames) {
+        std::vector<float> input(frames), scratch(frames);
+        return DrainInputBuffers(reinterpret_cast<constSamplePtr>(input.data()),
+                                 frames, 0, scratch.data());
+    }
+};
+
+static int checkDropouts() {
+    CaptureProbe probe;
+    auto& buffer = *probe.mCaptureBuffers.front();
+    const auto capacity = buffer.AvailForPut();
+    CHECK(probe.feed(capacity + 20) == capacity);
+    CHECK(probe.feed(16) == 0);
+    CHECK(buffer.Discard(32) == 32);
+    CHECK(probe.feed(40) == 32);
+    const auto& gaps = probe.LostCaptureIntervals();
+    CHECK(gaps.size() == 2);
+    const auto frame = [](double seconds) { return std::llround(seconds * 48000); };
+    CHECK(frame(gaps[0].first - 2) == static_cast<long long>(capacity) - 12);
+    CHECK(frame(gaps[0].second) == 36);
+    CHECK(frame(gaps[1].first - 2) == static_cast<long long>(capacity) + 36 + 32 - 12);
+    CHECK(frame(gaps[1].second) == 8);
+    return 0;
+}
 
 static void capture(WaveTrack& track, size_t frames) {
     for (size_t ch = 0; ch < track.NChannels(); ++ch) {
@@ -20,6 +67,7 @@ static void capture(WaveTrack& track, size_t frames) {
 int main(int argc, char** argv) {
     TestWorkspace workspace;
     CHECK(argc == 2 && au_engine_init(argv[1]));
+    CHECK(checkDropouts() == 0);
     auto& st = au_studio::EngineState::get();
     CHECK(au_project_new(48000));
     // A delayed UI poll can be lapped by the callback. Keep reporting the

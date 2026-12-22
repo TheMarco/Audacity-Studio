@@ -243,9 +243,11 @@ Mixer::NeedsDither(bool needsDither, double rate) const
         } else if (mApplyVolume == ApplyVolume::Mixdown
                    && !mHasMixerSpec
                    && mNumChannels == 1
-                   && (sequence.NChannels() > 1
-                       || sequence.GetChannelVolume(0) != sequence.GetChannelVolume(1))) {
+                   && sequence.NChannels() > 1) {
             needsDither = true;
+        } else if (mApplyVolume != ApplyVolume::Discard && mNumChannels == 1 && sequence.NChannels() == 1) {
+            const auto gain = sequence.GetVolume();
+            needsDither |= gain != 0.0f && gain != 1.0f;
         } else if (mApplyVolume != ApplyVolume::Discard) {
             /// TODO: more-than-two-channels
             for (auto c : { 0, 1 }) {

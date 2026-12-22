@@ -342,9 +342,6 @@ struct EngineState {
     std::optional<PlaybackClockTarget> playbackClockTarget;
     unsigned long long consumedSamplesSoFar = 0;
     uint64_t transportGeneration = 0;
-    // Anti-double-jump seek guard while PortAudio commits SeekStream asynchronously
-    double pendingSeekTarget = -1.0;
-    std::chrono::steady_clock::time_point pendingSeekUntil{};
     // Retain WaveTrack shared_ptrs for the duration of active playback so StretchingSequence's
     // `const PlayableSequence& mSequence` reference can NEVER dangle!
     std::vector<std::shared_ptr<const WaveTrack>> retainedPlaybackTracks;

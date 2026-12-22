@@ -306,7 +306,9 @@ AudioIO::AudioIO()
 
 void AudioIO::StartThread()
 {
-    mAudioThread = std::thread(AudioThread, ref(mFinishAudioThread));
+    // Deinit can clear the global instance before the new thread first runs.
+    // The destructor joins this thread while its owning object is still alive.
+    mAudioThread = std::thread(&AudioIO::AudioThread, this);
 }
 
 AudioIO::~AudioIO()
@@ -950,6 +952,7 @@ int AudioIO::StartStream(const TransportSequences& sequences,
     t1 = std::min(t1, mixerLimit);
 
     mLostSamples = 0;
+    mCapturedFrames = 0;
     mLostCaptureIntervals.clear();
     mDetectDropouts
         =gPrefs->Read(WarningDialogKey(wxT("DropoutDetected")), true) != 0;
@@ -1015,7 +1018,7 @@ int AudioIO::StartStream(const TransportSequences& sequences,
     // backlog would be misattributed to this stream's timeline.
     mAudioCallbackInfoQueue.Clear();
 
-    mSeek    = 0;
+    mSeekTime.store(NoSeek, std::memory_order_relaxed);
     mLastRecordingOffset = 0;
     mCaptureSequences = sequences.captureSequences;
     mPlaybackSequences = sequences.playbackSequences;
@@ -1670,6 +1673,7 @@ void AudioIO::StopStream()
     // be sure it has really stopped before resetting mpTransportState
     WaitForAudioThreadStopped();
 
+    mSeekTime.store(NoSeek, std::memory_order_relaxed);
     for ( auto& ext : Extensions()) {
         ext.StopOtherStream();
     }
@@ -1827,7 +1831,14 @@ void AudioIO::StopStream()
 
 void AudioIO::SeekStream(double seconds)
 {
-    mSeek = seconds;
+    SeekTo(mPlaybackSchedule.GetSequenceTime() + seconds);
+}
+
+void AudioIO::SeekTo(double time)
+{
+    if (std::isfinite(time)) {
+        mSeekTime.store(time, std::memory_order_release);
+    }
 }
 
 void AudioIO::SetPaused(bool state, bool publish)
@@ -1895,8 +1906,9 @@ double AudioIO::GetBestRate(bool capturing, bool playing, double sampleRate)
 
 double AudioIO::GetStreamTime()
 {
-    // Sequence time readout for the main thread
-    return mPlaybackSchedule.GetSequenceTime();
+    // Report the requested time until the callback has completed the seek.
+    const auto target = mSeekTime.load(std::memory_order_acquire);
+    return std::isnan(target) ? mPlaybackSchedule.GetSequenceTime() : target;
 }
 
 //////////////////////////////////////////////////////////////////////
@@ -1906,34 +1918,32 @@ double AudioIO::GetStreamTime()
 //////////////////////////////////////////////////////////////////////
 
 //! Sits in a thread loop reading and writing audio.
-void AudioIO::AudioThread(std::atomic<bool>& finish)
+void AudioIO::AudioThread()
 {
     enum class ProcessingState {
         eSkipProcessing, ePrimeProcessing, eMonitoringProcessing, eCallbackProcessing
     } lastState = ProcessingState::eSkipProcessing;
-    AudioIO* const gAudioIO = AudioIO::Get();
-    while (!finish.load(std::memory_order_acquire)) {
+    while (!mFinishAudioThread.load(std::memory_order_acquire)) {
         using Clock = std::chrono::steady_clock;
         auto loopPassStart = Clock::now();
-        auto& schedule = gAudioIO->mPlaybackSchedule;
+        auto& schedule = mPlaybackSchedule;
         const auto interval = schedule.GetPolicy().SleepInterval(schedule);
 
         // Set LoopActive outside the tests to avoid race condition
-        gAudioIO->mAudioThreadSequenceBufferExchangeLoopActive
+        mAudioThreadSequenceBufferExchangeLoopActive
         .store(true, std::memory_order_relaxed);
-        if (gAudioIO->mAudioThreadShouldCallSequenceBufferExchangeOnce
+        if (mAudioThreadShouldCallSequenceBufferExchangeOnce
             .load(std::memory_order_acquire)) {
-            gAudioIO->SequenceBufferExchange();
-            gAudioIO->mAudioThreadShouldCallSequenceBufferExchangeOnce
+            SequenceBufferExchange();
+            mAudioThreadShouldCallSequenceBufferExchangeOnce
             .store(false, std::memory_order_release);
 
             lastState = ProcessingState::ePrimeProcessing;
-        } else if (gAudioIO->mAudioThreadSequenceBufferExchangeLoopRunning
+        } else if (mAudioThreadSequenceBufferExchangeLoopRunning
                    .load(std::memory_order_acquire)) {
             if (lastState != ProcessingState::eCallbackProcessing) {
                 // Main thread has told us to start - acknowledge that we do
-                gAudioIO->mAudioThreadAcknowledge.store(Acknowledge::eStart,
-                                                        std::memory_order::memory_order_release);
+                mAudioThreadAcknowledge.store(Acknowledge::eStart, std::memory_order_release);
             }
             lastState = ProcessingState::eCallbackProcessing;
 
@@ -1943,13 +1953,12 @@ void AudioIO::AudioThread(std::atomic<bool>& finish)
             // This is unlike the case with mAudioThreadShouldCallSequenceBufferExchangeOnce where the
             // store really means that the one-time exchange was done.
 
-            gAudioIO->SequenceBufferExchange();
-        } else if (gAudioIO->mAudioThreadMonitoring.load(std::memory_order_acquire)) {
+            SequenceBufferExchange();
+        } else if (mAudioThreadMonitoring.load(std::memory_order_acquire)) {
             if (lastState != ProcessingState::eMonitoringProcessing) {
                 // Acknowledge that the monitoring state was observed before
                 // the main thread is allowed to send the matching stop.
-                gAudioIO->mAudioThreadAcknowledge.store(Acknowledge::eStart,
-                                                        std::memory_order_release);
+                mAudioThreadAcknowledge.store(Acknowledge::eStart, std::memory_order_release);
             }
             lastState = ProcessingState::eMonitoringProcessing;
         } else {
@@ -1958,13 +1967,12 @@ void AudioIO::AudioThread(std::atomic<bool>& finish)
                 || (lastState == ProcessingState::ePrimeProcessing)) {
                 // Main thread has told us to stop; (actually: to neither process "once" nor "loop running")
                 // acknowledge that we received the order and that no more processing will be done.
-                gAudioIO->mAudioThreadAcknowledge.store(Acknowledge::eStop,
-                                                        std::memory_order::memory_order_release);
+                mAudioThreadAcknowledge.store(Acknowledge::eStop, std::memory_order_release);
             }
             lastState = ProcessingState::eSkipProcessing;
         }
 
-        gAudioIO->mAudioThreadSequenceBufferExchangeLoopActive
+        mAudioThreadSequenceBufferExchangeLoopActive
         .store(false, std::memory_order_relaxed);
 
         std::this_thread::sleep_until(loopPassStart + interval);
@@ -2811,13 +2819,16 @@ bool AudioIoCallback::FillOutputBuffers(
         return false;
     }
 
-    if (mSeek && !mPlaybackSchedule.GetPolicy().AllowSeek(mPlaybackSchedule)) {
-        mSeek = 0.0;
-    }
-
-    if (mSeek) {
-        mCallbackReturn = CallbackDoSeek();
-        return true;
+    if (double target = mSeekTime.load(std::memory_order_acquire); !std::isnan(target)) {
+        const bool allowed = mPlaybackSchedule.GetPolicy().AllowSeek(mPlaybackSchedule);
+        if (allowed) {
+            mCallbackReturn = CallbackDoSeek(target);
+        }
+        // Leave a newer request pending if the user scrubbed during the refill.
+        mSeekTime.compare_exchange_strong(target, NoSeek, std::memory_order_release);
+        if (allowed) {
+            return true;
+        }
     }
 
     // Choose a common size to take from all ring buffers
@@ -2950,7 +2961,7 @@ bool AudioIoCallback::FillOutputBuffers(
 void AudioIoCallback::UpdateTimePosition(unsigned long framesPerBuffer)
 {
     // Quick returns if next to nothing to do.
-    if (mStreamToken <= 0) {
+    if (mStreamToken <= 0 || !std::isnan(mSeekTime.load(std::memory_order_acquire))) {
         return;
     }
 
@@ -3047,19 +3058,23 @@ unsigned long AudioIoCallback::DrainInputBuffers(
             || len < framesPerBuffer)) {
         // Assume that any good partial buffer should be written leftmost
         // and zeroes will be padded after; label the zeroes.
-        auto start = mPlaybackSchedule.GetSequenceTime()
-                     + len / mRate + mRecordingSchedule.mLatencyCompensation;
-        auto duration = (framesPerBuffer - len) / mRate;
+        const auto recordingStart = mPlaybackSchedule.mT0 + mRecordingSchedule.mLeadInTime;
+        const auto start = std::max(recordingStart,
+                                    mPlaybackSchedule.mT0 + (mCapturedFrames + len) / mRate
+                                    + mRecordingSchedule.mLatencyCompensation);
+        const auto duration = (framesPerBuffer - len) / mRate;
         auto pLast = mLostCaptureIntervals.empty()
                      ? nullptr : &mLostCaptureIntervals.back();
         if (pLast
-            && fabs(pLast->first + pLast->second - start) < 0.5 / mRate) {
+            && start <= pLast->first + pLast->second + 0.5 / mRate) {
             // Make one bigger interval, not two butting intervals
-            pLast->second = start + duration - pLast->first;
+            pLast->second += duration;
         } else {
             mLostCaptureIntervals.emplace_back(start, duration);
         }
     }
+
+    mCapturedFrames += framesPerBuffer;
 
     if (len < framesPerBuffer) {
         mLostSamples += (framesPerBuffer - len);
@@ -3496,7 +3511,7 @@ int AudioIoCallback::AudioCallback(
     return mCallbackReturn;
 }
 
-int AudioIoCallback::CallbackDoSeek()
+int AudioIoCallback::CallbackDoSeek(double target)
 {
     const int token = mStreamToken;
     wxMutexLocker locker(mSuspendAudioThread);
@@ -3527,11 +3542,10 @@ int AudioIoCallback::CallbackDoSeek()
     }
 
     // Calculate the NEW time position, in the PortAudio callback
-    const auto time
-        =mPlaybackSchedule.GetPolicy().OffsetSequenceTime(mPlaybackSchedule, mSeek);
+    const double offset = target - mPlaybackSchedule.GetSequenceTime();
+    const auto time = mPlaybackSchedule.GetPolicy().OffsetSequenceTime(mPlaybackSchedule, offset);
 
     mPlaybackSchedule.SetSequenceTime(time);
-    mSeek = 0.0;
 
     // Reset mixer positions and flush buffers for all sequences
     for (auto& mixer : mPlaybackMixers) {

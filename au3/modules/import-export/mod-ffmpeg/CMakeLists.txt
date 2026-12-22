@@ -13,6 +13,8 @@ set( SOURCES
       FFmpeg.cpp
       FFmpeg.h
       FFmpegDefines.h
+      FFmpegMetadata.cpp
+      FFmpegMetadata.h
       FFmpegPrefs.cpp
       FFmpegPresets.cpp
       FFmpegPresets.h

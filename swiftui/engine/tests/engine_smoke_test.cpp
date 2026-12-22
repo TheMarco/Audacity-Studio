@@ -612,6 +612,16 @@ int main(int argc, char** argv) {
         CHECK(sBack.playhead >= 0.35 && sBack.playhead < 1.5);
         std::cout << "[TEST] P0.1 Backward seek (2.5s -> 0.4s) PASSED (now at " << sBack.playhead << "s)" << std::endl;
 
+        // Scrub faster than the audio callback can refill the playback buffers.
+        // The last absolute seek must win, including when its target is zero.
+        for (int i = 0; i < 24; ++i)
+            CHECK(au_transport_seek(i % 2 ? 3.5 : 1.25));
+        CHECK(au_transport_seek(0));
+        auto scrub = pollFor(300);
+        CHECK(scrub.playing && scrub.playhead >= 0 && scrub.playhead < 0.8);
+        CHECK(waitForPlayheadAdvance(scrub.playhead, 800).playhead > scrub.playhead);
+        std::cout << "[TEST] Rapid forward/backward seeks to zero PASSED" << std::endl;
+
         // C. P0.2 Pause -> Stop -> Play starts UNPAUSED and advances!
         CHECK(au_transport_pause(true));
         auto sPaused = pollFor(120);
