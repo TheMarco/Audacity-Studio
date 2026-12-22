@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod engine;
 mod providers;
 mod updates;
@@ -83,9 +84,17 @@ fn send_reply(line: String) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(audio::Audio::default())
         .manage(updates::Updater::default())
         .manage(providers::Providers::default())
         .invoke_handler(tauri::generate_handler![
+            audio::audio_devices,
+            audio::audio_source,
+            audio::audio_release,
+            audio::audio_start,
+            audio::audio_status,
+            audio::audio_adjust,
+            audio::audio_stop,
             updates::get_update_preferences,
             updates::set_update_preferences,
             updates::check_for_updates,

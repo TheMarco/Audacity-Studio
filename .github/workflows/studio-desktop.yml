@@ -112,7 +112,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential curl wget file \
+            build-essential curl wget file libasound2-dev libasound2-plugins pulseaudio pulseaudio-utils \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev patchelf libfuse2t64 \
             librsvg2-dev \
@@ -152,6 +152,21 @@ jobs:
         working-directory: desktop/src-tauri
         run: "cargo test --locked --release"
 
+      - name: Verify native overdub on a virtual audio interface
+        working-directory: desktop/src-tauri
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=studio_ci rate=48000 channels=2
+          pactl set-default-sink studio_ci
+          pactl set-default-source studio_ci.monitor
+          export PULSE_SOURCE=studio_ci.monitor PULSE_SINK=studio_ci
+          export ALSA_CONFIG_PATH="$RUNNER_TEMP/studio-asound.conf"
+          printf '%s\n' '</usr/share/alsa/alsa.conf>' 'pcm.!default { type pulse }' > "$ALSA_CONFIG_PATH"
+          printf '%s\n' "PULSE_SOURCE=$PULSE_SOURCE" "PULSE_SINK=$PULSE_SINK" "ALSA_CONFIG_PATH=$ALSA_CONFIG_PATH" >> "$GITHUB_ENV"
+          cargo test --locked --release virtual_duplex -- --ignored --nocapture
+
       - name: Exercise the Debian package's engine and editor
         working-directory: desktop
         timeout-minutes: 5
@@ -166,7 +181,7 @@ jobs:
           test -x "$worker"
           python3 -u ../swiftui/engine/tests/desktop_roundtrip.py "$worker"
           python3 -u test/codec-smoke.py "$worker"
-          xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$RUNNER_TEMP/debian/usr/bin/audacity-studio-desktop" --engine
+          xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$RUNNER_TEMP/debian/usr/bin/audacity-studio-desktop" --engine --native-audio
 
       - name: Upload tested Debian package
         uses: actions/upload-artifact@v4
@@ -190,7 +205,7 @@ jobs:
         run: |
           set -euo pipefail
           image=$(realpath src-tauri/target/release/bundle/appimage/*.AppImage)
-          xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$image" --engine
+          xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$image" --engine --native-audio
 
       - name: Upload tested AppImage
         uses: actions/upload-artifact@v4

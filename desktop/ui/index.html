@@ -7,6 +7,7 @@
 <link rel="icon" href="pulse.png">
 <link rel="stylesheet" href="studio.css">
 <link rel="stylesheet" href="mixer.css">
+<link rel="stylesheet" href="grid.css">
 <link rel="stylesheet" href="spectrum.css" data-spx>
 <link rel="stylesheet" href="effects.css">
 <link rel="stylesheet" href="providers.css">
@@ -48,7 +49,8 @@
   </div></details>
   <button id="split" data-icon="split" title="Split selected clip at playhead (S)">Split</button>
   <button id="remove" data-icon="delete" title="Delete selected clip (Backspace)">Delete</button>
-  <button id="grid" data-icon="grid" aria-pressed="false" title="Snap edits to 1/10 second">Snap</button>
+  <button id="grid" data-icon="grid" aria-pressed="false" title="Snap edits to grid (G) · Alt to bypass">Snap</button>
+  <button id="grid-settings" title="Tempo, time signature and grid division">100 ms ▾</button>
   <i></i>
   <button id="spectrum" class="engine" hidden title="Select and process a frequency band in the selected clip (B)">Spectrum</button>
   <button id="process" class="engine" hidden title="Apply an effect or measure clip loudness (E)">Effects</button>
@@ -84,7 +86,22 @@
   <div id="scope" hidden><canvas width="720" height="134" aria-label="Left and right waveforms and stereo phase"></canvas><output></output></div>
   <section id="master"><strong>Master</strong><div><div class="meter"><div></div></div><div class="meter"><div></div></div></div><output></output><button title="Clear peak hold">Reset peak</button></section>
 </section>
-<footer><button id="mixer" aria-pressed="false" title="Toggle Mixer (Ctrl/⌘ 3)">Mixer</button><button id="analyzer" aria-pressed="false" title="Toggle Meters &amp; Scope (Ctrl/⌘ 4)">Meters &amp; Scope</button><i></i><button id="marks" title="Add a marker or mark the selection (M)">Markers</button><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><span>48 kHz · Stereo</span><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
+<footer><button id="mixer" aria-pressed="false" title="Toggle Mixer (Ctrl/⌘ 3)">Mixer</button><button id="analyzer" aria-pressed="false" title="Toggle Meters &amp; Scope (Ctrl/⌘ 4)">Meters &amp; Scope</button><i></i><button id="marks" title="Add a marker or mark the selection (M)">Markers</button><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><button id="hardware" title="Audio settings · Devices, recording and latency">Audio · 48 kHz</button><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
+<dialog id="audio-settings" aria-labelledby="audio-title"><form method="dialog">
+  <h2 id="audio-title">Audio settings</h2>
+  <label>Audio system<select name="mode"><option value="auto">Prefer native</option><option value="native">Native only</option><option value="web">Compatibility</option></select></label>
+  <fieldset>
+    <label>Output<select name="output"></select></label>
+    <label>Input<select name="input"></select></label>
+    <label>Buffer (frames)<select name="buffer"><option value="0">Auto</option><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option><option>2048</option></select></label>
+    <label title="Positive values move the take earlier. Negative values move it later.">Move recording earlier (ms)<input type="number" name="correction" step="1" required min="-1000" max="1000"></label>
+    <label><input type="checkbox" name="stereo">Record in stereo (inputs 1 and 2)</label>
+    <label><input type="checkbox" name="overdub">Play existing tracks while recording</label>
+    <label><input type="checkbox" name="monitor">Monitor input through headphones</label>
+  </fieldset>
+  <output class="note"></output>
+  <div class="right"><button value="cancel" formnovalidate>Cancel</button><button value="save" class="primary">Apply</button></div>
+</form></dialog>
 <dialog id="marker-dialog">
   <form method="dialog">
     <h2>Markers</h2>

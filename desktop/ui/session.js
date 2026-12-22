@@ -63,12 +63,36 @@ function validMarkers(markers){
     m.title.length<=4096&&Number.isFinite(m.t0)&&Number.isFinite(m.t1)&&
     m.t0>=0&&m.t1>=m.t0&&m.t1<=86400);
 }
-export function pack(tracks,markers=[]) {
+export const DIVISIONS = ['bar', '1/1', '1/2', '1/4', '1/8', '1/16', '1/32'];
+export const UNITS = [1, 2, 4, 8, 16, 32];
+export function validGrid(g) {
+  if (!g || typeof g !== 'object' || Array.isArray(g)) return false;
+  if (g.mode === 'time') {
+    const s = g.seconds;
+    return Number.isFinite(s) && s >= 0.001 && s <= 60 && Object.keys(g).length <= 2;
+  }
+  if (g.mode === 'musical') {
+    const bpm = g.bpm;
+    const beats = g.beats;
+    const unit = g.unit;
+    if (!Number.isFinite(bpm) || bpm < 20 || bpm > 400) return false;
+    if (!Number.isInteger(beats) || beats < 1 || beats > 16) return false;
+    if (!UNITS.includes(unit)) return false;
+    if (!DIVISIONS.includes(g.division)) return false;
+    if (typeof g.triplet !== 'boolean') return false;
+    return true;
+  }
+  return false;
+}
+
+export function pack(tracks,markers=[],grid) {
   const info = tracks.map(({channels,...meta}) => ({
     ...meta, count:channels.length, size:channels[0].length
   }));
-  if (!info.every(validTrack)||!validMarkers(markers)) throw Error('Cannot save an invalid edit');
-  const json = new TextEncoder().encode(JSON.stringify({version:1, rate:RATE, tracks:info, markers}));
+  if (!info.every(validTrack)||!validMarkers(markers)||(grid!==undefined&&!validGrid(grid))) throw Error('Cannot save an invalid edit');
+  const doc = {version:1, rate:RATE, tracks:info, markers};
+  if(grid!==undefined)doc.grid=grid;
+  const json = new TextEncoder().encode(JSON.stringify(doc));
   const start = 8+4*Math.ceil(json.length/4);
   const bytes = info.reduce((n,t) => n+4*t.size*t.count,start);
   const out = new Uint8Array(bytes);
@@ -108,5 +132,7 @@ export function unpackSession(buf) {
   if (pos!==buf.byteLength) bad();
   const markers=data.markers??[];
   if(!validMarkers(markers))bad();
-  return {tracks:result,markers};
+  if(data.grid===undefined)return {tracks:result,markers};
+  if(!validGrid(data.grid))bad();
+  return {tracks:result,markers,grid:data.grid};
 }

@@ -5,6 +5,7 @@ import signal
 import queue
 import subprocess
 import sys
+import time
 import threading
 
 # Some Linux bundles use an outer launcher that inherits the editor's pipes.
@@ -58,6 +59,14 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
         assert call("studio_state")["tracks"] == []
         demo = call("studio_demo")
         assert len(demo["tracks"]) == 4
+        if "--native-audio" in sys.argv:
+            playing = call("studio_transport", action="play")
+            assert playing["audio"] == "native", playing
+            time.sleep(1.5)
+            progress = call("studio_state")
+            assert progress["position"] > 0, progress
+            assert call("studio_transport", action="stop")["audio"] == "idle"
+            print("Native playback through the packaged editor passed", flush=True)
         solo = call("studio_mix", track=3, solo=True, gain=-2)
         assert solo["tracks"][2]["solo"] and solo["tracks"][2]["gain"] == -2
         cut = call("studio_split", track=1, clip=1, seconds=2.375)

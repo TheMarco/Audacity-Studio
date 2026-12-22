@@ -123,3 +123,15 @@ footer #marks{font-size:12px;padding:2px 6px}
 #world.automation .clip,#world.automation .clip em{cursor:crosshair}
 .gain-points{position:absolute;inset:22px 0 0;pointer-events:none}
 .gain-points span{position:absolute;width:9px;height:9px;transform:translate(-50%,-50%);border-radius:50%;background:#ffcc68;border:1px solid #2d201b}
+#hardware{font-size:12px;padding:2px 6px}
+#hardware[hidden],.studio-grid-row[hidden]{display:none}
+#audio-settings{width:min(455px,95vw);max-height:92vh}
+#audio-settings output{display:block;line-height:1.4}
+#audio-settings fieldset{border:0;padding:0;margin:0}
+#audio-settings label{margin-top:12px;gap:7px}
+#audio-settings label:has(input[type=checkbox]){justify-content:flex-start}
+#audio-settings select,#audio-settings input[type=number]{background:#191b20;border:1px solid #454954;border-radius:5px;padding:5px;max-width:242px;text-overflow:ellipsis}
+#audio-settings input[type=number]{width:100px;text-align:right}
+#grid-settings{font:11px var(--mono);padding-inline:5px;color:#b4d3fb}
+@media(max-width:1190px){#edition{display:none}body>footer{gap:5px;padding-inline:8px}body>nav button{padding-inline:6px}}
+@media(max-width:990px){#zoom{width:53px}body>nav button{padding-inline:4px}body>nav i{margin-inline:1px}}
