@@ -347,3 +347,11 @@
 .pv-recent{max-width:200px;text-overflow:ellipsis}
 .pv-detail{min-width:0}
 .pv-body{grid-template-columns:minmax(160px,220px) minmax(0,1fr)}
+.pv-handoff{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.pv-handoff select,.pv-handoff textarea.pv-json,.pv-handoff input.pv-json{flex:1 1 180px;min-width:0}
+.pv-handoff textarea.pv-json{flex-basis:100%}
+.pv-handoff-note{color:#afb3bd;font-size:12px;flex-basis:100%}
+.pv-handoff .pv-actions{flex-basis:100%;margin-top:0}
+.pv-handoff [hidden]{display:none}
+.pv-handoff select{max-width:100%;text-overflow:ellipsis}
+.pv-form .pv-lookup+div select{max-width:100%;text-overflow:ellipsis}

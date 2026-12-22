@@ -52,7 +52,7 @@ Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upg
 
 ## Under the hood
 
-The [native Mac editor](swiftui/README.md#build--run) uses the Audacity C++ audio engine, SwiftUI and Metal. The [cross-platform preview](desktop/) uses Tauri and Web Audio for playback. Windows and Linux run the same C++ engine in a separate process for formats, Audacity projects, analysis and offline effects. The [website](website/) includes the interactive demo, film and searchable manual.
+The [native Mac editor](swiftui/README.md#build--run) uses the Audacity C++ audio engine, SwiftUI and Metal. The [cross-platform preview](desktop/) uses Tauri, a native Rust mixer and CPAL for playback and recording, with Web Audio for compatibility and offline mixdown. Windows and Linux run the same C++ engine in a separate process for formats, Audacity projects, analysis and offline effects. The [website](website/) includes the interactive demo, film and searchable manual.
 
 Audacity Studio is an independent fork of [Audacity 4.0.2](https://github.com/audacity/audacity). Thanks to the Audacity contributors whose work makes Studio possible.
 

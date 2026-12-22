@@ -67,6 +67,23 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
             assert progress["position"] > 0, progress
             assert call("studio_transport", action="stop")["audio"] == "idle"
             print("Native playback through the packaged editor passed", flush=True)
+        grid = call("studio_grid", bpm=107.5, beats=6, unit=8, division="1/8")
+        assert grid["grid"]["bpm"] == 107.5
+        assert call("studio_undo")["grid"] == demo["grid"]
+        rack = call("studio_rack", action="add", type="gain", db=-3)
+        assert rack["masterRack"][0]["db"] == -3
+        assert call("studio_undo")["masterRack"] == []
+        split = call("studio_split_all", seconds=1.5)
+        assert all(len(t["clips"]) == 2 for t in split["tracks"])
+        slipped = call("studio_slip", track=1, clip=2, seconds=1)
+        assert slipped["tracks"][0]["clips"][1]["sourceOffset"] == 1
+        call("studio_undo")
+        call("studio_move", track=1, clip=2, seconds=1.25)
+        fade = call("studio_crossfade", track=1, clip=2)
+        assert len(fade["tracks"][0]["clips"][1]["gainEnvelope"]) >= 32
+        call("studio_undo")
+        call("studio_undo")
+        assert call("studio_undo")["tracks"] == demo["tracks"]
         solo = call("studio_mix", track=3, solo=True, gain=-2)
         assert solo["tracks"][2]["solo"] and solo["tracks"][2]["gain"] == -2
         cut = call("studio_split", track=1, clip=1, seconds=2.375)
@@ -91,6 +108,9 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
         call("studio_undo")
         if "--engine" in sys.argv:
             print("Timeline checks passed, testing packaged audio worker", flush=True)
+            stretched = call("studio_stretch", track=1, clip=1, seconds=12.8)
+            assert stretched["tracks"][0]["clips"][0]["length"] == 12.8
+            assert call("studio_undo")["tracks"] == demo["tracks"]
             before = call("studio_loudness", track=1, clip=1)
             assert before["hasSignal"]
             call("studio_process", track=1, clip=1, id="builtin:Amplify", params={"Ratio":0.5})

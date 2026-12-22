@@ -1,3 +1,4 @@
+import {groupFor} from './library.js';
 import {guide,creativeLabels} from './guided.js';
 import {songActions} from './suno.js';
 // providers.js — dependency-free remote MCP provider browser for Audacity Studio.
@@ -48,8 +49,10 @@ function isSongCreate(tool) {
 export function rankTools(tools) {
   const list = Array.isArray(tools) ? [...tools] : [];
   const score = (tool) => {
+    if(groupFor(tool))return 120;
     if (tool.name === "audio-create" || tool.name === "creative_generate_speech") return -100;
     if (tool.name === "creative_generate_in_flow") return -90;
+    if (["model_run","run_model","workflow_run"].includes(tool.name))return -80;
     if (/^account[-_]/.test(tool.name)) return 200;
     if (isSongCreate(tool) && isSuno(tool)) return 0;
     if (isSongCreate(tool)) return 10;
@@ -67,6 +70,7 @@ export function rankTools(tools) {
 }
 
 export function categoryFor(tool) {
+  if(groupFor(tool))return groupFor(tool);
   if (tool.name==="audio-create") return "Song creation";
   if (isAccountTool(tool)) return "Account & billing";
   if ((isSuno(tool) && isSongCreate(tool)) || (isSongCreate(tool) && !isSpeech(tool))) return "Song creation";
@@ -76,7 +80,7 @@ export function categoryFor(tool) {
 }
 
 export function groupTools(tools) {
-  const order = ["Song creation", "Speech & voice", "Music & audio", "Other tools", "Account & billing"];
+  const order = ["Song creation", "Speech & voice", "Music & audio", "Prompts", "Resources", "Resource templates", "Other tools", "Account & billing"];
   const groups = new Map(order.map((t) => [t, []]));
   for (const tool of rankTools(tools)) {
     const c = categoryFor(tool);
@@ -243,6 +247,118 @@ export function extractAudio(result) {
   delete rest.content;
   delete rest.structuredContent;
   walk(rest, undefined);
+  return out;
+}
+
+// Collect short human-readable texts from a result for manual handoff.
+// Pure: no DOM, no network. Never interprets HTML; callers must use textContent.
+export function extractTexts(result, limit = 10) {
+  const out = [];
+  const seen = new Set();
+  const push = (s) => {
+    if (typeof s !== "string") return;
+    const t = s.trim();
+    if (t.length < 2 || t.length > 2000 || seen.has(t)) return;
+    if (t.startsWith("data:") || /^https?:\/\/\S+$/i.test(t)) return;
+    seen.add(t);
+    if (out.length < limit) out.push(t);
+  };
+  const walk = (node) => {
+    if (typeof node === "string") {
+      // Keep prose, not bare links; embedded links stay reachable via extractAudio.
+      if (node.includes("https://") && node.trim().length > 300) push(node);
+      else if (!node.includes("https://")) push(node);
+      else {
+        for (const part of node.split(/\n+/)) {
+          const p = part.replace(URL_RE, "").trim();
+          if (p) push(p);
+        }
+      }
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    for (const value of Object.values(node)) {
+      if (typeof value === "string") walk(value);
+      else if (value && typeof value === "object") walk(value);
+    }
+  };
+  if (!result || typeof result !== "object") return out;
+  for (const item of result.content || []) {
+    if (!item || typeof item !== "object" || typeof item.text !== "string") continue;
+    try { walk(JSON.parse(item.text)); } catch { walk(item.text); }
+  }
+  walk(result.structuredContent ?? null);
+  const rest = { ...result };
+  delete rest.content;
+  delete rest.structuredContent;
+  walk(rest);
+  return out;
+}
+
+const HANDOFF_TEXT_HINT = /prompt|lyric|text|description|script|story|input|message|content|query|caption|title/i;
+const HANDOFF_URL_HINT = /url|href|src|link|uri|^audio$|^files?$/i;
+
+function isFreeString(spec) {
+  if (!spec || typeof spec !== "object") return true;
+  if (spec.enum !== undefined || spec.const !== undefined) return false;
+  if (!spec.type) return true;
+  return spec.type === "string";
+}
+
+// Compatible free-text / URL fields of one tool schema. Pure.
+export function handoffFields(tool) {
+  const props = schemaOf(tool).properties || {};
+  const textFields = [];
+  const urlFields = [];
+  for (const [key, spec] of Object.entries(props)) {
+    if (spec && typeof spec === "object" && (spec.type === "array" || spec.type === "object") && !(spec.items && spec.items.type === "string")) continue;
+    const isArrayOfStrings = spec && typeof spec === "object" && spec.type === "array" && spec.items && (spec.items.type === "string" || !spec.items.type);
+    if (/(^|_)(id|key|token|status|type|version|model|format)s?$/i.test(key)) continue;
+    if (isArrayOfStrings) {
+      if (HANDOFF_URL_HINT.test(key) || /audio.*url/i.test(spec?.description || "")) urlFields.push(key);
+      continue;
+    }
+    if (!isFreeString(spec)) continue;
+    if (HANDOFF_URL_HINT.test(key) || /audio.*url/i.test(spec?.description || "")) urlFields.push(key);
+    else if (HANDOFF_TEXT_HINT.test(key) || /transcript|sentence|paragraph|words|narration/i.test(key)) textFields.push(key);
+  }
+  return { textFields, urlFields };
+}
+
+// Suggest a local-only prefill for one target tool. Pure; never calls.
+export function inferHandoffArgs(tool, { texts = [], audios = [] } = {}) {
+  const { textFields, urlFields } = handoffFields(tool);
+  const args = {};
+  const text = (Array.isArray(texts) ? texts : []).find((t) => typeof t === "string" && t.trim());
+  const audio = (Array.isArray(audios) ? audios : []).map((a) => (typeof a === "string" ? a : a?.url)).find(isHttps);
+  if (text && textFields.length) {
+    const key = textFields.find((k) => HANDOFF_TEXT_HINT.test(k)) || textFields[0];
+    args[key] = text.slice(0, 2000);
+  }
+  if (audio && urlFields.length) {
+    const key = urlFields.find((k) => /audio|download|stream|file/i.test(k)) || urlFields[0];
+    args[key] = schemaOf(tool).properties[key].type==="array" ? [audio] : audio;
+  }
+  return args;
+}
+
+// Compatible tools on other servers for a manual handoff. Pure; never calls.
+export function suggestHandoffTargets(serversTools, currentServerId, result) {
+  const texts = extractTexts(result);
+  const audios = extractAudio(result).filter((a) => isHttps(a.url));
+  if (!texts.length && !audios.length) return [];
+  const out = [];
+  for (const entry of Array.isArray(serversTools) ? serversTools : []) {
+    if (!entry || entry.id === currentServerId) continue;
+    for (const tool of Array.isArray(entry.tools) ? entry.tools : []) {
+      const { textFields, urlFields } = handoffFields(tool);
+      if ((textFields.length && texts.length) || (urlFields.length && audios.length)) {
+        out.push({ serverId: entry.id, tool, textFields, urlFields });
+      }
+    }
+
+  }
   return out;
 }
 
@@ -497,6 +613,8 @@ export async function openProviders({ servers = [], list, call, preview, importA
       b.onclick = () => {
         if (state.running || state.serverId === s.id) return;
         state.serverId = s.id;
+        state.query = search.value = "";
+        state.lastResult = null; state.lastAudio = [];
         state.toolName = null;
         state.args = {};
         stopPreview();
@@ -535,6 +653,12 @@ export async function openProviders({ servers = [], list, call, preview, importA
     aside.textContent = "";
     if (!state.serverId) { aside.append(el("p", "pv-empty", "No server selected.")); return; }
     const tools = await ensureTools(state.serverId);
+    const warnings=servers.find(s=>s.id===state.serverId)?.warnings;
+    if(warnings?.length){
+      const note=el('details','pv-adv');
+      note.append(el('summary','','Some library items are unavailable'),el('p','pv-desc',warnings.join(' · ')));
+      aside.append(note);
+    }
     const found = tools.filter((t) => matches(t, state.query));
     if (!found.length) {
       aside.append(el("p", "pv-empty", state.loading ? "Loading…" : state.query ? `No tools match “${state.query}”.` : "This server exposed no tools."));
@@ -583,7 +707,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
       details.append(el("summary","","Tool details"),el("p","pv-desc",tool.description));
       detail.append(details);
     }
-    detail.append(el("p", "pv-cost", "Running this tool may use credits on your account."));
+    if(!groupFor(tool))detail.append(el("p", "pv-cost", "Running this tool may use credits on your account."));
 
     const schema = schemaOf(tool);
     const props = schema.properties || {};
@@ -600,7 +724,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
     const generatedKey=state.serverId==="suno" && props.idempotency_key;
     const keys = Object.keys(props).filter(k=>!generatedKey || k!=="idempotency_key")
       .sort((a,b)=>Number(required.has(b))-Number(required.has(a)));
-    if (!keys.length) form.append(el("p", "pv-empty", "This tool takes no arguments."));
+    if (!keys.length&&!groupFor(tool)) form.append(el("p", "pv-empty", "This tool takes no arguments."));
     for (const key of keys) {
       const spec = props[key] || {};
       const title = spec.title || key.replace(/[_-]/g," ").replace(/^./,c=>c.toUpperCase());
@@ -620,10 +744,10 @@ export async function openProviders({ servers = [], list, call, preview, importA
     json.setAttribute("aria-label", "Arguments as JSON");
     adv.append(sum, json);
     detail.append(adv);
-    guide({id:state.serverId,tool,tools:currentTools(),form,fields,get,set,call});
+    guide({id:state.serverId,tool,tools:currentTools(),form,fields,get,set,call,context:servers.find(s=>s.id===state.serverId)?.context});
 
     const row = el("div", "pv-actions");
-    const runLabel = tool.name==="audio-create" ? "Create song" : creativeLabels[tool.name] || "Run";
+    const runLabel = groupFor(tool)==="Prompts"?"Preview prompt":groupFor(tool)?"Open resource":tool.name==="audio-create" ? "Create song" : creativeLabels[tool.name] || "Run";
     const run = el("button", "pv-run", runLabel);
     run.type = "button";
     const err = el("p", "pv-err");
@@ -707,7 +831,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
     out.append(el("h4", "pv-outh", "Result"));
     const texts = (result.content || []).filter((c) => c && typeof c.text === "string").map((c) => c.text).filter(Boolean);
     const shown = texts.slice(0, 3).join("\n\n").slice(0, 2000);
-    if (shown) out.append(el("p", "pv-text", shown));
+    if (shown) out.append(el("p", "pv-text", groupFor(tool)?texts.join("\n\n"):shown));
     if (result.isError) out.append(el("p", "pv-err", "The service reported an error (see text above)."));
 
     if (state.lastAudio.length && (canPreview || canImport)) {
@@ -800,12 +924,132 @@ export async function openProviders({ servers = [], list, call, preview, importA
       out.append(box);
     }
 
+    renderHandoff(out, tool, result);
     if (result.structuredContent !== undefined) {
       const det = el("details", "pv-adv");
       det.append(el("summary", "", "Raw details"));
       det.append(el("pre", "pv-pre", JSON.stringify(result.structuredContent, null, 2).slice(0, 8000)));
       out.append(det);
     }
+  }
+
+  // Manual "Use in…" handoff: move text/audio URLs from this result into a
+  // compatible tool on another connected server. Local-only until the user
+  // presses Run on the target tool form. Pure helpers above pick targets;
+  // this panel only collects an explicit choice, review/edit, and Back.
+  function renderHandoff(out, tool, result) {
+    const texts = extractTexts(result);
+    const audios = state.lastAudio.filter((a) => isHttps(a.url));
+    const others = servers.filter((s) => s.id !== state.serverId);
+    if ((!texts.length && !audios.length) || !others.length || result.isError) return;
+    const box = el("div", "pv-handoff");
+    const start = el("button", "", `Use in… (${audios.length ? audios.length + " audio" : ""}${audios.length && texts.length ? ", " : ""}${texts.length ? "text" : ""})`);
+    start.type = "button";
+    start.title = "Send text or audio from this result to a tool on another connected service";
+    const note = el("span", "pv-handoff-note", "Review the input before sending it.");
+    box.append(start, note);
+    out.append(box);
+    start.onclick = async () => {
+      if (state.running) return;
+      box.textContent = "";
+      box.append(el("span", "pv-prog", "Checking other services…"));
+      const entries = [];
+      for (const s of others) {
+        const tools = await ensureTools(s.id);
+        entries.push({ id: s.id, name: s.name || s.id, tools });
+      }
+      const targets = suggestHandoffTargets(entries, state.serverId, result);
+      box.textContent = "";
+      if (!targets.length) {
+        box.append(el("span", "pv-empty", "No compatible text or audio field on the other connected services."));
+        const back = el("button", "", "Back");
+        back.type = "button";
+        back.onclick = () => renderResult(out, tool);
+        box.append(back);
+        return;
+      }
+      const serverSel = document.createElement("select");
+      serverSel.setAttribute("aria-label", "Target service");
+      const toolSel = document.createElement("select");
+      toolSel.setAttribute("aria-label", "Target tool");
+      const serversWithTargets = [...new Set(targets.map((t) => t.serverId))];
+      for (const sid of serversWithTargets) {
+        const entry = entries.find((e) => e.id === sid);
+        serverSel.add(new Option(entry?.name || sid, sid));
+      }
+      const textArea = document.createElement("textarea");
+      textArea.rows = 3;
+      textArea.className = "pv-json";
+      textArea.setAttribute("aria-label", "Text to send");
+      const urlInput = document.createElement("input");
+      urlInput.type = "url";
+      urlInput.className = "pv-json";
+      urlInput.setAttribute("aria-label", "Audio URL to send");
+      const err = el("p", "pv-err");
+      const syncTools = () => {
+        const mine = targets.filter((t) => t.serverId === serverSel.value);
+        toolSel.replaceChildren();
+        for (const t of mine) toolSel.add(new Option(t.tool.title || t.tool.name, t.tool.name));
+        syncPreview();
+      };
+      const syncPreview = () => {
+        err.textContent = "";
+        const target = targets.find((t) => t.serverId === serverSel.value && t.tool.name === toolSel.value);
+        if (!target) return;
+        const draft = inferHandoffArgs(target.tool, { texts, audios });
+        const textKey = Object.keys(draft).find((k) => target.textFields.includes(k));
+        const urlKey = Object.keys(draft).find((k) => target.urlFields.includes(k));
+        textArea.hidden = !textKey;
+        urlInput.hidden = !urlKey;
+        textArea.value = textKey ? String(draft[textKey]) : "";
+        urlInput.value = urlKey ? String(draft[urlKey]) : "";
+        textArea.dataset.key = textKey || "";
+        urlInput.dataset.key = urlKey || "";
+        hint.textContent =
+          `Review the input for ${target.tool.title || target.tool.name}. Choose Run on the next screen to send it.`;
+      };
+      serverSel.onchange = syncTools;
+      toolSel.onchange = syncPreview;
+      const row = el("div", "pv-actions");
+      const back = el("button", "", "Back");
+      back.type = "button";
+      back.onclick = () => renderResult(out, tool);
+      const go = el("button", "pv-run", "Review in target tool");
+      go.type = "button";
+      go.title = "Review the input before running the tool";
+      go.onclick = async () => {
+        const target = targets.find((t) => t.serverId === serverSel.value && t.tool.name === toolSel.value);
+        if (!target) return;
+        const next = {};
+        if (textArea.dataset.key && !textArea.hidden) {
+          if (!textArea.value.trim()) { err.textContent = "Enter the text to send, or go Back."; return; }
+          next[textArea.dataset.key] = textArea.value.trim().slice(0, 2000);
+        }
+        if (urlInput.dataset.key && !urlInput.hidden) {
+          if (!isHttps(urlInput.value.trim())) { err.textContent = "Audio URL must be an https:// link from the result above."; return; }
+          const key=urlInput.dataset.key;
+          next[key]=schemaOf(target.tool).properties[key].type==="array"?[urlInput.value.trim()]:urlInput.value.trim();
+        }
+        if (!Object.keys(next).length) { err.textContent = "Nothing compatible to send."; return; }
+        // Local-only prefill: the target form revalidates on Run, so missing
+        // required fields can be fixed on the next screen. Nothing is called here.
+        stopPreview();
+        state.serverId = target.serverId;
+        state.toolName = target.tool.name;
+        state.args = next;
+        state.lastResult = null;
+        state.lastAudio = [];
+        state.query = search.value = "";
+        renderTabs();
+        await renderTools();
+        renderDetail();
+      };
+      box.append(serverSel, toolSel, textArea, urlInput, err, row);
+      row.append(back, go);
+      const hint = el("span", "pv-handoff-note", "");
+      box.prepend(hint);
+      syncTools();
+    };
   }
 
   search.oninput = () => {

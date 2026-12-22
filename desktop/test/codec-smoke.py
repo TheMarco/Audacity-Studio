@@ -41,3 +41,17 @@ with tempfile.TemporaryDirectory(prefix="Studio codecs ") as directory:
             assert 10000 < left < 14000 and 4800 < right < 7200, (left, right)
         (folder / "output.wav").unlink()
         print("Stereo encode and decode passed", codec)
+
+    # The timeline stretch control uses this exact Audacity effect and key.
+    spec = {"op":"effect", "plugin":"builtin:Change Tempo", "params":{"Percentage":25,"SBSMS":False}}
+    (folder / "request.json").write_text(json.dumps(spec))
+    subprocess.run([worker], cwd=folder, timeout=45, check=True)
+    with wave.open(str(folder / "output.wav"), "rb") as stream:
+        n = stream.getnframes()
+        assert abs(n-38400)<1200 and stream.getnchannels()==2
+        pcm = struct.unpack(f"<{2*n}h",stream.readframes(n))
+        for i,expected in enumerate([440,760]):
+            samples=pcm[i::2]
+            frequency=sum(a<=0<b for a,b in zip(samples,samples[1:]))*48000/n
+            assert abs(frequency-expected)<8,(expected,frequency)
+    print("Pitch-preserving timeline stretch passed")

@@ -28,11 +28,23 @@ const tools=[
   tool('studio_trim','Trim seconds from one or both ends of a clip.',{...target,left:number(0,86400),right:number(0,86400)},['track','clip']),
   tool('studio_duplicate','Copy a clip to an absolute position in seconds.',{...target,seconds:number(0,86400)},['track','clip','seconds']),
   tool('studio_rename','Rename one track.',{track,name:{type:'string',minLength:1,maxLength:512}},['track','name']),
+  tool('studio_split_all','Split all clips crossing an absolute time in seconds, in one undo step.',{seconds:number(0,86400)},['seconds']),
+  tool('studio_crossfade','Apply an equal-power fade to the overlap with one adjacent clip on this track.',target,['track','clip']),
+  tool('studio_slip','Set the source offset of a trimmed clip in seconds, keeping its location and length.',{...target,seconds:number(0,86400)},['track','clip','seconds']),
+  tool('studio_grid','Set the musical ruler. Supply BPM, beats, beat unit and division.',{
+    bpm:number(20,400),beats:{type:'integer',minimum:1,maximum:16},unit:{type:'integer',enum:[1,2,4,8,16,32]},
+    division:{type:'string',enum:['bar','1/1','1/2','1/4','1/8','1/16','1/32']},triplet:{type:'boolean'}
+  },['bpm','beats','unit','division']),
+  tool('studio_rack','Add, edit, bypass or remove a realtime filter. Omit track for master. Slot numbers start at 1. Choose a type when adding.',{
+    track,action:{type:'string',enum:['add','edit','remove']},slot:{type:'integer',minimum:1,maximum:16},
+    type:{type:'string',enum:['peak','highpass','lowpass','notch','gain']},hz:number(10,22000),q:number(.1,30),db:number(-36,18),bypass:{type:'boolean'}
+  },['action']),
   tool('studio_redo','Redo the last undone edit.'),
   tool('studio_undo','Undo the last edit in this window, including manual edits.')
 ];
 
 const nativeTools=[
+  tool('studio_stretch','Set clip duration in seconds while preserving pitch. Leaves other clips in place.',{...target,seconds:number(.001,86400)},['track','clip','seconds']),
   tool('studio_effects','List available clip processors, including VST3 and Nyquist.'),
   tool('studio_parameters','Read controls for an effect by its exact ID.',{id:{type:'string'}},['id']),
   tool('studio_process','Apply one processor to the selected clip with undo.',{...target,id:{type:'string'},params:{type:'object'}},['track','clip','id']),

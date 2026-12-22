@@ -321,22 +321,44 @@ impl Connection {
         let init=self.request("initialize",json!({"protocolVersion":V,"capabilities":{},"clientInfo":{"name":"audacity-studio-desktop","version":env!("CARGO_PKG_VERSION")}}))?;
         self.version = init["protocolVersion"].as_str().unwrap_or(V).to_owned();
         self.request("notifications/initialized", json!({}))?;
-        let mut tools = vec![];
+        let caps = &init["capabilities"];
+        let mut catalog = json!({});
+        let mut warnings = Vec::new();
+        for (cap, method, key) in [
+            ("tools", "tools/list", "tools"),
+            ("prompts", "prompts/list", "prompts"),
+            ("resources", "resources/list", "resources"),
+            ("resources", "resources/templates/list", "resourceTemplates"),
+        ] {
+            if !caps[cap].is_object()
+                && !(cap == "tools"
+                    && !caps["prompts"].is_object()
+                    && !caps["resources"].is_object())
+            {
+                continue;
+            }
+            match self.list(method, key) {
+                Ok(items) => catalog[key] = Value::Array(items),
+                Err(e) if cap == "tools" => return Err(e),
+                Err(e) => warnings.push(format!("{key}: {e}")),
+            }
+        }
+        catalog["warnings"] = json!(warnings);
+        Ok(catalog)
+    }
+    fn list(&mut self, method: &str, key: &str) -> Result<Vec<Value>> {
+        let mut items = vec![];
         let mut args = json!({});
         for _ in 0..100 {
-            let mut page = self.request("tools/list", args)?;
-            tools.append(
-                page["tools"]
-                    .as_array_mut()
-                    .ok_or("No tool list received")?,
-            );
+            let mut page = self.request(method, args)?;
+            items.append(page[key].as_array_mut().ok_or("Missing provider list")?);
             if let Some(cursor) = page["nextCursor"].as_str().filter(|s| !s.is_empty()) {
                 args = json!({"cursor":cursor})
             } else {
-                return Ok(Value::Array(tools));
+                return Ok(items);
             }
         }
-        Err("Provider returned too many tool pages.".into())
+        Err("Provider returned too many pages.".into())
     }
 }
 #[derive(Default)]
@@ -377,7 +399,10 @@ pub async fn provider_request(
                 .insert(id, Arc::new(Mutex::new(conn)));
             return Ok(tools);
         }
-        if method != "tools/call" {
+        if !matches!(
+            method.as_str(),
+            "tools/call" | "prompts/get" | "resources/read"
+        ) {
             return Err("Unknown service action".into());
         }
         let conn = pool
@@ -387,7 +412,7 @@ pub async fn provider_request(
             .cloned()
             .ok_or("Connect a service first.")?;
         let mut connection = conn.lock().map_err(|_| "Service unavailable")?;
-        connection.request("tools/call", args)
+        connection.request(&method, args)
     })
     .await
     .map_err(|e| e.to_string())?

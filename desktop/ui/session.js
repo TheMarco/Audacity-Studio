@@ -1,3 +1,4 @@
+import {validRack} from './rack.js';
 import {validCurve,crop} from './envelope.js';
 // Times are integral project frames. Undo snapshots share immutable PCM.
 export const RATE = 48000;
@@ -47,7 +48,7 @@ export function schedule(tracks, frame) {
 function validTrack(t) {
   const int = n => Number.isSafeInteger(n) && n >= 0;
   const inRange = (v,a,b) => Number.isFinite(v) && v >= a && v <= b;
-  return t && typeof t.name === 'string' && t.name.length <= 512
+  return t && validRack(t.rack) && typeof t.name === 'string' && t.name.length <= 512
     && [1,2].includes(t.count) && int(t.size) && t.size > 0
     && [t.mute,t.solo].every(v=>typeof v === 'boolean')
     && inRange(t.gain,-60,12) && inRange(t.pan,-1,1)
@@ -85,13 +86,14 @@ export function validGrid(g) {
   return false;
 }
 
-export function pack(tracks,markers=[],grid) {
+export function pack(tracks,markers=[],grid,master=[]) {
   const info = tracks.map(({channels,...meta}) => ({
     ...meta, count:channels.length, size:channels[0].length
   }));
-  if (!info.every(validTrack)||!validMarkers(markers)||(grid!==undefined&&!validGrid(grid))) throw Error('Cannot save an invalid edit');
+  if (!validRack(master)||!info.every(validTrack)||!validMarkers(markers)||(grid!==undefined&&!validGrid(grid))) throw Error('Cannot save an invalid edit');
   const doc = {version:1, rate:RATE, tracks:info, markers};
   if(grid!==undefined)doc.grid=grid;
+  if(master.length)doc.master=master;
   const json = new TextEncoder().encode(JSON.stringify(doc));
   const start = 8+4*Math.ceil(json.length/4);
   const bytes = info.reduce((n,t) => n+4*t.size*t.count,start);
@@ -132,7 +134,6 @@ export function unpackSession(buf) {
   if (pos!==buf.byteLength) bad();
   const markers=data.markers??[];
   if(!validMarkers(markers))bad();
-  if(data.grid===undefined)return {tracks:result,markers};
-  if(!validGrid(data.grid))bad();
-  return {tracks:result,markers,grid:data.grid};
+  if(!validRack(data.master)||(data.grid!==undefined&&!validGrid(data.grid)))bad();
+  return {tracks:result,markers,...(data.grid?{grid:data.grid}:{}),...(data.master?{master:data.master}:{})};
 }

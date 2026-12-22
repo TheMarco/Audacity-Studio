@@ -16,6 +16,8 @@ pub type Sources = HashMap<u32, Arc<Vec<f32>>>;
 pub struct Strip {
     pub channels: Vec<u32>,
     clips: Vec<Clip>,
+    #[serde(default)]
+    rack: Vec<[f64; 5]>,
     gain: f32,
     pan: f32,
     low: f32,
@@ -163,7 +165,40 @@ fn balance(mono: bool, pan: f32, gain: f32) -> [f32; 4] {
         [gain * c, 0., gain * s, gain]
     }
 }
+// The UI computes normalized biquads once per rack edit. Reject unstable
+// denominator roots before a filter can ever reach the device callback.
+fn compile_rack(slots: &[[f64; 5]]) -> Result<Vec<Shelf>, String> {
+    if slots.len() > 16 {
+        return Err("Too many effects".into());
+    }
+    slots
+        .iter()
+        .map(|&[b0, b1, b2, a1, a2]| {
+            if a2.abs() >= 1.
+                || a1.abs() >= 1. + a2
+                || [b0, b1, b2, a1, a2]
+                    .iter()
+                    .any(|x| !x.is_finite() || x.abs() > 20.)
+            {
+                return Err("Invalid rack filter".into());
+            }
+            Ok(Shelf {
+                gain: 1.,
+                coeff: [b0, b1, b2, -a1, -a2],
+                delay: Default::default(),
+            })
+        })
+        .collect()
+}
+fn filter(rack: &mut [Shelf], pair: &mut [f32; 2]) {
+    for effect in rack {
+        for (i, sample) in pair.iter_mut().enumerate() {
+            *sample = effect.process(i, *sample);
+        }
+    }
+}
 struct Voice {
+    rack: Vec<Shelf>,
     channels: Vec<Arc<Vec<f32>>>,
     clips: Vec<Clip>,
     next: usize,
@@ -207,6 +242,7 @@ impl Voice {
             *s = self.eq[0].process(i, *s);
             *s = self.eq[1].process(i, *s);
         }
+        filter(&mut self.rack, &mut pair);
         for (x, target) in self.current.iter_mut().zip(self.target) {
             *x += (target - *x) * 0.001735;
         }
@@ -219,6 +255,7 @@ impl Voice {
 }
 
 pub struct Mixer {
+    master: Vec<Shelf>,
     voices: Vec<Voice>,
     pub frame: u64,
     until: u64,
@@ -228,6 +265,7 @@ impl Mixer {
     pub fn new(plan: &mut Plan, sources: &Sources) -> Result<Self, String> {
         let mut mixer = Self {
             voices: vec![],
+            master: compile_rack(&plan.master)?,
             frame: plan.frame,
             until: plan.until,
             controls: vec![],
@@ -268,6 +306,7 @@ impl Mixer {
             }
             let current = balance(channels.len() == 1, t.pan, control.gain.get());
             mixer.voices.push(Voice {
+                rack: compile_rack(&t.rack)?,
                 channels,
                 active: Vec::with_capacity(t.clips.len()),
                 clips: t.clips,
@@ -294,6 +333,7 @@ impl Mixer {
                 out[0] += pair[0];
                 out[1] += pair[1];
             }
+            filter(&mut self.master, &mut out);
         }
         self.frame += 1;
         out
@@ -302,5 +342,24 @@ impl Mixer {
         for v in &self.voices {
             v.control.peak.peak(v.peak)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn applies_rack_to_tracks_and_master_and_rejects_unstable_filters() {
+        let mut plan: Plan = serde_json::from_value(serde_json::json!({
+          "frame":0,"until":5,"master":[[0.5,0,0,0,0]],
+          "tracks":[{"channels":[1,1],"clips":[{"at":0,"start":0,"frames":5}],
+            "gain":0,"pan":0,"low":0,"high":0,"mute":false,"solo":false,"rack":[[0.5,0,0,0,0]]}]
+        }))
+        .unwrap();
+        let mut m = Mixer::new(&mut plan, &Sources::from([(1, Arc::new(vec![1.; 5]))])).unwrap();
+        m.begin();
+        assert_eq!(m.next(), [0.25, 0.25]);
+        assert!(compile_rack(&[[1., 0., 0., 1.2, -0.8]]).is_err());
+        assert!(compile_rack(&[[1., 0., 0., 0., 0.]; 17]).is_err());
     }
 }

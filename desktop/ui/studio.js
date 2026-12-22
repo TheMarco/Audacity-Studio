@@ -1,3 +1,6 @@
+import {workspace} from './workspace.js';
+import {rackEditor,slot,validRack} from './rack.js';
+import {razor,slip,crossfade,stretch} from './clip-tools.js';
 import {defaultGrid,gridLabel,gridTicks,snapFrame,editGrid} from './grid.js';
 import {clearAudio,nativePlay,settings,preferences,readTake} from './native-audio.js';
 import {createMixer} from './mixer.js';
@@ -25,7 +28,7 @@ const left=()=>$('#trackcount').offsetWidth;
 const width=()=>view.clientWidth-left();
 let tracks=[],markers=[],trackIndex=0,clipIndex=0,title='Untitled session';
 let position=0,scale=1/RATE,playback,recording,request=0,busy=false,drag;
-let projectGrid=defaultGrid(),options=settings(),starting=false;
+let masterRack=[],projectGrid=defaultGrid(),options=settings(),starting=false;
 const preferNative=()=>!!window.__TAURI__&&options.mode!=='web';
 let nativeEngine=false,range=null,clipboard=null;
 const single=()=>world.classList.contains('single');
@@ -77,7 +80,7 @@ for(const [id,part,other] of [['mixer','strips','analyzer'],['analyzer','scope',
 let revision=0,nextRevision=0,saved=0;
 const past=[],future=[];
 const dirty=()=>revision!==saved;
-const snapshot=()=>({markers,projectGrid,tracks:tracks.map(t=>({...t,clips:t.clips.slice()})),trackIndex,clipIndex,revision});
+const snapshot=()=>({markers,projectGrid,masterRack,tracks:tracks.map(t=>({...t,clips:t.clips.slice()})),trackIndex,clipIndex,revision});
 function remember(){
   past.push(snapshot());
   if(past.length>60) past.shift();
@@ -88,13 +91,14 @@ function remember(){
 function history(from,to){
   if(!from.length)return;
   to.push(snapshot());
-  ({tracks,markers,projectGrid,trackIndex,clipIndex,revision}=from.pop());
+  ({tracks,markers,projectGrid,masterRack,trackIndex,clipIndex,revision}=from.pop());
   refresh();
 }
 function buttons(){
   const t=current(), c=selected();
   $('#grid-settings').textContent=gridLabel(projectGrid)+' ▾';
   $('#grid-settings').title=projectGrid.mode==='musical'?projectGrid.bpm+' BPM · '+projectGrid.beats+'/'+projectGrid.unit+' · Set grid':'Tempo, time signature and grid division';
+  $('#workspace').disabled=!!recording||!tracks.length;
   $('#grid-settings').disabled=$('#hardware').disabled=!!recording;
   $('#session').textContent=(dirty()?'● ':'')+title;
   $('#undo').disabled=!past.length;
@@ -185,7 +189,7 @@ async function play(){
       try{
         stream=await nativePlay(focus,position,until,options,false,()=>token!==request,err=>{
           if(token===request){pause();status(String(err))}
-        });
+        },masterRack);
       }catch(e){
         if(token!==request)return;
         if(options.mode==='native'||options.output)throw e;
@@ -196,7 +200,7 @@ async function play(){
     if(!stream){
       const ctx=await audio();
       if(token!==request)return;
-      stream=graph(ctx,focus,position,true,false,until);
+      stream=graph(ctx,focus,position,true,false,until,masterRack);
     }
     starting=false;playback=stream;
     icon($('#play'),'pause');
@@ -336,6 +340,10 @@ function inspect(){
   const reset=document.createElement('button');
   reset.className='raised';reset.style.marginTop='24px';reset.textContent='Reset mix controls';
   reset.onclick=()=>{remember();Object.assign(t,{gain:0,pan:0,low:0,high:0});refresh()};
+  const rack=document.createElement('button');
+  rack.id='track-rack';rack.textContent='Realtime FX · '+(t.rack?.length||0);
+  rack.onclick=()=>showRack('track');
+  name.after(rack);
   controls.append(reset);
   const clip=selected();
   if(!clip)return;
@@ -360,6 +368,30 @@ function inspect(){
   controls.append(set);
 }
 
+function showRack(target){
+  if(!current()||recording||busy||drag)return;
+  const track=current();
+  rackEditor(target,track,masterRack,(which,rack)=>{
+    remember();
+    if(which==='master')masterRack=rack;
+    else track.rack=rack;
+    inspect();
+    if(playback||starting)play();
+  });
+}
+$('#rack-listen').onclick=()=>playback||starting?pause():play();
+$('#rack-done').onclick=()=>$('#rack-dialog').close();
+$('#master-rack').onclick=()=>showRack('master');
+function paintFade(el,c){
+  let line=el.querySelector('.fade-line');
+  if(!c.curve&&!enabled($('#automation'))){line?.remove();return}
+  if(!line){
+    el.insertAdjacentHTML('beforeend','<svg class="fade-line" viewBox="0 0 1000 100" preserveAspectRatio="none"><polyline vector-effect="non-scaling-stroke"/></svg>');
+    line=el.querySelector('.fade-line');
+  }
+  const curve=c.curve??[[0,1],[1,1]];
+  line.firstElementChild.setAttribute('points',curve.map(([x,y])=>[1000*x,99-98*y].join(',')).join(' '));
+}
 function refresh(){
   selection(null);
   if(!tracks.length){resetView();pause()}
@@ -392,10 +424,20 @@ function refresh(){
       el.classList.toggle('dim',t.mute||(solo&&!t.solo));
       el.innerHTML='<b></b><canvas></canvas><em class="start" title="Trim start"></em><em class="end" title="Trim end"></em>';
       el.querySelector('b').textContent=t.name;
-      if(c.curve||enabled($('#automation'))){
-        const curve=c.curve??[[0,1],[1,1]];
-        const points=curve.map(([x,y])=>[1000*x,99-98*y].join(',')).join(' ');
-        el.insertAdjacentHTML('beforeend','<svg class="fade-line" viewBox="0 0 1000 100" preserveAspectRatio="none"><polyline vector-effect="non-scaling-stroke" points="'+points+'"/></svg>');
+      paintFade(el,c);
+      el.title='Drag to move · Shift-drag to slip the source · R for razor';
+      if(nativeEngine)el.querySelector('.end').title='Trim end · Shift-drag to stretch';
+      // Do not replace hand-drawn automation with a simple fade.
+      const times=fadeTimes(c);
+      if(!c.curve||(times[0]+times[1]<=c.frames&&JSON.stringify(c.curve)===JSON.stringify(fades(c,...times).curve))){
+        for(const [side,frames] of times.entries()){
+          const handle=document.createElement('span');
+          handle.className='fade-handle';
+          handle.dataset.edge=side?'out':'in';
+          handle.style[side?'right':'left']=frames/c.frames*100+'%';
+          handle.title=side?'Drag for fade out':'Drag for fade in';
+          el.append(handle);
+        }
       }
       if(enabled($('#automation'))){
         const layer=document.createElement('div');
@@ -423,6 +465,9 @@ world.onpointerdown=e=>{
   selection(null);
   if(el){
     choose(Number(el.dataset.track),Number(el.dataset.clip));
+    if(enabled($('#razor'))){
+      pause();seek(snap(x/scale,e));cut(e.shiftKey);return;
+    }
     if(enabled($('#automation'))&&e.clientY>=el.getBoundingClientRect().top+21){
       const rect=el.querySelector('.gain-points').getBoundingClientRect();
       const clip=selected(),frame=clamp(Math.round((e.clientX-rect.left)*clip.frames/rect.width),0,clip.frames);
@@ -434,7 +479,9 @@ world.onpointerdown=e=>{
       }catch(error){status(error.message)}
       return;
     }
-    const edge=e.target.matches('em')?e.target.className:single()&&e.target===el?'range':'move';
+    let edge=e.target.dataset.edge??(e.target.matches('em')?e.target.className:single()&&e.target===el?'range':'move');
+    if(edge==='move'&&e.shiftKey)edge='slip';
+    if(edge==='end'&&e.shiftKey&&nativeEngine)edge='stretch';
     drag={el,edge,x:e.clientX,clip:selected(),active:false,origin:snap(x/scale,e)};
     if(edge==='range')pause();
     world.setPointerCapture(e.pointerId);
@@ -455,22 +502,64 @@ world.onpointermove=e=>{
   if(!drag.active){
     if(Math.abs(e.clientX-x)<3)return;
     drag.active=true;
-    pause();remember();el.classList.add('active');
+    pause();if(edge!=='stretch')remember();el.classList.add('active');
   }
-  const origin=clip.at+(edge==='end'?clip.frames:0);
+  if(edge==='in'||edge==='out'){
+    const times=fadeTimes(clip),i=edge==='out'?1:0;
+    const base=i?clip.at+clip.frames:clip.at;
+    const next=base+(i?-1:1)*times[i]+(e.clientX-x)/scale;
+    times[i]=clamp((snap(next,e)-base)*(i?-1:1),0,clip.frames-times[1-i]);
+    const c=fades(clip,...times);
+    current().clips[clipIndex]=c;paintFade(el,c);
+    el.querySelector('[data-edge="'+edge+'"]').style[i?'right':'left']=100*times[i]/clip.frames+'%';
+    status('Fade '+edge+' · '+time(times[i]));return;
+  }
+  if(edge==='slip'){
+    const c=slip(clip,Math.round((e.clientX-x)/scale),current().channels[0].length);
+    current().clips[clipIndex]=c;
+    status('Source offset · '+time(c.start));paint();return;
+  }
+  const origin=clip.at+(['end','stretch'].includes(edge)?clip.frames:0);
   const delta=snap(origin+(e.clientX-x)/scale,e)-origin;
-  const c=adjust(clip,edge,Math.min(delta,RATE*86400-clip.at-clip.frames));
+  if(edge==='stretch'){
+    drag.target=clamp(clip.frames+delta,Math.ceil(clip.frames/31),Math.min(20*clip.frames,RATE*86400-clip.at));
+    el.style.width=drag.target*scale+'px';status('Stretch to '+time(drag.target));return;
+  }
+  const c=adjust(clip,edge,edge==='move'?Math.min(delta,RATE*86400-clip.at-clip.frames):delta);
   current().clips[clipIndex]=c;
   el.style.left=c.at*scale+'px';el.style.width=c.frames*scale+'px';
   status((edge==='move'?'Start  '+time(c.at):'Length  '+time(c.frames)));
   paint();
 };
-world.onlostpointercapture=()=>{const changed=drag?.active;drag=null;if(changed)refresh()};
-function cut(){
+world.onlostpointercapture=e=>{
+  const d=drag;drag=null;
+  if(!d?.active)return;
+  refresh();
+  if(d.edge==='stretch'&&d.target)run(()=>stretchClip(d.target));
+};
+world.onpointercancel=()=>{if(drag)drag.target=null};
+function cut(all=false){
   if(!selected())return;
-  const parts=split(selected(),position);
-  if(parts.length!==2)return;
-  remember();current().clips.splice(clipIndex++,1,...parts);refresh();
+  const result=razor(tracks,position,trackIndex,clipIndex,all);
+  if(!result.count)return status('Place the playhead inside a clip to split it.');
+  remember();tracks=result.tracks;clipIndex=result.selected;refresh();
+}
+async function stretchClip(target){
+  const t=current(),c=selected();
+  if(!nativeEngine||!c)return;
+  pause();
+  if(!target){
+    const length=$('#stretch-length');
+    Object.assign(length,{min:Math.ceil(c.frames/31)/RATE,max:Math.min(c.frames*20/RATE,86400-c.at/RATE),value:c.frames/RATE});
+    if(await dialog('#stretch-dialog')!=='stretch')return;
+    target=Math.round(length.valueAsNumber*RATE);
+  }
+  if(target===c.frames)return;
+  status('Stretching audio…');
+  const out=await stretch(processing(t,c).effects,target);
+  const updated=replaceClip(t,clipIndex,out);
+  remember();tracks[trackIndex]=updated;refresh();
+  status('Stretched clip to '+time(target));
 }
 function remove(){
   if(!selected())return;
@@ -500,7 +589,21 @@ function edit(action){
   const target=clip?clip.at+(range?.start??0):0;
   const count=range?range.end-range.start:clip?.frames;
   switch(action){
+    case 'razor':{
+      const active=!enabled($('#razor'));
+      pressed($('#razor'),active);world.classList.toggle('razor',active);
+      if(active){pressed($('#automation'),false);world.classList.remove('automation');refresh()}
+      status(active?'Click to split · Shift-click for all tracks · Escape to finish':'Ready');
+      break;
+    }
+    case 'all-cut':cut(true);break;
+    case 'stretch':run(()=>stretchClip());break;
+    case 'crossfade':{
+      const clips=crossfade(t.clips,clipIndex);
+      remember();t.clips=clips;refresh();status('Equal-power crossfade applied');break;
+    }
     case 'automation':{
+      pressed($('#razor'),false);world.classList.remove('razor');
       const b=$('#automation'),on=!enabled(b);
       pressed(b,on);world.classList.toggle('automation',on);
       refresh();status(on?'Envelope · click to set level · Shift-click to remove · V to finish':'Ready');
@@ -568,10 +671,11 @@ async function ask(question,reason,action){
 }
 const discard=()=>!dirty()||ask('Discard unsaved edits?','Save the session first to keep your edits.','Discard');
 function resetView(){
-  world.classList.remove('single','automation');pressed($('#automation'),false);
+  pressed($('#razor'),false);world.classList.remove('razor','single','automation');pressed($('#automation'),false);
   pressed($('#wave'),false);pressed($('#multi'),true);selection(null);
 }
-function replace(newTracks,name,newMarkers=[],grid=defaultGrid()){
+function replace(newTracks,name,newMarkers=[],grid=defaultGrid(),master=[]){
+  masterRack=master;
   projectGrid=grid;clearAudio();
   resetView();
   pause();mixer.reset();tracks=newTracks;markers=newMarkers;trackIndex=clipIndex=position=0;
@@ -606,7 +710,7 @@ async function openFiles(files){
   if(files.some(f=>/\.asdp$/i.test(f.name))){
     if(files.length!==1)throw Error('Open one project at a time');
     const content=unpackSession(await files[0].arrayBuffer());
-    if(await discard())replace(content.tracks,files[0].name,content.markers,content.grid);
+    if(await discard())replace(content.tracks,files[0].name,content.markers,content.grid,content.master);
     return;
   }
   if(files.some(f=>/\.aup[34]$/i.test(f.name))){
@@ -662,22 +766,27 @@ async function write(bytes,extension){
 }
 async function save(){
   status('Saving project…');
-  if(!await write(pack(tracks,markers,projectGrid),'asdp'))return status('Save cancelled');
+  if(!await write(pack(tracks,markers,projectGrid,masterRack),'asdp'))return status('Save cancelled');
   saved=revision;buttons();status(window.__TAURI__?'Project saved':'Project download requested');
 }
 const format=$('#format');
 const exportNote=$('#export-note').textContent;
 format.onchange=()=>{
-  $('#depth').hidden=format.value!=='wav';
+  $('#sample-rate').hidden=$('#depth').hidden=format.value!=='wav';
+  $('#extent').hidden=format.value==='aup3';
   $('#export-note').textContent=format.value==='aup3'?'Keeps markers, mixer settings and non-overlapping cuts. EQ and fades are rendered. Overlapping clips or audible effect tails may be combined. Save an .asdp session for the original edits.':exportNote;
 };
 async function mixdown(){
   format.onchange();
-  $('#summary').textContent=time(end())+'   ·   48 kHz   ·   Stereo';
+  $('#render-range').querySelector('[value=time]').disabled=!range;
+  $('#render-range').value=range?'time':'session';
+  $('#summary').textContent='Session · '+time(end())+'   ·   Stereo';
   if(await dialog('#render')!=='export')return;
   pause();status('Rendering audio…');
   const ext=format.value;
   if(ext==='aup3'){
+    if(masterRack.some(s=>!s.bypass)&&!await ask('Export without master effects?',
+      'Track effects will be rendered. The shared master rack stays in your Studio session. Export a WAV for the full sound.','Export tracks'))return;
     const sources=[],meta=[];
     for(const track of tracks){
       // Keep mono tracks mono and leave the mixer settings editable.
@@ -694,7 +803,11 @@ async function mixdown(){
     return status(await write(files[0],ext)?'Exported Audacity project':'Export cancelled');
   }
   const bits=ext==='wav' && $('#bits').value!=='float'?Number($('#bits').value):'float';
-  let {bytes,peak}=await render(tracks,bits);
+  const choice=$('#render-range').value;
+  const rate=ext==='wav'?Number($('#export-rate').value):RATE;
+  const limits=choice==='time'&&range?{frame:selected().at+range.start,until:selected().at+range.end}:{};
+  const sources=choice==='track'?[{...current(),mute:false,solo:false}]:tracks;
+  let {bytes,peak}=await render(sources,bits,{master:masterRack,rate,...limits});
   if(peak>1 && !(ext==='wav'&&bits==='float') && !await ask('The mix will clip','The peak is '+dbText(20*Math.log10(peak))+' above full scale. Lower the track levels to avoid distortion.','Export anyway'))
     return status('Export cancelled');
   if(ext!=='wav')bytes=(await job({op:'convert',format:ext.toUpperCase()},[bytes])).files[0];
@@ -705,7 +818,7 @@ async function mixdown(){
 async function nativeRecord(){
   pause();selection(null);
   const start=position;
-  const stream=await nativePlay(options.overdub?tracks:[],start,end(),options,true,()=>false,()=>finish());
+  const stream=await nativePlay(options.overdub?tracks:[],start,end(),options,true,()=>false,()=>finish(),masterRack);
   const rec=recording={state:'recording',async stop(){
     if(rec.state!=='recording')return;
     rec.state='stopping';
@@ -858,7 +971,7 @@ $('#services').onclick=()=>run(async()=>{
 $('#inspect').onclick=()=>{inspector.hidden=!inspector.hidden;inspect()};
 $('#undo').onclick=()=>history(past,future);
 $('#redo').onclick=()=>history(future,past);
-$('#split').onclick=cut;$('#remove').onclick=remove;
+$('#split').onclick=()=>cut();$('#remove').onclick=remove;
 $('#zoom').oninput=e=>zoom(e.target.value);
 $('#plus').onclick=()=>zoom(Number($('#zoom').value)+8);
 $('#minus').onclick=()=>zoom(Number($('#zoom').value)-8);
@@ -868,10 +981,37 @@ view.onscroll=()=>{
   if(!queued)requestAnimationFrame(()=>{queued=false;paint()});
   queued=true;
 };
+workspace({
+  layout,report:status,
+  getView:()=>({wave:single(),inspector:!inspector.hidden,
+    panel:enabled($('#mixer'))?'mixer':enabled($('#analyzer'))?'analyzer':null,
+    vertical:$('#vertical').value,fft:enabled($('#fft'))}),
+  setView:p=>{
+    showWave(!!p.wave);
+    if(inspector.hidden===!!p.inspector)$('#inspect').click();
+    for(const id of ['mixer','analyzer'])if(enabled($('#'+id))!==(p.panel===id))$('#'+id).click();
+    if(enabled($('#fft'))!==!!p.fft)$('#fft').click();
+    $('#vertical').value=p.vertical??'auto';
+  }
+});
 new ResizeObserver(layout).observe(view);
 document.onkeydown=e=>{
   if(drag||busy||$('dialog[open]')||e.target.matches('input[type=text],input[type=number],select,textarea'))return;
   const key=e.key.toLowerCase();
+  if(!recording&&tracks.length&&e.altKey&&!e.ctrlKey&&!e.metaKey&&key.startsWith('arrow')){
+    e.preventDefault();
+    const changeTrack=key==='arrowup'||key==='arrowdown';
+    const dir=key==='arrowup'||key==='arrowleft'?-1:1;
+    const i=changeTrack?clamp(trackIndex+dir,0,tracks.length-1):trackIndex;
+    const clips=tracks[i].clips;
+    const ordered=clips.slice().sort((a,b)=>a.at-b.at);
+    const c=changeTrack?ordered.find(c=>c.at<=position&&position<c.at+c.frames)??ordered[0]:
+      ordered[clamp(ordered.indexOf(selected())+dir,0,ordered.length-1)];
+    pause();choose(i,clips.indexOf(c));layout();
+    if(!changeTrack){seek(c.at);view.scrollLeft=Math.max(0,c.at*scale-width()/5)}
+    if(!single())view.scrollTop=Math.max(0,rows.children[i].offsetTop-36);
+    return;
+  }
   if(key==='escape'&&$('#edit-menu').open){$('#edit-menu').open=false;return}
   if((e.metaKey||e.ctrlKey)&&!e.altKey&&!e.shiftKey){
     const operation={x:'cut',c:'copy',v:'paste',d:'duplicate',a:'all',e:'zoom'}[key];
@@ -880,6 +1020,8 @@ document.onkeydown=e=>{
     }
   }
   if(!e.metaKey&&!e.ctrlKey&&!e.altKey){
+    if((key==='r'||(key==='escape'&&enabled($('#razor'))))&&!e.repeat){doEdit('razor');return}
+    if(key==='s'&&e.shiftKey&&!e.repeat){e.preventDefault();doEdit('all-cut');return}
     if((key==='v'||(key==='escape'&&enabled($('#automation'))))&&!e.repeat){doEdit('automation');return}
     if(key==='w'&&!e.repeat){showWave(!single());return}
     if(key==='escape'&&range){pause();selection(null);transport();return}
@@ -918,9 +1060,9 @@ if(window.__TAURI__){
 refresh();
 
 function state(){
-  return {title,markers,rate:RATE,seconds:end()/RATE,position:position/RATE,playing:!!playback,audio:playback?.native?'native':playback?'web':'idle',grid:projectGrid,
+  return {title,markers,rate:RATE,seconds:end()/RATE,position:position/RATE,playing:!!playback,audio:playback?.native?'native':playback?'web':'idle',grid:projectGrid,masterRack,
     tracks:tracks.map(({channels,clips,...t},i)=>({...t,track:i+1,channels:channels.length,
-      clips:clips.map((c,j)=>({clip:j+1,at:c.at/RATE,length:c.frames/RATE,...(c.curve?{gainEnvelope:c.curve}:{})}))}))};
+      clips:clips.map((c,j)=>({clip:j+1,at:c.at/RATE,sourceOffset:c.start/RATE,length:c.frames/RATE,...(c.curve?{gainEnvelope:c.curve}:{})}))}))};
 }
 
 async function operate(name,args){
@@ -952,6 +1094,40 @@ async function operate(name,args){
       else if(args.action==='stop')$('#stop').click();
       else {selection(null);seek(args.seconds*RATE)}
       break;
+    case 'studio_grid':
+      remember();projectGrid={mode:'musical',triplet:false,...args};buttons();paint();break;
+    case 'studio_split_all':{
+      const frame=Math.round(args.seconds*RATE);
+      const result=razor(tracks,frame,trackIndex,clipIndex,true);
+      if(!result.count)throw Error('Choose a time inside a clip.');
+      pause();remember();position=frame;tracks=result.tracks;clipIndex=result.selected;refresh();break;
+    }
+    case 'studio_slip':
+    case 'studio_crossfade':{
+      const j=args.clip-1,c=track.clips[j];
+      if(!c)throw Error('Clip does not exist');
+      const start=Math.round((args.seconds??0)*RATE);
+      if(start+c.frames>track.channels[0].length)throw Error('Source audio is too short.');
+      const clips=name==='studio_slip'?track.clips.map((e,k)=>k===j?{...c,start}:e):crossfade(track.clips,j);
+      remember();track.clips=clips;trackIndex=index;clipIndex=j;refresh();break;
+    }
+    case 'studio_rack':{
+      if(!tracks.length)throw Error('Open audio first');
+      const {track:_,action,slot:which,...params}=args;
+      const rack=track?[...(track.rack??[])]:[...masterRack];
+      if(action==='add'){
+        if(!params.type||which!==undefined)throw Error('Choose an effect type. New effects are added at the end.');
+        rack.push({...slot(params.type),...params});
+      }else{
+        if(!rack[which-1])throw Error('Choose an existing slot.');
+        if(action==='remove')rack.splice(which-1,1);
+        else rack[which-1]={...(params.type?slot(params.type):rack[which-1]),...params};
+      }
+      if(!validRack(rack))throw Error('Choose valid filter settings and at most 16 effects.');
+      remember();
+      if(track)track.rack=rack;else masterRack=rack;
+      refresh();break;
+    }
     case 'studio_split':{
       const c=track.clips[args.clip-1],frame=Math.round(args.seconds*RATE);
       if(!c||split(c,frame).length!==2)throw Error('Choose a time inside the clip');
@@ -999,6 +1175,7 @@ async function operate(name,args){
     case 'studio_parameters':
     case 'studio_process':
     case 'studio_loudness':
+    case 'studio_stretch':
     case 'studio_spectral':{
       if(!nativeEngine)throw Error('This build does not have the Audacity engine');
       const j=args.clip-1,c=track?.clips[j];
@@ -1013,7 +1190,8 @@ async function operate(name,args){
         if(name==='studio_loudness')return await effects.loudness();
         pause();
         let changed;
-        if(name==='studio_spectral'){
+        if(name==='studio_stretch')changed=await stretch(effects,Math.round(args.seconds*RATE));
+        else if(name==='studio_spectral'){
           const start=Math.round(args.start*RATE),end=Math.round(args.end*RATE);
           if(!(start<end && end<=c.frames && args.high>args.low))throw Error('Choose a band inside this clip');
           changed=await spectrum.apply({...args,start,end,gain:args.gain??-96});

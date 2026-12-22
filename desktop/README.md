@@ -1,4 +1,4 @@
-# Audacity Studio Desktop Preview
+# Audacity Studio Desktop Preview 0.3.0
 
 The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
@@ -21,13 +21,29 @@ The **Edit** menu supports cut, copy, paste, duplicate and zoom to selection. In
 
 Use **Mixer** (Ctrl/⌘ 3) to balance tracks and **Meters & Scope** (Ctrl/⌘ 4) to see peak level, stereo waveforms, RMS and phase correlation. Choose a clip, then open its **FX** inspector and enter fade durations in seconds. A gold line shows the fade. For custom volume automation, press V and click on the waveform to set points. Shift-click a point to remove it and press V again to return to editing. A cut through a fade preserves its level at the split. Press M to mark the cursor or the selected range. Use **Markers** to jump to a section, rename it or delete it.
 
-Drop a set of WAV stems together to open each on a separate track, aligned at zero. **Record** captures a new take starting at the cursor when the system webview supports microphone access. Stop to add it. **Save** writes a self-contained `.asdp` project with the source samples, mix and edit decisions. Open it with **Import**. **Export** renders the audible mix as stereo WAV at 48 kHz in 16-bit, 24-bit or floating point. Solo and mute affect export.
+### Edit, arrange and mix
+
+- Open the **Audacity Studio ▾** menu after loading audio. Pick Multitrack, Mixing, Waveform or Analysis, resize the mixer and inspector by dragging their dividers, and save the layout by name. Double-click a divider to reset it. Alt + Up/Down selects a track. Alt + Left/Right moves between clips.
+- Click the interval beside **Snap** to choose a time interval or musical grid with BPM, time signature and note division. G toggles snapping. Hold Alt during a drag for free positioning.
+- Press **R** for the razor and click a clip to split it. Shift-click cuts every track at that point. **Shift + S** splits all tracks at the playhead. Escape exits the razor. Shift-drag a trimmed clip to slip the audio underneath it.
+- Drag a gold corner handle to fade. Hand-drawn envelopes stay editable with **V**. Overlap two clips on one track, then choose **Edit → Crossfade overlap** for an equal-power transition. For pitch-preserving time stretch, Shift-drag the right trim edge or choose **Edit → Stretch clip**. Stretch renders the clip with the Audacity Change Tempo effect and leaves neighboring clips in place.
+- Choose **FX → Realtime FX** or **Mixer → Master FX**. Each track and the master bus can hold 16 built-in filters, including parametric EQ, trim, high-pass, low-pass and notch. Change their order, bypass individual slots and listen. Rack changes are undoable. **Meters & Scope → Spectrum** shows a live FFT.
+
+### Record and export
+
+Drop WAV stems together to open each on a separate track at zero. Click **Audio · 48 kHz** in the footer to choose an output, input, buffer size and mono or stereo capture. Native mode uses 48 kHz devices and the first one or two input channels. Start with Auto for the buffer size. If the selected hardware cannot open, check its sample rate or switch to Compatibility.
+
+Set the cursor, then click **Record** to overdub while listening to the existing tracks. Stop adds a separate track. Use headphones. Input monitoring is off on launch and can be enabled for the current session. Driver timestamps align the take with playback. If your interface records late, use a positive correction in milliseconds to move takes earlier. A negative correction moves them later. Compatibility mode uses the system webview and pauses playback while recording.
+
+**Save** writes a self-contained `.asdp` session with source samples, edits, grid and racks. Reopen it with **Import**. **Export** offers the full mix, the selected time across audible tracks, or the current track alone. WAV supports 16-bit, 24-bit and 32-bit float at 44.1, 48, 88.2 or 96 kHz. Rate conversion happens after the 48 kHz mix.
 
 ### Work with the Audacity engine
 
-Select a clip and open **Effects** (E) to measure loudness, preview a processor or apply it. In **Spectrum** (B), drag across time and frequency, then apply spectral delete or band EQ. Undo restores the original samples. The engine runs in a separate process for each operation. The live mixer, playback, mic capture and initial mixdown use the system webview and Web Audio.
+Select a clip and open **Effects** (E) to measure loudness, preview a processor or apply it. In **Spectrum** (B), drag across time and frequency, then apply spectral delete or band EQ. Undo restores the original samples. The engine runs in a separate process for each operation. Native live playback and input use the Rust mixer and CPAL. Web Audio handles offline mixdown and compatibility playback.
 
-**Import** can read Audacity projects as separate rendered tracks. For interchange, choose **Export → Audacity project** to write an .aup3 file. Markers, mixer settings and compatible cuts and gaps carry over. The editor renders EQ and clip fades into the audio. For overlapping clips or audible effect tails in gaps, it keeps a continuous track to preserve the sound. Keep the original .asdp file to retain source samples and editable fades. The native engine also supplies FLAC, MP3 and Ogg export.
+For broadband noise, open **Spectrum**, highlight a noise-only time range and choose **Capture noise print**. Select the portion to clean, adjust strength and preview it. Apply to the time range or whole clip, then use Undo to compare. Noise reduction analyzes all frequencies in the selected time interval.
+
+**Import** can read Audacity projects as separate rendered tracks. For interchange, choose **Export → Audacity project** to write an .aup3 file. Markers, mixer settings and compatible cuts and gaps carry over. The editor renders track effects and clip fades into the audio. A shared master rack cannot be split across independent tracks. Studio asks before exporting an Audacity project without those master effects. For overlapping clips or audible effect tails in gaps, it keeps a continuous track to preserve the sound. Keep the original .asdp file to retain source samples and editable fades. The native engine also supplies FLAC, MP3 and Ogg export.
 
 ### Create and import audio
 
@@ -37,9 +53,11 @@ With Suno, open **Create a song** and describe an idea, supply lyrics or choose 
 
 With ElevenLabs, use **Create voiceover**. If the workspace exposes the lookup tools, **Choose voice** lets you select a speaker by name and **Use recommended model** fills in the model for the current task. Other services can return playable audio files or inline audio.
 
+Scenario tools can offer named team, project, model and workflow choices. Compatible fal tools can offer model search. A provider's reusable prompts, readable resources and common resource templates appear alongside its tools when advertised. Use **Use in…** on a result to prefill text or an HTTPS audio link on another connected service. Review the new form and choose Run to send it.
+
 ### Preview limits
 
-Use small and medium sessions. This editor holds audio in memory and renders at 48 kHz. Capture depends on webview microphone support and pauses playback. The desktop edition does not preserve arbitrary Audacity project structure, plug-in windows or Mac Audio Units. A service that requires a proprietary login, a local command or custom media delivery may need additional integration. Provider tests use simulated replies and do not certify live account access.
+Use small and medium sessions. Recording streams through a temporary file, but completed takes and project audio are still held in memory. The native mixer works at 48 kHz. Changes to the rack or timeline can briefly interrupt playback. The desktop edition does not preserve arbitrary Audacity project structure, plug-in windows or Mac Audio Units. A service that requires a proprietary login, a local command or custom media delivery may need additional integration. Provider tests use simulated replies and do not certify live account access.
 
 ## Software updates
 
@@ -60,7 +78,7 @@ Configure a local stdio MCP server in your assistant. Use the installed executab
 }
 ```
 
-On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split, move, duplicate and trim clips, set fades, add markers, rename tracks and undo or redo edits. When the engine is present it can also list processors and controls, measure loudness and apply effects or spectral edits. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
+On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split, move, duplicate and trim clips, set fades, add markers, rename tracks and undo or redo edits. The Windows and Linux builds expose 26 tools, including musical grid settings, splitting all tracks, slip, crossfade, rack editing, pitch-preserving stretch, loudness analysis and spectral edits. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
 
 ## Build and test
 
@@ -72,7 +90,7 @@ npm test
 npm run tauri -- dev
 ```
 
-For a native build, initialize the repository submodules and use the Qt, compiler and OS dependencies in the [engine workflow](../.github/workflows/studio-engine.yml). Set QT_ROOT_DIR to the Qt kit directory and make Qt available to CMake. From the repository root on Linux or in an MSVC developer shell on Windows, run
+On Linux, include the ALSA development headers (`libasound2-dev` on Ubuntu). For a native build, initialize the repository submodules and use the Qt, compiler and OS dependencies in the [engine workflow](../.github/workflows/studio-engine.yml). Set QT_ROOT_DIR to the Qt kit directory and make Qt available to CMake. From the repository root on Linux or in an MSVC developer shell on Windows, run
 
 ```sh
 cmake -S swiftui/engine -B build-engine -G Ninja -DCMAKE_BUILD_TYPE=Release

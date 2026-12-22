@@ -234,6 +234,59 @@ dialog.spx .spx-spacer {
   flex: 1;
 }
 
+dialog.spx .spx-noise {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid #373a41;
+  border-radius: 9px;
+  padding: 10px 12px;
+  margin: 0;
+}
+
+dialog.spx .spx-noise legend {
+  color: #afb3bd;
+  font-size: 11px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  padding: 0 6px;
+}
+
+dialog.spx .spx-ns {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: #d2d4db;
+}
+
+dialog.spx .spx-nstr {
+  flex: 1;
+  accent-color: #62b1fd;
+  cursor: pointer;
+}
+
+dialog.spx .spx-nval {
+  font: 12px ui-monospace, monospace;
+  min-width: 40px;
+  text-align: right;
+}
+
+dialog.spx .spx-nrow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+dialog.spx .spx-nnote {
+  margin: 0;
+  color: #b2b6bf;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media (max-width: 640px) {
   dialog.spx .spx-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));

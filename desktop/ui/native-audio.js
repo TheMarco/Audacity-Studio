@@ -1,3 +1,4 @@
+import {coefficients} from './rack.js';
 // Serialize transport changes, including rapid seeks. Cache immutable channel
 // arrays by identity, so a new play position only sends the new clip schedule.
 const invoke=(name,args)=>window.__TAURI__.core.invoke(name,args);
@@ -28,7 +29,7 @@ export function readTake(buffer,at){
   }
   return {channels:pcm,at:at+delay,interrupted:!!bytes.getUint32(8,true)};
 }
-export function nativePlay(tracks,frame,until,options,record,cancelled,failed){
+export function nativePlay(tracks,frame,until,options,record,cancelled,failed,master=[]){
   return serialize(async()=>{
     if(cancelled())return null;
     await retain(tracks.flatMap(t=>t.channels));
@@ -43,7 +44,7 @@ export function nativePlay(tracks,frame,until,options,record,cancelled,failed){
       ids.set(ch,id);
     }
     if(cancelled())return null;
-    const plan={frame,until,options,record,tracks:tracks.map(t=>({...t,channels:t.channels.map(ch=>ids.get(ch))}))};
+    const plan={frame,until,options,record,master:coefficients(master),tracks:tracks.map(t=>({...t,rack:coefficients(t.rack),channels:t.channels.map(ch=>ids.get(ch))}))};
     await invoke('audio_start',{plan});
     if(cancelled()){await invoke('audio_stop');return null}
     const stereo=[new Float32Array(1024),new Float32Array(1024)];

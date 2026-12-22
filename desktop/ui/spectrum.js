@@ -6,6 +6,8 @@
 // spectrogram data is the TOP row (highest frequency); the center frequency of
 // row r is unitToLogFreq(1 - (r + 0.5) / rows, fMin, fMax).
 
+import { captureNoisePrint, spectralDenoiseAsync } from "./noise.js";
+
 export const SPECTRUM = {
   NFFT: 2048,
   DETECT_NFFT: 4096,
@@ -19,58 +21,8 @@ export const SPECTRUM = {
 export const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 export const clampInt = (x, lo, hi) => Math.round(clamp(x, lo, hi));
 
-const hannCache = new Map();
-export function hann(n) {
-  if (!Number.isInteger(n) || n < 16 || (n & (n - 1)) !== 0) {
-    throw new RangeError("hann size must be a power of two >= 16");
-  }
-  let w = hannCache.get(n);
-  if (!w) {
-    w = new Float64Array(n);
-    for (let i = 0; i < n; i++) w[i] = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (n - 1)));
-    hannCache.set(n, w);
-  }
-  return w;
-}
-
-// In-place radix-2 FFT on parallel real/imag arrays (length must be power of two).
-export function fftInPlace(re, im) {
-  const n = re.length;
-  if (n !== im.length || n < 16 || (n & (n - 1)) !== 0) {
-    throw new RangeError("FFT length must be a power of two >= 16");
-  }
-  for (let i = 1, j = 0; i < n; i++) {
-    let bit = n >> 1;
-    for (; j & bit; bit >>= 1) j ^= bit;
-    j ^= bit;
-    if (i < j) {
-      const tr = re[i]; re[i] = re[j]; re[j] = tr;
-      const ti = im[i]; im[i] = im[j]; im[j] = ti;
-    }
-  }
-  for (let len = 2; len <= n; len <<= 1) {
-    const ang = (-2 * Math.PI) / len;
-    const wr = Math.cos(ang);
-    const wi = Math.sin(ang);
-    for (let i = 0; i < n; i += len) {
-      let cwr = 1;
-      let cwi = 0;
-      for (let j = 0; j < len / 2; j++) {
-        const a = i + j;
-        const b = a + len / 2;
-        const vr = re[b] * cwr - im[b] * cwi;
-        const vi = re[b] * cwi + im[b] * cwr;
-        re[b] = re[a] - vr;
-        im[b] = im[a] - vi;
-        re[a] += vr;
-        im[a] += vi;
-        const nwr = cwr * wr - cwi * wi;
-        cwi = cwr * wi + cwi * wr;
-        cwr = nwr;
-      }
-    }
-  }
-}
+import { fftInPlace, hann } from './fft.js';
+export { fftInPlace, hann };
 
 // Hann-windowed magnitude spectrum in dBFS (full-scale sine of amplitude 1
 // peaks near -6 dB because the Hann window halves coherent gain).
@@ -421,6 +373,8 @@ export async function editSpectrum(args) {
     let actx = null;
     let srcNode = null;
     let zoomed = false;
+    let noisePrint = null;
+    let noiseStrength = 0.6;
 
     const dialog = doc.createElement("dialog");
     dialog.className = "spx";
@@ -455,6 +409,17 @@ export async function editSpectrum(args) {
           <input class="spx-slider" type="range" min="-24" max="24" step="0.5" value="-12" aria-label="Band gain in decibels">
           <button type="button" class="spx-delete" aria-pressed="false" title="Remove this frequency range">Spectral Delete</button>
         </div>
+        <fieldset class="spx-noise">
+          <legend>Noise reduction</legend>
+          <label class="spx-ns">Strength <input class="spx-nstr" type="range" min="0" max="100" step="1" value="60"><span class="spx-nval">60%</span></label>
+          <div class="spx-nrow">
+            <button type="button" class="spx-ncap">Capture noise print</button>
+            <button type="button" class="spx-nprev">Preview denoise</button>
+            <button type="button" class="spx-nden">Denoise time range</button>
+            <button type="button" class="spx-nall">Denoise whole clip</button>
+          </div>
+          <p class="spx-nnote" aria-live="polite">Select a time range with only background noise. Capture uses all frequencies.</p>
+        </fieldset>
         <div class="spx-tools">
           <button type="button" class="spx-reset">Reset</button>
           <button type="button" class="spx-zoom">Zoom selection</button>
@@ -481,6 +446,13 @@ export async function editSpectrum(args) {
     const slider = $(".spx-slider");
     const deleteBtn = $(".spx-delete");
     const zoomBtn = $(".spx-zoom");
+    const ncapBtn = $(".spx-ncap");
+    const nprevBtn = $(".spx-nprev");
+    const ndenBtn = $(".spx-nden");
+    const nallBtn = $(".spx-nall");
+    const nstrInput = $(".spx-nstr");
+    const nstrVal = $(".spx-nval");
+    const nnoteEl = $(".spx-nnote");
 
     $(".spx-sub").textContent = `${meta.name} · ${channels.length === 2 ? "stereo" : "mono"} · ${formatClock(frames / rate)} · ${rate} Hz`;
     Object.assign(fields.start, { max: frames / rate });
@@ -518,6 +490,21 @@ export async function editSpectrum(args) {
       canvas.setAttribute("aria-label", sel
         ? `Spectrogram. Selected ${noteEl.textContent}.`
         : "Spectrogram. Drag to select time and frequency.");
+      syncNoise();
+    }
+
+    function syncNoise() {
+      ncapBtn.disabled = !sel || busy;
+      const ready = !!noisePrint && !busy;
+      nprevBtn.disabled = !ready;
+      ndenBtn.disabled = !ready || !sel;
+      nallBtn.disabled = !ready;
+      nstrInput.disabled = busy;
+      nstrVal.textContent = `${Math.round(noiseStrength * 100)}%`;
+      if (doc.activeElement !== nstrInput) nstrInput.value = String(Math.round(noiseStrength * 100));
+      nnoteEl.textContent = noisePrint
+        ? `Noise print ${((noisePrint.end - noisePrint.start) / rate).toFixed(3)} s · strength ${Math.round(noiseStrength * 100)}%`
+        : "Select a time range with only background noise. Capture uses all frequencies.";
     }
 
     function plotBox() {
@@ -775,6 +762,85 @@ export async function editSpectrum(args) {
       fail(null);
       syncFields();
       renderSpectrogram();
+    });
+
+    // --- Noise-print denoise -----------------------------------------------
+    nstrInput.addEventListener("input", () => {
+      let v = Number(nstrInput.value) / 100;
+      noiseStrength = Number.isFinite(v) ? clamp(v, 0, 1) : 0.6;
+      syncNoise();
+    });
+    ncapBtn.addEventListener("click", () => {
+      if (busy || !sel) return;
+      try {
+        fail(null);
+        noisePrint = captureNoisePrint(channels, { start: sel.start, end: sel.end, rate });
+        status(`Noise print captured from ${((sel.end - sel.start) / rate).toFixed(3)} s of audio.`);
+      } catch (err) {
+        fail(err?.message ?? String(err));
+        status("Noise print capture failed.");
+      }
+      syncFields();
+    });
+    async function runDenoise(from, to, mode) {
+      if (busy || !noisePrint) return;
+      stopPreview();
+      busy = true;
+      syncFields();
+      fail(null);
+      status(mode === "play" ? "Rendering denoise preview…" : "Denoising…");
+      progressEl.hidden = false;
+      progressEl.value = 0;
+      progressEl.setAttribute("value", "0");
+      try {
+        const out = await spectralDenoiseAsync(channels, {
+          start: from,
+          end: to,
+          print: noisePrint,
+          strength: noiseStrength,
+          onProgress: (f) => {
+            progressEl.value = f * 100;
+            status(`Denoising… ${Math.round(f * 100)}%`);
+          },
+        });
+        const problem = validateApplyResult(out, channels);
+        if (problem) throw new Error(`Denoise returned an unusable result (${problem}). Nothing was changed.`);
+        if (checksumSamples(channels) !== before) {
+          throw new Error("The original clip was modified while denoising. Nothing was returned — try again.");
+        }
+        if (mode === "play") {
+          playSlice(await ensureAudio(), out, from, to);
+          status("Playing denoised audio. Press Stop to end early.");
+        } else {
+          finish(out);
+        }
+      } catch (err) {
+        fail(err?.message ?? String(err));
+        status("Denoise failed — fix the error and try again.");
+      } finally {
+        if (!settled) {
+          busy = false;
+          progressEl.hidden = true;
+          progressEl.removeAttribute("value");
+          syncFields();
+        }
+      }
+    }
+    nprevBtn.addEventListener("click", () => {
+      if (busy || !noisePrint) return;
+      runDenoise(sel ? sel.start : 0, sel ? sel.end : frames, "play");
+    });
+    ndenBtn.addEventListener("click", () => {
+      if (busy || !noisePrint) return;
+      if (!sel) {
+        fail("Drag a rectangle first, or use Denoise whole clip.");
+        return;
+      }
+      runDenoise(sel.start, sel.end, "apply");
+    });
+    nallBtn.addEventListener("click", () => {
+      if (busy || !noisePrint) return;
+      runDenoise(0, frames, "apply");
     });
 
     // --- Preview (original vs processed) ------------------------------------

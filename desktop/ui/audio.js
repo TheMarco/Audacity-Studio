@@ -1,3 +1,4 @@
+import {connectRack} from './rack.js';
 import {automate} from './envelope.js';
 import {RATE, db, schedule, duration} from './session.js';
 import {decodeWav, encodeWav} from './wav.js';
@@ -35,14 +36,16 @@ function bufferFor(ctx,channels) {
 }
 
 // The live and offline render paths deliberately share one graph.
-export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infinity) {
+export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infinity,master=[]) {
   const bus=ctx.createGain();
   const sources=[];
-  bus.connect(ctx.destination);
+  const output=ctx.createGain();
+  connectRack(ctx,bus,master,output);
+  output.connect(ctx.destination);
   const meters=[];
   if(monitor){
     const splitter=ctx.createChannelSplitter(2);
-    bus.connect(splitter);
+    output.connect(splitter);
     for(let i=0;i<2;i++){
       const meter=ctx.createAnalyser();
       meter.fftSize=1024;
@@ -55,7 +58,7 @@ export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infin
     low.type='lowshelf'; low.frequency.value=160; low.gain.value=t.low;
     high.type='highshelf'; high.frequency.value=4500; high.gain.value=t.high;
     const gain=ctx.createGain(),pan=ctx.createStereoPanner();
-    low.connect(high).connect(gain);
+    low.connect(high);connectRack(ctx,high,t.rack,gain);
     if(bypassPan)gain.connect(bus);else gain.connect(pan).connect(bus);
     gain.gain.value=db(t.gain);
     pan.pan.value=t.pan;
@@ -92,19 +95,25 @@ export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infin
   for(const [param,cue] of ramps)automate(param,cue.curve,start+cue.delay/RATE,cue.frames/RATE);
   cues.forEach(({delay,offset,frames},i)=>sources[i].start(start+delay/RATE,offset/RATE,Math.min(frames,until-frame-delay)/RATE));
   return {meters,ctx,start,frame,strips,
-    stop(){for(const src of sources){src.stop();src.disconnect()} bus.disconnect()},
+    stop(){for(const src of sources){src.stop();src.disconnect()} bus.disconnect();output.disconnect()},
     update(i,k,value){strips[i][k].setTargetAtTime(k==='gain'?db(value):value,ctx.currentTime,.012)}
   };
 }
 
-export async function render(tracks,bits) {
-  const length=duration(tracks);
-  if(!length || !schedule(tracks,0).length) throw Error('Choose an audible track to export');
+export async function render(tracks,bits,{master=[],rate=RATE,frame=0,until=duration(tracks)}={}) {
+  const length=until-frame;
+  if(length<=0 || !schedule(tracks,frame).some(c=>c.delay<length)) throw Error('Choose an audible track to export');
   const ctx=new OfflineAudioContext(2,length,RATE);
-  graph(ctx,tracks,0);
-  const b=await ctx.startRendering();
+  graph(ctx,tracks,frame,false,false,until,master);
+  let b=await ctx.startRendering();
+  if(rate!==RATE){
+    const resample=new OfflineAudioContext(2,Math.max(1,Math.round(length*rate/RATE)),rate);
+    const src=resample.createBufferSource();
+    src.buffer=b;src.connect(resample.destination);src.start();
+    b=await resample.startRendering();
+  }
   const channels=[b.getChannelData(0),b.getChannelData(1)];
   let peak=0;
   for(const c of channels) for(let i=0;i<c.length;i++) peak=Math.max(peak,Math.abs(c[i]));
-  return {bytes:encodeWav(channels,RATE,bits),peak};
+  return {bytes:encodeWav(channels,rate,bits),peak};
 }

@@ -33,6 +33,8 @@ pub struct Plan {
     until: u64,
     tracks: Vec<Strip>,
     #[serde(default)]
+    master: Vec<[f64; 5]>,
+    #[serde(default)]
     options: Options,
     #[serde(default)]
     record: bool,

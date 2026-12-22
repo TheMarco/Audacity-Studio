@@ -1,3 +1,4 @@
+import {catalog as toolCatalog,groupFor,readItem} from './library.js';
 import {openProviders} from './providers.js';
 import {clearSplits} from './suno.js';
 import {audio} from './audio.js';
@@ -30,8 +31,8 @@ async function chooser(){
     pending=true;output.textContent=method==='connect'?'Complete sign-in in your browser…':'Loading tools…';
     try{
       if(!sessions.has(id)){
-        const tools=await request(id,method);
-        sessions.set(id,{id,name,tools,recent:[]});
+        const reply=await request(id,method);
+        sessions.set(id,{id,name,tools:toolCatalog(reply),warnings:reply.warnings,recent:[],context:{}});
       }
       selected=id;
       if(d.open)d.close();
@@ -84,8 +85,15 @@ export async function services({openAudio,append,approve}){
   const stop=()=>{epoch++;source?.stop();source?.disconnect();source=null};
   try{
     await openProviders({
-      servers:[sessions.get(id)],list:async id=>sessions.get(id).tools,approve,
-      call:(id,name,args)=>request(id,'tools/call',{name,arguments:args}),
+      // All connected sessions so results can hand off to another service.
+      // Disconnect deletes the session (tools + recent results) below.
+      servers:[sessions.get(id),...[...sessions.values()].filter(s=>s.id!==id)],
+      list:async id=>sessions.get(id).tools,approve,
+      call:(id,name,args)=>{
+        const entry=sessions.get(id).tools.find(t=>t.name===name);
+        return entry&&groupFor(entry)?readItem(entry,args,(method,params)=>request(id,method,params)):
+          request(id,'tools/call',{name,arguments:args});
+      },
       async preview(url){
         stop();if(!url)return;
         const token=epoch,ctx=await audio(),channels=await get(url);

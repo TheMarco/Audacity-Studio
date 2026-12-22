@@ -1,4 +1,5 @@
-// Read-only meter taps. The audio paths are defined once in audio.js.
+import {fftMagDb} from './spectrum.js';
+import {RATE} from './session.js';
 const buffer=new Float32Array(1024);
 const stereo=[new Float32Array(1024),new Float32Array(1024)];
 const db=v=>20*Math.log10(v);
@@ -29,7 +30,36 @@ export function createMixer({linkSlider,toggle,choose,color}){
   const caption=document.querySelector('#master output');
   const indicator=scope.querySelector('output');
   const mixer=document.querySelector('#mixer'), analyzer=document.querySelector('#analyzer');
-  let channels=[],peak=0,last=0;
+  let channels=[],peak=0,last=0,frequency=false,current=null;
+  const fft=document.querySelector('#fft');
+  fft.onclick=()=>{
+    frequency=!frequency;
+    fft.setAttribute('aria-pressed',String(frequency));
+    display.setAttribute('aria-label',frequency?'Left and right spectrum':'Left and right waveforms and stereo phase');
+    last=0;draw(current);
+  };
+  function spectrum(){
+    const x=f=>720*Math.log(f/40)/Math.log(600);
+    ctx.font='11px monospace';
+    for(const f of [50,100,200,500,1000,2000,5000,10000,20000]){
+      ctx.fillStyle='#29313e';ctx.fillRect(x(f),0,1,116);
+      ctx.fillStyle='#99a9b8';ctx.fillText(f<1000?String(f):f/1000+'k',x(f)-8,130);
+    }
+    for(const v of [0,30,60,90]){
+      ctx.fillStyle='#27313b';ctx.fillRect(0,v*1.2+2,720,1);
+      ctx.fillStyle='#b4bec9';ctx.fillText(v?'-'+v:'0',3,11+v*1.2);
+    }
+    stereo.forEach((samples,c)=>{
+      const bins=fftMagDb(samples);
+      ctx.strokeStyle=c?'#ffbe70':'#63e9db';
+      ctx.beginPath();
+      for(let i=1;i<bins.length;i++){
+        const y=Math.min(116,Math.max(2,2-1.2*(bins[i]+6.02)));
+        ctx.lineTo(x(i*RATE/samples.length),y);
+      }
+      ctx.stroke();
+    });
+  }
   function select(index){
     channels.forEach((strip,i)=>strip.classList.toggle('selected',i===index));
   }
@@ -76,6 +106,7 @@ export function createMixer({linkSlider,toggle,choose,color}){
     select(index);
   }
   function draw(playback){
+    current=playback;
     if(panel.hidden)return;
     if(playback&&performance.now()-last<30)return;
     last=performance.now();
@@ -102,6 +133,7 @@ export function createMixer({linkSlider,toggle,choose,color}){
     const phase=correlation(l,r);
     indicator.textContent='RMS  '+stats.map(s=>label(s.rms)).join(' / ')+' dBFS    ·    Correlation  '+(phase===null?'—':phase.toFixed(2));
     ctx.clearRect(0,0,720,134);
+    if(frequency)return spectrum();
     for(let i=0;i<2;i++){
       const y=33+68*i;
       ctx.fillStyle='#34434a';ctx.fillRect(0,y,540,1);
@@ -116,6 +148,6 @@ export function createMixer({linkSlider,toggle,choose,color}){
     ctx.restore();
   }
   const reset=()=>{peak=0;last=0;draw(null)};
-  document.querySelector('#master button').onclick=reset;
+  document.querySelector('#master button[title]').onclick=reset;
   return {build,select,sync,draw,reset};
 }

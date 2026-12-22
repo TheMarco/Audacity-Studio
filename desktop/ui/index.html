@@ -17,7 +17,7 @@
 <body>
 <header>
   <div class="left"><img src="pulse.png" width="40" height="40" alt="">
-    <div class="identity"><strong>Audacity Studio</strong><small id="session">Untitled session</small></div>
+    <div class="identity"><button id="workspace" title="Workspaces and layout settings" aria-label="Workspaces">Audacity Studio ▾</button><small id="session">Untitled session</small></div>
   </div>
   <div class="transport">
     <button id="home" aria-label="Go to start" title="Go to start (Home)" data-icon="home"></button>
@@ -39,6 +39,10 @@
   <button id="redo" aria-label="Redo" data-icon="redo" title="Redo"></button>
   <i></i>
   <details id="edit-menu"><summary>Edit ▾</summary><div>
+    <button id="razor" data-edit="razor" aria-pressed="false">Razor tool <kbd>R</kbd></button>
+    <button data-edit="all-cut">Split all tracks <kbd>Shift S</kbd></button>
+    <button data-edit="crossfade">Crossfade overlap</button>
+    <button data-edit="stretch" hidden class="engine">Stretch clip…</button>
     <button data-edit="cut">Cut <kbd>Ctrl X</kbd></button>
     <button data-edit="copy">Copy <kbd>Ctrl C</kbd></button>
     <button data-edit="paste">Paste <kbd>Ctrl V</kbd></button>
@@ -77,16 +81,37 @@
     </div>
   </section>
   <aside hidden>
+    <div id="sidebar-grip" title="Resize inspector · Double-click to reset"></div>
     <div class="trackhead">TRACK INSPECTOR</div>
     <div id="controls"></div>
   </aside>
 </main>
 <section id="deck" aria-label="Mixer and meters" hidden>
+  <div id="mixer-grip" title="Resize panel · Double-click to reset"></div>
   <div id="strips"></div>
-  <div id="scope" hidden><canvas width="720" height="134" aria-label="Left and right waveforms and stereo phase"></canvas><output></output></div>
-  <section id="master"><strong>Master</strong><div><div class="meter"><div></div></div><div class="meter"><div></div></div></div><output></output><button title="Clear peak hold">Reset peak</button></section>
+  <div id="scope" hidden><canvas width="720" height="134" aria-label="Left and right waveforms and stereo phase"></canvas><div class="flex"><output></output><button id="fft" aria-pressed="false">Spectrum</button></div></div>
+  <section id="master"><button type="button" id="master-rack">Master FX</button><div><div class="meter"><div></div></div><div class="meter"><div></div></div></div><output></output><button title="Clear peak hold">Reset peak</button></section>
 </section>
 <footer><button id="mixer" aria-pressed="false" title="Toggle Mixer (Ctrl/⌘ 3)">Mixer</button><button id="analyzer" aria-pressed="false" title="Toggle Meters &amp; Scope (Ctrl/⌘ 4)">Meters &amp; Scope</button><i></i><button id="marks" title="Add a marker or mark the selection (M)">Markers</button><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><button id="hardware" title="Audio settings · Devices, recording and latency">Audio · 48 kHz</button><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
+<dialog id="layouts" aria-label="Workspaces">
+  <div class="flex"><h2>Workspaces</h2><span class="spacer"></span><button class="close" aria-label="Close">×</button></div>
+  <section></section>
+  <label>Track height<input id="track-height" type="range" value="116" min="116" max="380"></label>
+  <p class="note">Drag the inspector or mixer divider to resize. Save the open panels and their sizes for another session.</p>
+  <form class="flex"><input aria-label="Layout name" required maxlength="60" placeholder="Layout name"><button class="primary">Save layout</button></form>
+</dialog>
+<dialog id="rack-dialog" aria-label="Realtime effects">
+  <div class="flex"><h2>Realtime effects</h2><span class="spacer"></span><button id="rack-listen">Play / Pause</button></div>
+  <div class="flex"><button data-rack="track">Track</button><button data-rack="master">Master bus</button><output></output></div>
+  <div class="rack-slots"></div>
+  <div class="flex"><select aria-label="Add realtime effect"></select><span class="spacer"></span><button id="rack-done" class="primary">Done</button></div>
+</dialog>
+<dialog id="stretch-dialog"><form method="dialog">
+  <h2>Stretch clip</h2>
+  <p class="note">Change the duration while keeping the pitch. Other clips stay in place.</p>
+  <label>Duration in seconds<input id="stretch-length" type="number" step="any" required></label>
+  <div class="right"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="stretch">Stretch</button></div>
+</form></dialog>
 <dialog id="audio-settings" aria-labelledby="audio-title"><form method="dialog">
   <h2 id="audio-title">Audio settings</h2>
   <label>Audio system<select name="mode"><option value="auto">Prefer native</option><option value="native">Native only</option><option value="web">Compatibility</option></select></label>
@@ -117,6 +142,8 @@
     <h2>Export mix</h2>
     <p id="summary"></p>
     <label>Format <select id="format"><option value="wav">WAV</option></select></label>
+    <label id="extent">Range<select id="render-range"><option value="session">Full mix</option><option value="time">Selected time</option><option value="track">Current track</option></select></label>
+    <label id="sample-rate">Sample rate<select id="export-rate"><option value="44100">44.1 kHz</option><option selected value="48000">48 kHz</option><option value="88200">88.2 kHz</option><option value="96000">96 kHz</option></select></label>
     <label id="depth">Resolution <select id="bits"><option value="float">32-bit float</option><option value="24" selected>24-bit PCM</option><option value="16">16-bit PCM</option></select></label>
     <p id="export-note" class="note">Exports the entire audible mix, including solo, mute, gain, pan and EQ.</p>
     <div class="right"><button>Cancel</button><button class="primary" value="export">Export</button></div>
