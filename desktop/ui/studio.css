@@ -64,6 +64,8 @@ body>footer{gap:10px;min-height:33px;background:#232429;border-top:1px solid #10
 dialog{background:#24262b;color:white;border:1px solid #43464e;border-radius:13px;box-shadow:0 22px 55px #0009;padding:22px 24px;width:397px}
 dialog::backdrop{background:#0008}h2{font-size:21px;letter-spacing:-.6px;margin:0}
 dialog label{display:flex;align-items:center;justify-content:space-between}
+#unsaved-detail strong{color:#f5f6fa;overflow-wrap:anywhere}
+#discard{color:#ff9d9a}
 #updates[hidden],#updates-dialog [hidden]{display:none}
 #updates{padding:3px 6px}
 #updates-dialog{width:468px}

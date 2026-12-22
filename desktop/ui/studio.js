@@ -691,7 +691,18 @@ async function ask(question,reason,action){
   $('#question').textContent=question;$('#why').textContent=reason;$('#yes').textContent=action;
   return (await dialog('#confirm'))==='yes';
 }
-const discard=()=>!dirty()||ask('Discard unsaved edits?','Save the session first to keep your edits.','Discard');
+$('#discard').onclick=()=>$('#unsaved').close('discard');
+$('#stay').onclick=()=>$('#unsaved').close('cancel');
+$('#save-before').onclick=()=>$('#unsaved').close('save');
+async function canLeaveSession(){
+  if(!dirty())return true;
+  // Only the native file dialog can tell us that a save was committed.
+  if(!window.__TAURI__)return ask('Discard unsaved edits?','Save the session first to keep your edits.','Discard');
+  $('#unsaved-detail strong').textContent=title;
+  const choice=await dialog('#unsaved');
+  if(choice==='save')return save();
+  return choice==='discard';
+}
 function resetView(){
   pressed($('#razor'),false);world.classList.remove('razor','single','automation');pressed($('#automation'),false);
   pressed($('#wave'),false);pressed($('#multi'),true);selection(null);
@@ -732,13 +743,13 @@ async function openFiles(files){
   if(files.some(f=>/\.asdp$/i.test(f.name))){
     if(files.length!==1)throw Error('Open one project at a time');
     const content=await readProject(files[0],(n,total)=>status('Opening project · '+Math.floor(n/total*100)+'%'));
-    if(await discard())replace(content.tracks,files[0].name,content.markers,content.grid,content.master);
+    if(await canLeaveSession())replace(content.tracks,files[0].name,content.markers,content.grid,content.master);
     return;
   }
   if(files.some(f=>/\.aup[34]$/i.test(f.name))){
     if(!nativeEngine)throw Error('Open Audacity projects in a build with the C++ engine.');
     if(files.length!==1)throw Error('Open one project at a time');
-    if(!await ask('Import Audacity tracks?', 'Audio tracks open with effects rendered. Markers and compatible clip boundaries carry over. This replaces the current session.','Import tracks')||!await discard())return;
+    if(!await ask('Import Audacity tracks?', 'Audio tracks open with effects rendered. Markers and compatible clip boundaries carry over. This replaces the current session.','Import tracks')||!await canLeaveSession())return;
     const file=files[0];
     status('Rendering project tracks…');
     const imported=await importProject(await file.arrayBuffer(),file.name.slice(-4).toLowerCase());
@@ -790,8 +801,12 @@ async function write(bytes,extension){
 async function save(){
   status('Saving project…');
   const {parts,size}=projectParts(tracks,markers,projectGrid,masterRack);
-  if(!await saveParts('asdp',parts,size,(n,total)=>status('Saving project · '+Math.floor(100*n/total)+'%')))return status('Save cancelled');
+  if(!await saveParts('asdp',parts,size,(n,total)=>status('Saving project · '+Math.floor(100*n/total)+'%'))){
+    status('Save cancelled');
+    return false;
+  }
   saved=revision;buttons();status(window.__TAURI__?'Project saved':'Project download requested');
+  return true;
 }
 const format=$('#format');
 const exportNote=$('#export-note').textContent;
@@ -983,8 +998,8 @@ $('#grid-settings').onclick=()=>run(async()=>{
 for(const id of ['loop','grid']){
   const b=$('#'+id);b.onclick=()=>pressed(b,!enabled(b));
 }
-$('#new').onclick=()=>run(async()=>{if(await discard())replace([],'Untitled session')});
-$('#demo').onclick=()=>run(async()=>{if(await discard())replace(demo(),'Midnight · Demo')});
+$('#new').onclick=()=>run(async()=>{if(await canLeaveSession())replace([],'Untitled session')});
+$('#demo').onclick=()=>run(async()=>{if(await canLeaveSession())replace(demo(),'Midnight · Demo')});
 $('#browse').onclick=$('#add').onclick=()=>$('#files').click();
 $('#files').onchange=e=>{const files=Array.from(e.target.files);e.target.value='';run(()=>openFiles(files))};
 document.ondragover=e=>{e.preventDefault();view.classList.add('drag')};
@@ -1116,12 +1131,12 @@ if(window.__TAURI__){
   }
   const win=window.__TAURI__.window.getCurrentWindow();
   win.onCloseRequested(async e=>{
-    if(!dirty()&&!busy&&!recording)return;
+    if(!dirty()&&!busy&&!recording&&!drag)return;
     e.preventDefault();
     if($('#updates-dialog').open)$('#updates-dialog').close();
     if(busy||$('dialog[open]'))return;
     if(recording){status('Stop recording before closing the session');return}
-    if(await discard())await win.destroy();
+    await run(async()=>{if(await canLeaveSession())await win.destroy()});
   });
 }else{
   window.onbeforeunload=e=>{

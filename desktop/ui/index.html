@@ -156,6 +156,14 @@
 <dialog id="confirm"><form method="dialog">
   <h2 id="question"></h2><p id="why"></p><div class="right"><button>Cancel</button><button value="yes" id="yes" class="primary"></button></div>
 </form></dialog>
+<dialog id="unsaved" aria-labelledby="unsaved-title" aria-describedby="unsaved-detail">
+  <h2 id="unsaved-title">Save your changes?</h2>
+  <p id="unsaved-detail">Discarding will lose the unsaved changes to <strong></strong>.</p>
+  <div class="flex">
+    <button id="discard">Discard</button><span class="spacer"></span>
+    <button id="stay">Cancel</button><button class="primary" id="save-before" autofocus>Save Project…</button>
+  </div>
+</dialog>
 <dialog id="updates-dialog" aria-labelledby="updates-title">
   <div class="updates">
     <h2 id="updates-title">Software updates</h2>

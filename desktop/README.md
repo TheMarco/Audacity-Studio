@@ -45,6 +45,8 @@ Set the cursor, then click **Record** to overdub while listening to the existing
 
 **Save** writes a self-contained `.asdp` session with source samples, edits, grid and racks. Reopen it with **Import**. **Export** offers the full mix, the selected time across audible tracks, or the current track alone. WAV supports 16-bit, 24-bit and 32-bit float at 44.1, 48, 88.2 or 96 kHz. Rate conversion happens after the 48 kHz mix.
 
+If you close or replace a modified session, choose **Save Project** to save before continuing. Canceling the file picker or encountering a write error leaves your edits open. **Discard** continues without saving.
+
 Choose **Export → WAV → All tracks as stems** for a ZIP of numbered, aligned stereo files. Every track starts at zero and runs to the session end. Each file includes track gain, pan, fades and effects. Mute, solo and the shared master rack are ignored. Use 32-bit float to preserve peaks above full scale. The WAV and ZIP formats used here have a 4 GB limit.
 
 ### Work with the Audacity engine
