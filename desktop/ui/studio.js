@@ -1,11 +1,15 @@
+import {sourceEditor} from './source-editor.js';
+import {frozenHint} from './source-fx.js';
+import {saveParts} from './document.js';
+import {zipStream,stemName} from './stem-zip.js';
 import {workspace} from './workspace.js';
 import {rackEditor,slot,validRack} from './rack.js';
 import {razor,slip,crossfade,stretch} from './clip-tools.js';
 import {defaultGrid,gridLabel,gridTicks,snapFrame,editGrid} from './grid.js';
-import {clearAudio,nativePlay,settings,preferences,readTake} from './native-audio.js';
+import {clearAudio,nativePlay,nativeWave,settings,preferences,readTake} from './native-audio.js';
 import {createMixer} from './mixer.js';
 import {crop,fades,fadeTimes,gainPoint} from './envelope.js';
-import {RATE, adjust, clamp, duration, makeTrack, pack, split, unpackSession} from './session.js';
+import {RATE, adjust, clamp, duration, makeTrack, projectParts, split, readProject} from './session.js';
 import {audio, decode, graph, render} from './audio.js';
 import {clock, icon, surface, time, waveform} from './graphics.js';
 import {demo} from './demo.js';
@@ -147,6 +151,7 @@ function transport(){
 function pause(){
   request++;
   starting=false;
+  deviceLabel();
   playback?.stop()?.catch(e=>status(String(e)));
   playback=null;
   icon($('#play'),'play');
@@ -192,7 +197,7 @@ async function play(){
         },masterRack);
       }catch(e){
         if(token!==request)return;
-        if(options.mode==='native'||options.output)throw e;
+        if(options.mode==='native'||options.output||options.outputChannel||options.rate)throw e;
         status('Using system playback · '+String(e));
       }
     }
@@ -202,7 +207,7 @@ async function play(){
       if(token!==request)return;
       stream=graph(ctx,focus,position,true,false,until,masterRack);
     }
-    starting=false;playback=stream;
+    starting=false;playback=stream;deviceLabel(stream.rates);
     icon($('#play'),'pause');
     $('#play').setAttribute('aria-label','Pause');
     $('#play').classList.add('active');
@@ -344,6 +349,20 @@ function inspect(){
   rack.id='track-rack';rack.textContent='Realtime FX · '+(t.rack?.length||0);
   rack.onclick=()=>showRack('track');
   name.after(rack);
+  if(nativeEngine||t.sourceFX){
+    const source=document.createElement('button');
+    source.id='track-source';
+    source.textContent='Source FX · '+(t.sourceFX?.bypass?'Bypassed':t.sourceFX?.slots.length??0);
+    source.title='Manage rendered effects and installed VST3 processors while retaining the original sound';
+    source.onclick=()=>run(async()=>{
+      pause();
+      const index=trackIndex;
+      await sourceEditor(t,next=>{
+        remember();tracks[index]=next;refresh();
+      },()=>playback||starting?pause():play(),pause,nativeEngine);
+    });
+    rack.after(source);
+  }
   controls.append(reset);
   const clip=selected();
   if(!clip)return;
@@ -547,6 +566,7 @@ function cut(all=false){
 async function stretchClip(target){
   const t=current(),c=selected();
   if(!nativeEngine||!c)return;
+  if(t.sourceFX)throw Error(frozenHint);
   pause();
   if(!target){
     const length=$('#stretch-length');
@@ -564,6 +584,7 @@ async function stretchClip(target){
 function remove(){
   if(!selected())return;
   if(range&&range.end-range.start<selected().frames){
+    if(current().sourceFX)return status(frozenHint);
     const updated=replaceRange(current(),clipIndex,range,current().channels.map(()=>new Float32Array(0)));
     pause();remember();position=selected().at+range.start;
     tracks[trackIndex]=updated;refresh();return;
@@ -619,6 +640,7 @@ function edit(action){
     }
     case 'copy':
     case 'cut':
+      if(action==='cut'&&t.sourceFX&&range&&count<clip.frames)throw Error(frozenHint);
       clipboard=copyAudio();
       if(action==='cut'){pause();remove();seek(target)}
       buttons();status((action==='cut'?'Cut ':'Copied ')+time(count));break;
@@ -709,7 +731,7 @@ async function openFiles(files){
   if(!files.length)return;
   if(files.some(f=>/\.asdp$/i.test(f.name))){
     if(files.length!==1)throw Error('Open one project at a time');
-    const content=unpackSession(await files[0].arrayBuffer());
+    const content=await readProject(files[0],(n,total)=>status('Opening project · '+Math.floor(n/total*100)+'%'));
     if(await discard())replace(content.tracks,files[0].name,content.markers,content.grid,content.master);
     return;
   }
@@ -746,6 +768,7 @@ async function editAudio(mode){
   pause();
   const i=trackIndex,j=clipIndex,t=tracks[i],clip=t?.clips[j];
   if(!clip)return;
+  if(t.sourceFX)throw Error(frozenHint);
   const part=range?{...clip,start:clip.start+range.start,frames:range.end-range.start}:clip;
   const {effects,spectrum}=processing(t,part);
   const result=await (mode==='spectrum'?editSpectrum(spectrum):editEffects(effects));
@@ -766,7 +789,8 @@ async function write(bytes,extension){
 }
 async function save(){
   status('Saving project…');
-  if(!await write(pack(tracks,markers,projectGrid,masterRack),'asdp'))return status('Save cancelled');
+  const {parts,size}=projectParts(tracks,markers,projectGrid,masterRack);
+  if(!await saveParts('asdp',parts,size,(n,total)=>status('Saving project · '+Math.floor(100*n/total)+'%')))return status('Save cancelled');
   saved=revision;buttons();status(window.__TAURI__?'Project saved':'Project download requested');
 }
 const format=$('#format');
@@ -774,12 +798,40 @@ const exportNote=$('#export-note').textContent;
 format.onchange=()=>{
   $('#sample-rate').hidden=$('#depth').hidden=format.value!=='wav';
   $('#extent').hidden=format.value==='aup3';
-  $('#export-note').textContent=format.value==='aup3'?'Keeps markers, mixer settings and non-overlapping cuts. EQ and fades are rendered. Overlapping clips or audible effect tails may be combined. Save an .asdp session for the original edits.':exportNote;
+  const stems=$('#render-range').querySelector('[value=stems]');
+  stems.disabled=format.value!=='wav';
+  if(stems.disabled&&$('#render-range').value==='stems')$('#render-range').value='session';
+  $('#export-note').textContent=$('#render-range').value==='stems'
+    ?'One aligned stereo WAV per track, including muted tracks. Keeps track levels, pan and FX. Excludes the master rack. Choose float for full headroom.'
+    :format.value==='aup3'?'Keeps markers, mixer settings and non-overlapping cuts. EQ and fades are rendered. Overlapping clips or audible effect tails may be combined. Save an .asdp session for the original edits.':({'track':'Renders the current track with master effects, regardless of mute or solo.',
+      time:'Renders the audible mix within the selected time range.'}[$('#render-range').value]??exportNote);
 };
+$('#render-range').onchange=format.onchange;
+async function exportStems(bits,rate){
+  const until=end();
+  const frames=Math.round(until*rate/RATE);
+  if((frames*2*(bits==='float'?4:bits/8)+44)*tracks.length>0xffffffff)
+    throw Error('This set exceeds 4 GB. Choose a lower sample rate or resolution.');
+  let peak=0;
+  async function* entries(){
+    for(const [i,t] of tracks.entries()){
+      status('Rendering stem '+(i+1)+' of '+tracks.length+' · '+t.name);
+      const source=[{...t,mute:false,solo:false}];
+      const out=preferNative()?nativeWave(source,bits,{rate,until}):await render(source,bits,{rate,until});
+      const name=stemName(i,t.name,'wav');
+      if(out.parts)yield {name,size:out.size,parts:out.parts};
+      else yield {name,bytes:new Uint8Array(out.bytes)};
+      peak=Math.max(peak,out.peak);
+      if(out.peak>1&&bits!=='float')throw Error('Clipping on '+t.name+'. Choose 32-bit float or lower the track level. No ZIP was saved.');
+    }
+  }
+  const saved=await saveParts('zip',zipStream(entries()));
+  status(saved?tracks.length+' WAV stems · Peak '+dbText(20*Math.log10(peak))+'FS':'Export cancelled');
+}
 async function mixdown(){
-  format.onchange();
   $('#render-range').querySelector('[value=time]').disabled=!range;
   $('#render-range').value=range?'time':'session';
+  format.onchange();
   $('#summary').textContent='Session · '+time(end())+'   ·   Stereo';
   if(await dialog('#render')!=='export')return;
   pause();status('Rendering audio…');
@@ -805,8 +857,20 @@ async function mixdown(){
   const bits=ext==='wav' && $('#bits').value!=='float'?Number($('#bits').value):'float';
   const choice=$('#render-range').value;
   const rate=ext==='wav'?Number($('#export-rate').value):RATE;
+  if(choice==='stems')return exportStems(bits,rate);
   const limits=choice==='time'&&range?{frame:selected().at+range.start,until:selected().at+range.end}:{};
   const sources=choice==='track'?[{...current(),mute:false,solo:false}]:tracks;
+  if(ext==='wav'&&preferNative()){
+    const wave=nativeWave(sources,bits,{master:masterRack,rate,...limits});
+    async function* checked(){
+      yield* wave.parts;
+      if(wave.peak>1&&bits!=='float'&&!await ask('The mix will clip',
+        'Peak '+dbText(20*Math.log10(wave.peak))+'FS. Lower the mix or choose 32-bit float to preserve peaks.','Export anyway'))
+        throw Error('Export cancelled');
+    }
+    const exported=await saveParts('wav',checked(),wave.size,(n,total)=>status('Rendering WAV · '+Math.floor(n/total*100)+'%'));
+    return status(exported?'Exported WAV · Peak '+dbText(20*Math.log10(wave.peak))+'FS':'Export cancelled');
+  }
   let {bytes,peak}=await render(sources,bits,{master:masterRack,rate,...limits});
   if(peak>1 && !(ext==='wav'&&bits==='float') && !await ask('The mix will clip','The peak is '+dbText(20*Math.log10(peak))+' above full scale. Lower the track levels to avoid distortion.','Export anyway'))
     return status('Export cancelled');
@@ -819,6 +883,7 @@ async function nativeRecord(){
   pause();selection(null);
   const start=position;
   const stream=await nativePlay(options.overdub?tracks:[],start,end(),options,true,()=>false,()=>finish(),masterRack);
+  deviceLabel(stream.rates);
   const rec=recording={state:'recording',async stop(){
     if(rec.state!=='recording')return;
     rec.state='stopping';
@@ -829,7 +894,7 @@ async function nativeRecord(){
       append([makeTrack('Recording '+(tracks.length+1),take.channels,take.at)]);
       if(take.interrupted)status('Device interrupted · Check the partial take');
     }catch(e){status(e.message||String(e))}
-    finally{position=start;recording=null;buttons();transport()}
+    finally{position=start;recording=null;deviceLabel();buttons();transport()}
   }};
   buttons();
   let peak=0;
@@ -896,9 +961,15 @@ $('#play').onclick=()=>playback||starting?pause():play();
 $('#stop').onclick=()=>{if(recording)return finish();pause();seek(range?selected().at+range.start:0);if(!range)view.scrollLeft=0};
 $('#home').onclick=()=>{selection(null);seek(0);view.scrollLeft=0};
 $('#rec').onclick=()=>recording?finish():run(record);
+function deviceLabel(rates){
+  const [out,input]=rates??[options.rate];
+  const rate=input&&input!==out?input/1000+' → '+out/1000:out/1000;
+  $('#hardware').textContent='Audio · '+(options.mode==='web'?'System':out?rate+' kHz':'Auto');
+}
+deviceLabel();
 $('#hardware').hidden=!window.__TAURI__;
 $('#hardware').onclick=()=>run(async()=>{
-  pause();options=await preferences(options);
+  pause();options=await preferences(options);deviceLabel();
   if(options.mode==='web')clearAudio();
   status(options.mode==='web'?'Compatibility playback and recording':'Native audio · '+(options.output||'System output'));
 });
@@ -1061,7 +1132,7 @@ refresh();
 
 function state(){
   return {title,markers,rate:RATE,seconds:end()/RATE,position:position/RATE,playing:!!playback,audio:playback?.native?'native':playback?'web':'idle',grid:projectGrid,masterRack,
-    tracks:tracks.map(({channels,clips,...t},i)=>({...t,track:i+1,channels:channels.length,
+    tracks:tracks.map(({channels,alternate,clips,...t},i)=>({...t,track:i+1,channels:channels.length,
       clips:clips.map((c,j)=>({clip:j+1,at:c.at/RATE,sourceOffset:c.start/RATE,length:c.frames/RATE,...(c.curve?{gainEnvelope:c.curve}:{})}))}))};
 }
 
@@ -1073,6 +1144,19 @@ async function operate(name,args){
   const track=tracks[index];
   if(args.track&&!track)throw Error('Track does not exist');
   switch(name){
+    case 'studio_mix_peak':{
+      if(!tracks.length)throw Error('Open audio first');
+      busy=true;
+      const panes=document.querySelectorAll('body > header,body > nav,body > main,#deck');
+      for(const el of panes)el.inert=true;
+      try{
+        const wave=nativeWave(tracks,'float',{master:masterRack,rate:args.rate??RATE});
+        let bytes=0;
+        for await(const part of wave.parts)bytes+=part.byteLength;
+        return {samplePeak:wave.peak,peakDbfs:wave.peak>0?20*Math.log10(wave.peak):null,
+          clips:wave.peak>1,frames:wave.frames,rate:args.rate??RATE,bytes};
+      }finally{busy=false;for(const el of panes)el.inert=false}
+    }
     case 'studio_demo':
       if(tracks.length||dirty())throw Error('Open a new session first');
       replace(demo(),'Midnight · Demo');
@@ -1171,6 +1255,7 @@ async function operate(name,args){
       else track.clips[j]=next;
       refresh();break;
     }
+    case 'studio_source_fx':
     case 'studio_effects':
     case 'studio_parameters':
     case 'studio_process':
@@ -1186,8 +1271,33 @@ async function operate(name,args){
       try{
         if(name==='studio_effects')return {effects:(await job({op:'effects'})).state.filter(e=>e.effectType===2)};
         if(name==='studio_parameters')return (await job({op:'parameters',plugin:args.id})).state;
+        if(name==='studio_source_fx'){
+          const {flatten,freeze,swapSource}=await import('./source-fx.js');
+          const t=track;
+          let next;
+          if(args.action==='add'){
+            if(!args.id)throw Error('Choose an effect ID');
+            const slots=t.sourceFX?.slots??[];
+            if(slots.length>=16)throw Error('Source FX is full');
+            const source=t.sourceFX?.bypass?t.alternate:t.channels;
+            const {effects}=processing({...t,channels:source},{start:0,frames:source[0].length});
+            const entry=(await effects.catalog()).find(e=>e.id===args.id&&e.effectType===2&&!e.supportsSpectral);
+            if(!entry)throw Error('Choose a processor from studio_effects');
+            const step={name:entry.name,id:entry.id,bypass:false,params:args.params??{}};
+            const wet=await effects.apply(step.id,step.params);
+            next=freeze(t,[...slots,step],wet);
+          }else{
+            if(!t.sourceFX)throw Error('This track has no source effects');
+            if(args.action==='restore')next=flatten(t,true);
+            else if(args.action==='commit')next=flatten(t);
+            else next=t.sourceFX.bypass===(args.action==='bypass')?t:swapSource(t);
+          }
+          if(next!==t){remember();tracks[index]=next;trackIndex=index;clipIndex=0;refresh()}
+          break;
+        }
         const {effects,spectrum}=processing(track,c);
         if(name==='studio_loudness')return await effects.loudness();
+        if(track.sourceFX)throw Error(frozenHint);
         pause();
         let changed;
         if(name==='studio_stretch')changed=await stretch(effects,Math.round(args.seconds*RATE));

@@ -7,6 +7,7 @@
 <link rel="icon" href="pulse.png">
 <link rel="stylesheet" href="studio.css">
 <link rel="stylesheet" href="mixer.css">
+<link rel="stylesheet" href="rack-presets.css">
 <link rel="stylesheet" href="grid.css">
 <link rel="stylesheet" href="spectrum.css" data-spx>
 <link rel="stylesheet" href="effects.css">
@@ -92,7 +93,7 @@
   <div id="scope" hidden><canvas width="720" height="134" aria-label="Left and right waveforms and stereo phase"></canvas><div class="flex"><output></output><button id="fft" aria-pressed="false">Spectrum</button></div></div>
   <section id="master"><button type="button" id="master-rack">Master FX</button><div><div class="meter"><div></div></div><div class="meter"><div></div></div></div><output></output><button title="Clear peak hold">Reset peak</button></section>
 </section>
-<footer><button id="mixer" aria-pressed="false" title="Toggle Mixer (Ctrl/⌘ 3)">Mixer</button><button id="analyzer" aria-pressed="false" title="Toggle Meters &amp; Scope (Ctrl/⌘ 4)">Meters &amp; Scope</button><i></i><button id="marks" title="Add a marker or mark the selection (M)">Markers</button><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><button id="hardware" title="Audio settings · Devices, recording and latency">Audio · 48 kHz</button><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
+<footer><button id="mixer" aria-pressed="false" title="Toggle Mixer (Ctrl/⌘ 3)">Mixer</button><button id="analyzer" aria-pressed="false" title="Toggle Meters &amp; Scope (Ctrl/⌘ 4)">Meters &amp; Scope</button><i></i><button id="marks" title="Add a marker or mark the selection (M)">Markers</button><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><button id="hardware" title="Audio settings · Devices, recording and latency">Audio · Auto</button><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
 <dialog id="layouts" aria-label="Workspaces">
   <div class="flex"><h2>Workspaces</h2><span class="spacer"></span><button class="close" aria-label="Close">×</button></div>
   <section></section>
@@ -116,11 +117,14 @@
   <h2 id="audio-title">Audio settings</h2>
   <label>Audio system<select name="mode"><option value="auto">Prefer native</option><option value="native">Native only</option><option value="web">Compatibility</option></select></label>
   <fieldset>
+    <label>Device rate<select name="rate"><option value="0">Auto per device</option></select></label>
     <label>Output<select name="output"></select></label>
+    <label>Output pair<select name="outputChannel"></select></label>
     <label>Input<select name="input"></select></label>
+    <label>Record from<select name="inputChannel"></select></label>
     <label>Buffer (frames)<select name="buffer"><option value="0">Auto</option><option>64</option><option>128</option><option>256</option><option>512</option><option>1024</option><option>2048</option></select></label>
     <label title="Positive values move the take earlier. Negative values move it later.">Move recording earlier (ms)<input type="number" name="correction" step="1" required min="-1000" max="1000"></label>
-    <label><input type="checkbox" name="stereo">Record in stereo (inputs 1 and 2)</label>
+    <label><input type="checkbox" name="stereo">Record a stereo pair</label>
     <label><input type="checkbox" name="overdub">Play existing tracks while recording</label>
     <label><input type="checkbox" name="monitor">Monitor input through headphones</label>
   </fieldset>
@@ -142,7 +146,7 @@
     <h2>Export mix</h2>
     <p id="summary"></p>
     <label>Format <select id="format"><option value="wav">WAV</option></select></label>
-    <label id="extent">Range<select id="render-range"><option value="session">Full mix</option><option value="time">Selected time</option><option value="track">Current track</option></select></label>
+    <label id="extent">Range<select id="render-range"><option value="session">Full mix</option><option value="time">Selected time</option><option value="track">Current track</option><option value="stems">All tracks as stems (.zip)</option></select></label>
     <label id="sample-rate">Sample rate<select id="export-rate"><option value="44100">44.1 kHz</option><option selected value="48000">48 kHz</option><option value="88200">88.2 kHz</option><option value="96000">96 kHz</option></select></label>
     <label id="depth">Resolution <select id="bits"><option value="float">32-bit float</option><option value="24" selected>24-bit PCM</option><option value="16">16-bit PCM</option></select></label>
     <p id="export-note" class="note">Exports the entire audible mix, including solo, mute, gain, pan and EQ.</p>

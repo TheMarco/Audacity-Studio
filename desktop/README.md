@@ -1,4 +1,4 @@
-# Audacity Studio Desktop Preview 0.3.0
+# Audacity Studio Desktop Preview 0.4.0
 
 The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
@@ -27,19 +27,27 @@ Use **Mixer** (Ctrl/⌘ 3) to balance tracks and **Meters & Scope** (Ctrl/⌘ 4)
 - Click the interval beside **Snap** to choose a time interval or musical grid with BPM, time signature and note division. G toggles snapping. Hold Alt during a drag for free positioning.
 - Press **R** for the razor and click a clip to split it. Shift-click cuts every track at that point. **Shift + S** splits all tracks at the playhead. Escape exits the razor. Shift-drag a trimmed clip to slip the audio underneath it.
 - Drag a gold corner handle to fade. Hand-drawn envelopes stay editable with **V**. Overlap two clips on one track, then choose **Edit → Crossfade overlap** for an equal-power transition. For pitch-preserving time stretch, Shift-drag the right trim edge or choose **Edit → Stretch clip**. Stretch renders the clip with the Audacity Change Tempo effect and leaves neighboring clips in place.
-- Choose **FX → Realtime FX** or **Mixer → Master FX**. Each track and the master bus can hold 16 built-in filters, including parametric EQ, trim, high-pass, low-pass and notch. Change their order, bypass individual slots and listen. Rack changes are undoable. **Meters & Scope → Spectrum** shows a live FFT.
+- Choose **FX → Realtime FX** or **Mixer → Master FX**. Each track and the master bus can hold 16 built-in filters, including parametric EQ, trim, high-pass, low-pass and notch. Change their order, bypass individual slots and listen. Start with a preset such as Voice clarity or Gentle presence, then save your own named chain. Presets work on both tabs. Rack changes are undoable. **Meters & Scope → Spectrum** shows a live FFT.
+
+### Keep an editable copy of a processor
+
+Choose **FX → Source FX → Add processor** to render an Audacity effect or a compatible installed VST3 on the whole source before clip fades and mixing. The inspector lets you edit, bypass, reorder or remove up to 16 processors. Choose **Hear original** to compare while playing. To change sample data or duration, choose **Keep current sound** or **Restore original** first. Both choices support Undo.
+
+Source FX uses the engine’s parameter controls and renders on change. There are no live vendor plug-in windows. Sessions with Source FX use the new ASDP v2 layout and store the original and rendered samples, so the track plays on machines without the plug-in. Editing the chain requires the processors. Sessions without Source FX still save in v1 format.
 
 ### Record and export
 
-Drop WAV stems together to open each on a separate track at zero. Click **Audio · 48 kHz** in the footer to choose an output, input, buffer size and mono or stereo capture. Native mode uses 48 kHz devices and the first one or two input channels. Start with Auto for the buffer size. If the selected hardware cannot open, check its sample rate or switch to Compatibility.
+Drop WAV stems together to open each on a separate track at zero. Click **Audio** in the footer to select devices, an output pair and a mono input or adjacent stereo pair. Auto selects a supported rate independently for each device. A manual rate requests the same rate on both devices. The native interface supports 32, 44.1, 48, 88.2, 96, 176.4 and 192 kHz when available. The mixer and project clock stay at 48 kHz. Start with Auto for the buffer size and use Compatibility if your device cannot open.
 
 Set the cursor, then click **Record** to overdub while listening to the existing tracks. Stop adds a separate track. Use headphones. Input monitoring is off on launch and can be enabled for the current session. Driver timestamps align the take with playback. If your interface records late, use a positive correction in milliseconds to move takes earlier. A negative correction moves them later. Compatibility mode uses the system webview and pauses playback while recording.
 
 **Save** writes a self-contained `.asdp` session with source samples, edits, grid and racks. Reopen it with **Import**. **Export** offers the full mix, the selected time across audible tracks, or the current track alone. WAV supports 16-bit, 24-bit and 32-bit float at 44.1, 48, 88.2 or 96 kHz. Rate conversion happens after the 48 kHz mix.
 
+Choose **Export → WAV → All tracks as stems** for a ZIP of numbered, aligned stereo files. Every track starts at zero and runs to the session end. Each file includes track gain, pan, fades and effects. Mute, solo and the shared master rack are ignored. Use 32-bit float to preserve peaks above full scale. The WAV and ZIP formats used here have a 4 GB limit.
+
 ### Work with the Audacity engine
 
-Select a clip and open **Effects** (E) to measure loudness, preview a processor or apply it. In **Spectrum** (B), drag across time and frequency, then apply spectral delete or band EQ. Undo restores the original samples. The engine runs in a separate process for each operation. Native live playback and input use the Rust mixer and CPAL. Web Audio handles offline mixdown and compatibility playback.
+Select a clip and open **Effects** (E) to measure loudness, preview a processor or apply it. In **Spectrum** (B), drag across time and frequency, then apply spectral delete or band EQ. Undo restores the original samples. The engine runs in a separate process for each operation. Native live playback and input use the Rust mixer and CPAL. Native WAV and stem exports use the same mixer as playback. Compatibility mode and other export formats use Web Audio for mixing.
 
 For broadband noise, open **Spectrum**, highlight a noise-only time range and choose **Capture noise print**. Select the portion to clean, adjust strength and preview it. Apply to the time range or whole clip, then use Undo to compare. Noise reduction analyzes all frequencies in the selected time interval.
 
@@ -57,7 +65,7 @@ Scenario tools can offer named team, project, model and workflow choices. Compat
 
 ### Preview limits
 
-Use small and medium sessions. Recording streams through a temporary file, but completed takes and project audio are still held in memory. The native mixer works at 48 kHz. Changes to the rack or timeline can briefly interrupt playback. The desktop edition does not preserve arbitrary Audacity project structure, plug-in windows or Mac Audio Units. A service that requires a proprietary login, a local command or custom media delivery may need additional integration. Provider tests use simulated replies and do not certify live account access.
+Native playback caches channels larger than 2 MiB in temporary files with a read-ahead buffer. Recording, native WAV rendering, stem export and project saves use bounded transfers. Keep space available on the temporary drive. The editor still holds decoded audio, completed takes, edits and undo history in memory. Source FX and compressed exports can need additional memory. Changes to the rack or timeline can briefly interrupt playback. The desktop edition does not preserve arbitrary Audacity project structure, plug-in windows or Mac Audio Units. A service that requires a proprietary login, a local command or custom media delivery may need additional integration. Provider tests use simulated replies and do not certify live account access.
 
 ## Software updates
 
@@ -78,7 +86,7 @@ Configure a local stdio MCP server in your assistant. Use the installed executab
 }
 ```
 
-On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split, move, duplicate and trim clips, set fades, add markers, rename tracks and undo or redo edits. The Windows and Linux builds expose 26 tools, including musical grid settings, splitting all tracks, slip, crossfade, rack editing, pitch-preserving stretch, loudness analysis and spectral edits. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
+On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split, move, duplicate and trim clips, set fades, add markers, rename tracks and undo or redo edits. The Windows and Linux builds expose 28 tools, including musical grid settings, splitting all tracks, slip, crossfade, rack editing, pitch-preserving stretch, loudness analysis and spectral edits. Use `studio_mix_peak` for a sample peak check of the audible mix at the export rate, and `studio_source_fx` to add a reversible processor or compare versions. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
 
 ## Build and test
 

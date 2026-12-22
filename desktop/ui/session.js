@@ -1,3 +1,4 @@
+import {validSourceFX} from './source-fx.js';
 import {validRack} from './rack.js';
 import {validCurve,crop} from './envelope.js';
 // Times are integral project frames. Undo snapshots share immutable PCM.
@@ -48,7 +49,7 @@ export function schedule(tracks, frame) {
 function validTrack(t) {
   const int = n => Number.isSafeInteger(n) && n >= 0;
   const inRange = (v,a,b) => Number.isFinite(v) && v >= a && v <= b;
-  return t && validRack(t.rack) && typeof t.name === 'string' && t.name.length <= 512
+  return t && !Object.hasOwn(t,"alternate") && validSourceFX(t.sourceFX) && validRack(t.rack) && typeof t.name === 'string' && t.name.length <= 512
     && [1,2].includes(t.count) && int(t.size) && t.size > 0
     && [t.mute,t.solo].every(v=>typeof v === 'boolean')
     && inRange(t.gain,-60,12) && inRange(t.pan,-1,1)
@@ -86,25 +87,63 @@ export function validGrid(g) {
   return false;
 }
 
-export function pack(tracks,markers=[],grid,master=[]) {
-  const info = tracks.map(({channels,...meta}) => ({
+// Version 2 is only needed with Source FX. Store active channels first,
+// then the alternate (original or rendered) channels for that track.
+const planes=t=>t.count*(t.sourceFX?2:1);
+function hydrate(meta,channels,count){
+  if(!meta.sourceFX)return {...meta,channels};
+  return {...meta,channels:channels.slice(0,count),alternate:channels.slice(count)};
+}
+function docParts(tracks,markers=[],grid,master=[]) {
+  for(const t of tracks){
+    const n=t.channels[0]?.length;
+    if((t.sourceFX&&t.alternate?.length!==t.channels.length)||
+      (!t.sourceFX&&t.alternate!==undefined)||[...t.channels,...(t.alternate??[])].some(c=>!(c instanceof Float32Array)||c.length!==n))
+      throw Error('Cannot save incomplete track audio');
+  }
+  const info = tracks.map(({channels,alternate,...meta}) => ({
     ...meta, count:channels.length, size:channels[0].length
   }));
   if (!validRack(master)||!info.every(validTrack)||!validMarkers(markers)||(grid!==undefined&&!validGrid(grid))) throw Error('Cannot save an invalid edit');
-  const doc = {version:1, rate:RATE, tracks:info, markers};
+  const doc = {version:info.some(t=>t.sourceFX)?2:1, rate:RATE, tracks:info, markers};
   if(grid!==undefined)doc.grid=grid;
   if(master.length)doc.master=master;
   const json = new TextEncoder().encode(JSON.stringify(doc));
   const start = 8+4*Math.ceil(json.length/4);
-  const bytes = info.reduce((n,t) => n+4*t.size*t.count,start);
-  const out = new Uint8Array(bytes);
-  out.set([65,83,68,80]);
-  new DataView(out.buffer).setUint32(4,json.length,true);
-  out.set(json,8);
-  let pos = start;
-  for (const {channels} of tracks) for (const ch of channels) {
-    new Float32Array(out.buffer,pos,ch.length).set(ch);
-    pos+=ch.byteLength;
+  return {info, json, start};
+}
+
+function assertDoc(data) {
+  const bad = () => { throw Error('Invalid or incomplete Studio Preview project'); };
+  if (![1,2].includes(data?.version) || data.rate!==RATE || !Array.isArray(data.tracks) ||
+      !data.tracks.every(validTrack)||(data.version===1&&data.tracks.some(t=>t.sourceFX))) bad();
+  const markers=data.markers??[];
+  if(!validMarkers(markers))bad();
+  if(!validRack(data.master)||(data.grid!==undefined&&!validGrid(data.grid)))bad();
+  return markers;
+}
+
+export function projectParts(tracks,markers=[],grid,master=[]) {
+  const {info, json, start} = docParts(tracks,markers,grid,master);
+  const header = new Uint8Array(start);
+  header.set([65,83,68,80]);
+  new DataView(header.buffer).setUint32(4,json.length,true);
+  header.set(json,8);
+  const parts = [header];
+  for (const {channels,alternate=[]} of tracks) for (const ch of [...channels,...alternate]) {
+    parts.push(new Uint8Array(ch.buffer, ch.byteOffset, ch.byteLength));
+  }
+  const size = info.reduce((n,t) => n+4*t.size*planes(t),start);
+  return {size, parts};
+}
+
+export function pack(tracks,markers=[],grid,master=[]) {
+  const {size, parts} = projectParts(tracks,markers,grid,master);
+  const out = new Uint8Array(size);
+  let pos = 0;
+  for (const part of parts) {
+    out.set(part, pos);
+    pos += part.byteLength;
   }
   return out.buffer;
 }
@@ -112,28 +151,98 @@ export function pack(tracks,markers=[],grid,master=[]) {
 export function unpack(buf) { return unpackSession(buf).tracks }
 export function unpackSession(buf) {
   const bad = () => { throw Error('Invalid or incomplete Studio Preview project'); };
-  if (buf.byteLength < 8) bad();
-  const view = new DataView(buf);
+  if (!buf || typeof buf.byteLength !== 'number' || buf.byteLength < 8) bad();
+  let view;
+  try { view = new DataView(buf); } catch { bad(); }
   if (view.getUint32(0) !== 0x41534450) bad();
   const len = view.getUint32(4,true);
   let pos=8+4*Math.ceil(len/4);
   if (pos>buf.byteLength) bad();
-  const data = JSON.parse(new TextDecoder().decode(new Uint8Array(buf,8,len)));
-  if (data?.version!==1 || data.rate!==RATE || !Array.isArray(data.tracks) ||
-      !data.tracks.every(validTrack)) bad();
+  let data;
+  try {
+    data = JSON.parse(new TextDecoder().decode(new Uint8Array(buf,8,len)));
+  } catch { bad(); }
+  const markers = assertDoc(data);
   const result = data.tracks.map(({count,size,...meta}) => {
-    if (pos+size*4*count>buf.byteLength) bad();
-    const channels = Array.from({length:count},() => {
+    const n=planes({count,sourceFX:meta.sourceFX});
+    if (pos+size*4*n>buf.byteLength) bad();
+    const channels = Array.from({length:n},() => {
       const ch=new Float32Array(buf,pos,size);
       pos+=size*4;
       if (!ch.every(Number.isFinite)) bad();
       return ch;
     });
-    return {...meta,channels};
+    return hydrate(meta,channels,count);
   });
   if (pos!==buf.byteLength) bad();
-  const markers=data.markers??[];
-  if(!validMarkers(markers))bad();
-  if(!validRack(data.master)||(data.grid!==undefined&&!validGrid(data.grid)))bad();
+  return {tracks:result,markers,...(data.grid?{grid:data.grid}:{}),...(data.master?{master:data.master}:{})};
+}
+
+const PCM_CHUNK = 4*1024*1024;
+
+export async function readProject(file,onProgress) {
+  const bad = () => { throw Error('Invalid or incomplete Studio Preview project'); };
+  const total = file?.size;
+  if (!file || typeof file.slice !== 'function' || !Number.isSafeInteger(total) || total < 8) bad();
+  const notify = (done) => {
+    if (typeof onProgress === 'function') onProgress(done, total);
+  };
+  let head;
+  try {
+    head = await file.slice(0,8).arrayBuffer();
+  } catch { bad(); }
+  if (!head || head.byteLength < 8) bad();
+  const view = new DataView(head);
+  if (view.getUint32(0) !== 0x41534450) bad();
+  const len = view.getUint32(4,true);
+  const start = 8+4*Math.ceil(len/4);
+  if (!Number.isSafeInteger(start) || start > total) bad();
+  let header;
+  try {
+    header = await file.slice(0,start).arrayBuffer();
+  } catch { bad(); }
+  if (!header || header.byteLength !== start) bad();
+  let data;
+  try {
+    data = JSON.parse(new TextDecoder().decode(new Uint8Array(header,8,len)));
+  } catch { bad(); }
+  const markers = assertDoc(data);
+  let expected = start;
+  for (const t of data.tracks) {
+    const bytes = t.size*4*planes(t);
+    if (!Number.isSafeInteger(bytes)) bad();
+    expected += bytes;
+    if (!Number.isSafeInteger(expected) || expected > total) bad();
+  }
+  if (expected !== total) bad();
+  notify(start);
+  const result = [];
+  let pos = start;
+  for (const {count,size,...meta} of data.tracks) {
+    const channels = [];
+    const n=planes({count,sourceFX:meta.sourceFX});
+    for (let c = 0; c < n; c++) {
+      const ch = new Float32Array(size);
+      let off = 0;
+      while (off < size) {
+        const want = Math.min(size - off, Math.floor(PCM_CHUNK/4));
+        const bytes = want*4;
+        let part;
+        try {
+          part = await file.slice(pos,pos+bytes).arrayBuffer();
+        } catch { bad(); }
+        if (!part || part.byteLength !== bytes) bad();
+        const vals = new Float32Array(part);
+        if (vals.length !== want || !vals.every(Number.isFinite)) bad();
+        ch.set(vals, off);
+        off += want;
+        pos += bytes;
+        notify(pos);
+      }
+      channels.push(ch);
+    }
+    result.push(hydrate(meta,channels,count));
+  }
+  if (pos !== total) bad();
   return {tracks:result,markers,...(data.grid?{grid:data.grid}:{}),...(data.master?{master:data.master}:{})};
 }

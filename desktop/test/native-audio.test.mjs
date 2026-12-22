@@ -33,3 +33,37 @@ test('seeks reuse PCM, serialize stop before start, and discard canceled play',a
     assert.deepEqual(calls,['audio_release','audio_source','audio_start','audio_stop','audio_release','audio_start','audio_stop']);
   }finally{clearAudio();await start(true);delete globalThis.window;delete globalThis.__TAURI__}
 });
+
+test('large sources use bounded packets, retain sliced offsets and omit alternate samples',async()=>{
+  const {nativeWave}=await import('../ui/native-audio.js');
+  globalThis.window=globalThis;
+  const source=new Float32Array(1100002);
+  source[0]=1;source[1]=.5;source[1100000]=.75;
+  const t=makeTrack('Vocal',[source.subarray(1,1100001)]);
+  t.alternate=[source];
+  const parts=[];
+  let ended=false;
+  globalThis.__TAURI__={core:{invoke:async(name,args)=>{
+    if(name==='audio_part'){
+      assert.ok(args.length<=2**21+12);
+      const view=new DataView(args.buffer);
+      assert.equal(view.getUint32(8,true),1100000);
+      parts.push([view.getUint32(4,true),view.getFloat32(12,true),view.getFloat32(args.length-4,true)]);
+    }else if(name==='audio_mix_begin'){
+      assert.equal(args.bits,32);
+      assert.equal(args.plan.tracks[0].alternate,undefined);
+    }else if(name==='audio_mix_read'){
+      const out=new ArrayBuffer(4+44+8*4);
+      new DataView(out).setFloat32(0,.5,true);
+      return out;
+    }else if(name==='audio_mix_end')ended=true;
+    else assert.equal(name,'audio_release');
+  }}};
+  try{
+    const wave=nativeWave([t],'float',{until:4});
+    let n=0;
+    for await(const part of wave.parts)n+=part.length;
+    assert.equal(n,wave.size);assert.equal(wave.peak,.5);assert.ok(ended);
+    assert.deepEqual(parts,[[0,.5,0],[524288,0,0],[1048576,0,.75]]);
+  }finally{clearAudio();await nativePlay([],0,0,{},false,()=>true,assert.fail);delete globalThis.__TAURI__;delete globalThis.window}
+});

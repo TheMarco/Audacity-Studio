@@ -11,6 +11,7 @@ function tool(name,description,properties={},required=[]){
 }
 const target={track,clip:{type:'integer',minimum:1}};
 const tools=[
+  tool('studio_mix_peak','Measure sample peak and clipping risk in the audible stereo mix after master effects. Does not write files.',{rate:{type:'integer',enum:[44100,48000,88200,96000]}}),
   tool('studio_state','Read the visible project, track list, clips in seconds, levels and playhead.'),
   tool('studio_demo','Open the built-in four-track demo in an empty session.'),
   tool('studio_mix','Change one track. Gain and EQ use dB. Pan ranges from -1 left to 1 right.',{track,...fields},['track']),
@@ -44,6 +45,9 @@ const tools=[
 ];
 
 const nativeTools=[
+  tool('studio_source_fx','Add a length-preserving processor on the entire source, compare with the original, restore it, or commit the audible version. Use enable to undo bypass. All actions support undo.',{
+    track,action:{type:'string',enum:['add','bypass','enable','restore','commit']},id:{type:'string'},params:{type:'object'}
+  },['track','action']),
   tool('studio_stretch','Set clip duration in seconds while preserving pitch. Leaves other clips in place.',{...target,seconds:number(.001,86400)},['track','clip','seconds']),
   tool('studio_effects','List available clip processors, including VST3 and Nyquist.'),
   tool('studio_parameters','Read controls for an effect by its exact ID.',{id:{type:'string'}},['id']),
@@ -65,6 +69,7 @@ function validate(tool,args){
       (spec.type==='object'&&(!v||Array.isArray(v)))||
       (spec.enum&&!spec.enum.includes(v)))throw Error('Invalid '+key);
   }
+  if(tool.name==='studio_source_fx'&&args.action==='add'&&!args.id)throw Error('Missing effect ID');
   if(tool.name==='studio_mix'&&Object.keys(args).length===1)throw Error('Choose at least one mix control');
   if(tool.name==='studio_transport'&&args.action==='seek'&&args.seconds===undefined)throw Error('Missing seconds');
 }
@@ -81,7 +86,7 @@ export async function respond(line,editor,native=false){
     case 'initialize':{
       const protocol=msg.params?.protocolVersion;
       return ok({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(protocol)?protocol:'2025-06-18',
-        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.3.0'}});
+        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.4.0'}});
     }
     case 'ping':return ok({});
     case 'tools/list':return ok({tools:offered});

@@ -270,7 +270,7 @@ function numericEditor(param, current, onChange) {
 
 // Opens the effects browser for one clip. `channels` is treated as immutable.
 // Resolves with NEW planar Float32Array[] on Apply, null on close.
-export async function editEffects({ name, channels, rate, catalog, parameters, apply, loudness }) {
+export async function editEffects({ name, channels, rate, catalog, parameters, apply, loudness, sourceSlot, sourceMode=false }) {
   if (typeof document === 'undefined') throw new Error('editEffects needs a browser DOM');
   if (typeof catalog !== 'function' || typeof parameters !== 'function' || typeof apply !== 'function') {
     throw new Error('editEffects needs catalog, parameters and apply callbacks');
@@ -294,6 +294,7 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
     const resetBtn = $('.fx-reset'), cancelBtn = $('.fx-cancel'), applyBtn = $('.fx-apply');
     const analyzeBtn = $('.fx-analyze');
 
+    if(sourceMode)applyBtn.textContent=sourceSlot?'Update processor':'Add processor';
     let all = [], selected = null, params = [], initial = {}, current = {};
     let cache = null, busy = false, measuring = false, settled = false, request = 0;
     let audioCtx = null, activeSource = null;
@@ -367,7 +368,7 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         if (hintBits) head.append(el('small', 'fx-hint', hintBits));
         row.append(head);
         const holder = el('span', 'fx-control');
-        const onChange = (value) => { current[p.key] = value; };
+        const onChange = (value) => { current[p.key] = value; cache=null; playProcBtn.disabled=true; };
         if (p.type === 'bool') {
           const box = el('input');
           box.type = 'checkbox';
@@ -404,7 +405,10 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
 
     const loadParams = async (entry, seen) => {
       setStatus(`Loading ${entry.name}…`, true);
-      applyBtn.disabled = true;
+      applyBtn.disabled = previewBtn.disabled = resetBtn.disabled = playProcBtn.disabled = true;
+      cache=null; stopAudio();
+      nameEl.textContent=entry.name;
+      descEl.textContent='';
       params = [];
       renderParams();
       try {
@@ -414,12 +418,16 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         params = raw.map(normalizeParam).filter((p) => p.key);
         initial = initialValues(params);
         current = { ...initial };
+        if(sourceSlot?.id===entry.id){
+          for(const p of params)if(Object.hasOwn(sourceSlot.params,p.key))
+            current[p.key]=coerceParamValue(p,sourceSlot.params[p.key]);
+        }
         cache = null;
         playProcBtn.disabled = true;
         nameEl.textContent = spec && typeof spec === 'object' && spec.name ? String(spec.name) : entry.name;
         descEl.textContent = spec && typeof spec === 'object' && spec.description ? String(spec.description) : '';
         renderParams();
-        applyBtn.disabled = false;
+        applyBtn.disabled = previewBtn.disabled = resetBtn.disabled = false;
         setStatus(`${params.length} parameter${params.length === 1 ? '' : 's'} ready.`, false);
       } catch (err) {
         if (seen !== request) return;
@@ -451,7 +459,7 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
           metaEl.textContent = `${entry.vendor || entry.family || 'Unknown vendor'} · ${entry.category || 'Effects'}`;
           clearError();
           renderList();
-          loadParams(entry, request);
+          loadParams(entry, ++request);
         };
         item.onclick = pick;
         item.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } };
@@ -473,8 +481,8 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
     };
 
     const processCurrent = async (closeAfter) => {
-      if (busy || !selected) return;
-      busy = true;
+      if (busy || !selected || applyBtn.disabled) return;
+      busy = true; rowsEl.inert=true;
       const seen = ++request;
       clearError();
       setStatus(closeAfter ? 'Applying effect…' : 'Rendering preview…', true);
@@ -490,14 +498,17 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         }
         const frames = cache.data[0]?.length ?? 0;
         setStatus(`Ready: ${cache.data.length} channel${cache.data.length === 1 ? '' : 's'}, ${frames} frames.`, false);
-        if (closeAfter) finish(copyPlanar(cache.data));
+        if (closeAfter) finish(sourceMode?{
+          slot:{id:selected.id,name:selected.name,bypass:false,params:buildChangedParams(initial,current)},
+          channels:cache.data
+        }:cache.data);
       } catch (err) {
         if (seen !== request) return;
         setStatus('', false);
         showError(err);
       } finally {
         if (seen === request) {
-          busy = false;
+          busy = false;rowsEl.inert=false;
           for (const b of [previewBtn, playOrigBtn, resetBtn, analyzeBtn]) b.disabled = false;
           playProcBtn.disabled = !cache;
           applyBtn.disabled = !params;
@@ -557,7 +568,8 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         if (seen !== request) return;
         all = filterProcessEffects(Array.isArray(raw) ? raw : raw?.effects ?? []);
         refreshCategories();
-        selected = selectDefaultEffect(visible()) ?? selectDefaultEffect(all);
+        selected = all.find(e=>e.id===sourceSlot?.id)??selectDefaultEffect(visible())??selectDefaultEffect(all);
+        if(sourceSlot&&selected?.id!==sourceSlot.id)showError('This processor is unavailable. Choose a replacement or cancel to keep the rendered sound.');
         renderList();
         setStatus(all.length ? '' : 'No process effects found.', false);
         if (selected) {

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod document;
 mod engine;
 mod providers;
 mod updates;
@@ -85,11 +86,16 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(audio::Audio::default())
+        .manage(document::Documents::default())
         .manage(updates::Updater::default())
         .manage(providers::Providers::default())
         .invoke_handler(tauri::generate_handler![
             audio::audio_devices,
             audio::audio_source,
+            audio::audio_part,
+            audio::audio_mix_begin,
+            audio::audio_mix_read,
+            audio::audio_mix_end,
             audio::audio_release,
             audio::audio_start,
             audio::audio_status,
@@ -105,6 +111,9 @@ fn main() {
             providers::provider_audio,
             engine::engine_available,
             engine::engine_job,
+            document::document_begin,
+            document::document_write,
+            document::document_end,
             save_document,
             mcp_enabled,
             next_request,

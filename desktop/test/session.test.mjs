@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {adjust, duration, makeTrack, pack, schedule, split, unpack, unpackSession} from '../ui/session.js';
+import {adjust, duration, makeTrack, pack, projectParts, readProject, schedule, split, unpack, unpackSession} from '../ui/session.js';
 import {fades,fadeTimes,valueAt,gainPoint} from '../ui/envelope.js';
 import {measure,correlation} from '../ui/mixer.js';
 
@@ -69,6 +69,87 @@ test('RMS, peak and phase for silence, identical and opposite stereo channels',(
   assert.equal(correlation(left,left),1);
   assert.equal(correlation(left,left.map(x=>-x)),-1);
   assert.equal(correlation(left,new Float32Array(4)),null);
+});
+
+test('projectParts concatenates byte-identically with zero-copy offset views',()=>{
+  const t=track();
+  t.channels.push(t.channels[0].slice().reverse());
+  const buf=pack([t]);
+  const {size,parts}=projectParts([t]);
+  assert.equal(size,buf.byteLength);
+  assert.equal(parts.length,3);
+  assert.ok(parts[0] instanceof Uint8Array);
+  assert.equal(parts[1].buffer,t.channels[0].buffer);
+  assert.equal(parts[1].byteOffset,t.channels[0].byteOffset);
+  assert.equal(parts[2].buffer,t.channels[1].buffer);
+  const flat=new Uint8Array(size);
+  let pos=0;
+  for(const p of parts){flat.set(p,pos);pos+=p.byteLength;}
+  assert.deepEqual(flat.buffer,buf);
+  // Sliced PCM: non-zero byteOffset view keeps offset without copying.
+  const backing=new Float32Array([9,9,...t.channels[0],9,9]);
+  const sliced=backing.subarray(2,2+t.channels[0].length);
+  const s={...t,channels:[sliced],clips:[{at:3,start:0,frames:sliced.length}]};
+  const sp=projectParts([s]);
+  assert.equal(sp.parts[1].buffer,backing.buffer);
+  assert.equal(sp.parts[1].byteOffset,sliced.byteOffset);
+  assert.deepEqual(sp.parts[1],new Uint8Array(sliced.buffer,sliced.byteOffset,sliced.byteLength));
+  const sflat=new Uint8Array(sp.size);
+  pos=0;
+  for(const p of sp.parts){sflat.set(p,pos);pos+=p.byteLength;}
+  assert.deepEqual(sflat.buffer,pack([s]));
+  assert.throws(()=>projectParts([{...t,clips:[{...t.clips[0],frames:500}]}]));
+});
+
+test('readProject loads pack output with bounded slices and reports progress',async()=>{
+  const a=track(),b=track();
+  b.channels.push(b.channels[0].slice().reverse());
+  const markers=[{title:'A',t0:0,t1:0}];
+  const grid={mode:'time',seconds:1.5};
+  const buf=pack([a,b],markers,grid);
+  const blob=new Blob([buf]);
+  const seen=[];
+  const got=await readProject(blob,(done,total)=>seen.push([done,total]));
+  assert.deepEqual(got,unpackSession(buf));
+  assert.ok(seen.length>0);
+  assert.ok(seen.every(([,total])=>total===blob.size));
+  assert.deepEqual(seen.at(-1),[blob.size,blob.size]);
+  assert.ok(seen.every(([d],i)=>i===0||d>=seen[i-1][0]));
+  // Compatibility: Blob built from zero-copy parts reads identically.
+  const {parts}=projectParts([a,b],markers,grid);
+  const fromParts=await readProject(new Blob(parts));
+  assert.deepEqual(fromParts,unpackSession(buf));
+  // Bounded PCM reads: record slice windows on a larger payload.
+  const big=new Float32Array(1_100_000).fill(0.125);
+  const bt={...track(),channels:[big],clips:[{at:0,start:0,frames:big.length}]};
+  const bigBlob=new Blob([pack([bt])]);
+  const widths=[];
+  const wrapped={size:bigBlob.size,slice:(s,e)=>{widths.push(e-s);return bigBlob.slice(s,e);}};
+  await readProject(wrapped,()=>{});
+  assert.ok(widths.length>3);
+  assert.ok(widths.slice(2).every(w=>w<=4*1024*1024&&w>0));
+});
+
+test('readProject rejects malformed, nonfinite, truncated and trailing data',async()=>{
+  const blob=new Blob([pack([track()])]);
+  const bytes=new Uint8Array(await blob.arrayBuffer());
+  const badMagic=new Blob([new Uint8Array([1,2,3,4,0,0,0,0]).buffer,bytes.slice(8)]);
+  await assert.rejects(readProject(badMagic));
+  await assert.rejects(readProject(new Blob([bytes.slice(0,4)])));
+  await assert.rejects(readProject({}));
+  const truncated=new Blob([bytes.slice(0,bytes.length-4)]);
+  await assert.rejects(readProject(truncated));
+  const trailing=new Blob([bytes,Uint8Array.of(0)]);
+  await assert.rejects(readProject(trailing));
+  const nanBytes=bytes.slice();
+  new DataView(nanBytes.buffer).setFloat32(nanBytes.length-4,NaN,true);
+  await assert.rejects(readProject(new Blob([nanBytes])));
+  const infBytes=bytes.slice();
+  new DataView(infBytes.buffer).setFloat32(infBytes.length-4,Infinity,true);
+  await assert.rejects(readProject(new Blob([infBytes])));
+  const over=new DataView(bytes.buffer.slice(0));
+  over.setUint32(4,0xffffffff,true);
+  await assert.rejects(readProject(new Blob([over.buffer])));
 });
 
 test('envelope edits reuse nearby handles and keep the previous undo state immutable',()=>{

@@ -1,3 +1,4 @@
+import {frozenHint} from './source-fx.js';
 import {RATE,clamp,makeTrack} from './session.js';
 import {decodeWav,encodeWav} from './wav.js';
 
@@ -84,6 +85,7 @@ export function clipAudio(track,c){
 // A split clip can share its original samples with any number of other clips.
 // Process a private copy and rebuild the track's sample ranges on commit.
 export function replaceClip(track,index,processed){
+  if(track.sourceFX)throw Error(frozenHint);
   if(!track.clips[index]||processed.length!==track.channels.length||!processed[0]?.length||
     processed.some(ch=>ch.length!==processed[0].length||!ch.every(Number.isFinite)))
     throw Error('The effect did not return compatible audio');

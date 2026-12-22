@@ -1,9 +1,14 @@
+mod bounce;
+use bounce::Bounce;
 mod mix;
+mod resample;
+mod storage;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     Device, FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig,
 };
 use mix::{Control, Mixer, Sources, Strip, Value};
+use resample::{Converter, RATES};
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::Deserialize;
 use std::{
@@ -18,6 +23,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use storage::{Channel, Upload};
 use tauri::ipc::{InvokeBody, Request, Response};
 const RATE: u32 = 48000;
 const SCOPE: usize = 1024;
@@ -45,6 +51,11 @@ struct Options {
     input: String,
     output: String,
     buffer: u32,
+    rate: u32,
+    #[serde(rename = "inputChannel")]
+    input_channel: u16,
+    #[serde(rename = "outputChannel")]
+    output_channel: u16,
     stereo: bool,
     monitor: bool,
     correction: i32,
@@ -102,17 +113,23 @@ impl State {
 pub async fn audio_devices() -> Result<serde_json::Value> {
     tauri::async_runtime::spawn_blocking(|| {
         let host = cpal::default_host();
-        let inputs = host
-            .input_devices()
-            .map_err(err)?
-            .filter_map(|d| d.name().ok())
-            .collect::<Vec<_>>();
-        let outputs = host
-            .output_devices()
-            .map_err(err)?
-            .filter_map(|d| d.name().ok())
-            .collect::<Vec<_>>();
-        Ok(serde_json::json!({"inputs":inputs,"outputs":outputs,"host":host.id().name()}))
+        let describe=|d:Device,input:bool| {
+            let name=d.name().ok()?;
+            let ranges:Vec<_>=if input{d.supported_input_configs().ok().map(|it|it.collect())}
+                else {d.supported_output_configs().ok().map(|it|it.collect())}.unwrap_or_default();
+            let mut channels=std::collections::BTreeMap::new();
+            for rate in RATES {
+                if let Some(n)=ranges.iter().filter(|c|supports(c,rate)).map(|c|c.channels()).max(){
+                    channels.insert(rate,n);
+                }
+            }
+            Some(serde_json::json!({"name":name,"channels":channels}))
+        };
+        let inputs=host.input_devices().map_err(err)?.filter_map(|d|describe(d,true)).collect::<Vec<_>>();
+        let outputs=host.output_devices().map_err(err)?.filter_map(|d|describe(d,false)).collect::<Vec<_>>();
+        let default_in=host.default_input_device().and_then(|d|d.name().ok());
+        let default_out=host.default_output_device().and_then(|d|d.name().ok());
+        Ok(serde_json::json!({"inputs":inputs,"outputs":outputs,"host":host.id().name(),"input":default_in,"output":default_out}))
     })
     .await
     .map_err(err)?
@@ -143,13 +160,21 @@ fn device(input: bool, p: &Options) -> Result<(Device, StreamConfig, SampleForma
     } else {
         dev.supported_output_configs().map_err(err)?.collect()
     };
-    let min_ch = if input && !p.stereo { 1 } else { 2 };
-    let chosen=configs.into_iter()
-        .filter(|c|c.channels()>=min_ch && c.min_sample_rate().0<=RATE && c.max_sample_rate().0>=RATE)
-        .filter(|c|matches!(c.sample_format(), SampleFormat::F32|SampleFormat::I16|SampleFormat::I32|SampleFormat::U16))
-        .min_by_key(|c|(c.sample_format()!=SampleFormat::F32,c.channels()))
-        .ok_or_else(||format!("Choose a 48 kHz {kind} device with at least {min_ch} channel(s) in Audio Settings."))?
-        .with_sample_rate(cpal::SampleRate(RATE));
+    let default = if input {
+        dev.default_input_config()
+    } else {
+        dev.default_output_config()
+    }
+    .ok()
+    .map(|c| c.sample_rate().0);
+    let chosen = choose(&configs, input, p, default).ok_or_else(|| {
+        let rate = if p.rate == 0 {
+            "a supported sample rate".into()
+        } else {
+            format!("{} Hz", p.rate)
+        };
+        format!("No {kind} with the selected channels at {rate}. Check Audio Settings.")
+    })?;
     let mut cfg = chosen.config();
     if p.buffer != 0 {
         if ![64, 128, 256, 512, 1024, 2048].contains(&p.buffer) {
@@ -166,10 +191,87 @@ fn device(input: bool, p: &Options) -> Result<(Device, StreamConfig, SampleForma
     }
     Ok((dev, cfg, chosen.sample_format()))
 }
+fn supports(c: &cpal::SupportedStreamConfigRange, rate: u32) -> bool {
+    c.min_sample_rate().0 <= rate
+        && c.max_sample_rate().0 >= rate
+        && matches!(
+            c.sample_format(),
+            SampleFormat::F32 | SampleFormat::I16 | SampleFormat::I32 | SampleFormat::U16
+        )
+}
+fn choose(
+    configs: &[cpal::SupportedStreamConfigRange],
+    input: bool,
+    p: &Options,
+    default: Option<u32>,
+) -> Option<cpal::SupportedStreamConfig> {
+    let offset = if input {
+        p.input_channel
+    } else {
+        p.output_channel
+    };
+    let min_ch = offset.checked_add(if input && !p.stereo { 1 } else { 2 })?;
+    let mut rates = RATES;
+    rates.sort_by_key(|&r| Some(r) != default);
+    for rate in rates {
+        if p.rate != 0 && p.rate != rate {
+            continue;
+        }
+        if let Some(c) = configs
+            .iter()
+            .filter(|c| c.channels() >= min_ch && supports(c, rate))
+            .min_by_key(|c| (c.sample_format() != SampleFormat::F32, c.channels()))
+        {
+            return Some(c.with_sample_rate(cpal::SampleRate(rate)));
+        }
+    }
+    None
+}
+enum Feed {
+    Live(Mixer),
+    Buffered(Consumer<Pair>),
+}
+struct Ahead {
+    mixer: Mixer,
+    queue: Producer<Pair>,
+}
+impl Ahead {
+    fn fill(&mut self) -> Result<()> {
+        let n = self.queue.slots();
+        if n == 0 {
+            return Ok(());
+        }
+        self.mixer.begin();
+        for _ in 0..n {
+            if self.queue.push(self.mixer.next()).is_err() {
+                break;
+            }
+        }
+        self.mixer.end();
+        if self.mixer.failed() {
+            return Err("Unable to read playback cache".into());
+        }
+        Ok(())
+    }
+    fn prepare(mixer: Mixer, capacity: usize) -> Result<(Feed, Option<Self>)> {
+        if !mixer.needs_io() {
+            return Ok((Feed::Live(mixer), None));
+        }
+        let (queue, rx) = RingBuffer::new(capacity);
+        let mut producer = Self { queue, mixer };
+        producer.fill()?;
+        Ok((Feed::Buffered(rx), Some(producer)))
+    }
+}
 struct Output {
+    converter: Option<Converter>,
+    offset: usize,
+    hardware_rate: u32,
+    hardware_frames: u64,
+
     state: Arc<State>,
     epoch: Instant,
-    mixer: Mixer,
+    feed: Feed,
     monitoring: Option<Consumer<Pair>>,
     cursor: u64,
 }
@@ -182,23 +284,56 @@ impl Output {
                 .output
                 .store(frames(self.epoch.elapsed() + delay), Release)
         }
-        self.mixer.begin();
+        if let Feed::Live(m) = &mut self.feed {
+            m.begin()
+        }
         for data in out.chunks_exact_mut(n) {
-            let mut pair = self.mixer.next();
-            if let Some(sample) = self.monitoring.as_mut().and_then(|c| c.pop().ok()) {
-                pair[0] += sample[0];
-                pair[1] += sample[1];
+            let converted = loop {
+                if let Some(src) = &mut self.converter {
+                    if let Some(sample) = src.take() {
+                        break sample;
+                    }
+                }
+                let mut pair = match &mut self.feed {
+                    Feed::Live(m) => m.next(),
+                    Feed::Buffered(rx) => rx.pop().unwrap_or_else(|_| {
+                        state.failed.store(true, Release);
+                        [0.; 2]
+                    }),
+                };
+                if let Some(sample) = self.monitoring.as_mut().and_then(|c| c.pop().ok()) {
+                    pair[0] += sample[0];
+                    pair[1] += sample[1];
+                }
+                for (i, x) in pair.iter_mut().enumerate() {
+                    if !x.is_finite() {
+                        *x = 0.
+                    }
+                    state.samples[self.cursor as usize % SCOPE][i].set(*x);
+                }
+                self.cursor += 1;
+                if let Some(src) = &mut self.converter {
+                    src.put(pair)
+                } else {
+                    break pair;
+                }
+            };
+            if n > 2 {
+                data.fill(T::EQUILIBRIUM)
             }
             for i in 0..2 {
-                let x = if pair[i].is_finite() { pair[i] } else { 0. };
-                state.samples[self.cursor as usize % SCOPE][i].set(x);
-                data[i] = T::from_sample(x.clamp(-1., 1.));
+                data[self.offset + i] = T::from_sample(converted[i].clamp(-1., 1.))
             }
-            data[2..].fill(T::EQUILIBRIUM);
-            self.cursor += 1;
+            self.hardware_frames += 1;
         }
-        self.mixer.end();
-        state.timing.frames.store(self.cursor, Release);
+        if let Feed::Live(m) = &mut self.feed {
+            m.end()
+        }
+        // The resampler looks ahead. Transport follows consumed hardware time.
+        state.timing.frames.store(
+            self.hardware_frames * RATE as u64 / self.hardware_rate as u64,
+            Release,
+        );
     }
     fn stream<T: SizedSample + FromSample<f32>>(
         mut self,
@@ -224,6 +359,8 @@ impl Output {
     }
 }
 struct Input {
+    converter: Option<Converter>,
+    offset: usize,
     state: Arc<State>,
     epoch: Instant,
     recording: Producer<Pair>,
@@ -244,20 +381,29 @@ impl Input {
                 .store(frames(self.epoch.elapsed()) - frames(delay), Release);
         }
         let mut peak: f32 = 0.;
-        for s in data.chunks_exact(n) {
-            let l = s[0].to_sample::<f32>();
+        'input: for s in data.chunks_exact(n) {
+            let l = s[self.offset].to_sample::<f32>();
             let r = if self.stereo {
-                s[1].to_sample::<f32>()
+                s[self.offset + 1].to_sample::<f32>()
             } else {
                 l
             };
             peak = peak.max(l.abs()).max(r.abs());
-            if self.recording.push([l, r]).is_err() {
-                self.state.failed.store(true, Release);
-                break;
+            let mut direct = Some([l, r]);
+            if let Some(src) = &mut self.converter {
+                src.put([l, r])
             }
-            if let Some(tx) = &mut self.monitoring {
-                let _ = tx.push([l, r]);
+            while let Some(pair) = match &mut self.converter {
+                Some(src) => src.take(),
+                None => direct.take(),
+            } {
+                if self.recording.push(pair).is_err() {
+                    self.state.failed.store(true, Release);
+                    break 'input;
+                }
+                if let Some(tx) = &mut self.monitoring {
+                    let _ = tx.push(pair);
+                }
             }
         }
         self.state.input_peak.peak(peak);
@@ -286,7 +432,7 @@ impl Input {
 }
 macro_rules! open_stream {
     ($io:ident,$spec:expr) => {{
-        let (dev, cfg, fmt) = $spec?;
+        let (dev, cfg, fmt) = $spec;
         match fmt {
             SampleFormat::F32 => $io.stream::<f32>(&dev, &cfg),
             SampleFormat::I16 => $io.stream::<i16>(&dev, &cfg),
@@ -349,7 +495,12 @@ impl Take {
         Ok(data)
     }
 }
-fn stream(plan: Plan, mixer: Mixer, state: Arc<State>, ready: mpsc::Sender<()>) -> Result<Vec<u8>> {
+fn stream(
+    plan: Plan,
+    mixer: Mixer,
+    state: Arc<State>,
+    ready: mpsc::Sender<[u32; 2]>,
+) -> Result<Vec<u8>> {
     let epoch = Instant::now();
     let (mut tx, rx) = if plan.record && plan.options.monitor {
         let (tx, rx) = RingBuffer::new(4096);
@@ -357,18 +508,34 @@ fn stream(plan: Plan, mixer: Mixer, state: Arc<State>, ready: mpsc::Sender<()>) 
     } else {
         (None, None)
     };
+    let output_spec = device(false, &plan.options)?;
+    let hardware_rate = output_spec.1.sample_rate.0;
+    let mut input_rate = 0;
+    let ahead_frames = match plan.options.buffer {
+        0 => 8192,
+        size => (size as usize * 4 * RATE as usize / hardware_rate as usize).max(2048),
+    };
+    let (feed, mut ahead) = Ahead::prepare(mixer, ahead_frames)?;
     let output = Output {
-        mixer,
+        converter: Converter::new(RATE, hardware_rate),
+        hardware_rate,
+        hardware_frames: 0,
+        offset: plan.options.output_channel as usize,
+        feed,
         state: state.clone(),
         epoch,
         monitoring: rx,
         cursor: 0,
     };
-    let out = open_stream!(output, device(false, &plan.options));
+    let out = open_stream!(output, output_spec);
     let mut capture = None;
     if plan.record {
         let (take, recording) = Take::new(plan.options.stereo)?;
+        let input_spec = device(true, &plan.options)?;
+        input_rate = input_spec.1.sample_rate.0;
         let input = Input {
+            converter: Converter::new(input_rate, RATE),
+            offset: plan.options.input_channel as usize,
             recording,
             state: state.clone(),
             epoch,
@@ -376,17 +543,25 @@ fn stream(plan: Plan, mixer: Mixer, state: Arc<State>, ready: mpsc::Sender<()>) 
             first: true,
             stereo: plan.options.stereo,
         };
-        let source = open_stream!(input, device(true, &plan.options));
+        let source = open_stream!(input, input_spec);
         source.play().map_err(err)?;
         capture = Some((source, take));
     }
     out.play().map_err(err)?;
-    ready.send(()).map_err(err)?;
+    ready.send([hardware_rate, input_rate]).map_err(err)?;
     while !state.stop.load(Acquire) && !state.failed.load(Acquire) {
+        if let Some(a) = &mut ahead {
+            if a.fill().is_err() {
+                state.failed.store(true, Release);
+                break;
+            }
+        }
         if let Some((_, take)) = &mut capture {
             take.drain()?
         }
-        thread::park_timeout(Duration::from_millis(if capture.is_some() {
+        thread::park_timeout(Duration::from_millis(if ahead.is_some() {
+            4
+        } else if capture.is_some() {
             10
         } else {
             100
@@ -416,6 +591,8 @@ impl Active {
 #[derive(Default)]
 struct Backend {
     sources: Sources,
+    upload: Option<Upload>,
+    bounce: Option<Bounce>,
     active: Option<Active>,
 }
 impl Drop for Backend {
@@ -448,22 +625,71 @@ pub async fn audio_source(audio: tauri::State<'_, Audio>, request: Request<'_>) 
         .lock()
         .map_err(err)?
         .sources
-        .insert(id, Arc::new(pcm));
+        .insert(id, Arc::new(Channel::Memory(pcm)));
+    Ok(())
+}
+#[tauri::command]
+pub async fn audio_part(audio: tauri::State<'_, Audio>, request: Request<'_>) -> Result<()> {
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Expected audio bytes".into());
+    };
+    if bytes.len() < 16 {
+        return Err("Incomplete audio block".into());
+    }
+    let read = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let id = read(0);
+    let mut state = audio.0.lock().map_err(err)?;
+    if let Some(channel) = Upload::append(
+        &mut state.upload,
+        id,
+        read(4) as usize,
+        read(8) as usize,
+        &bytes[12..],
+    )? {
+        state.sources.insert(id, Arc::new(channel));
+    }
     Ok(())
 }
 #[tauri::command]
 pub async fn audio_release(audio: tauri::State<'_, Audio>, keep: Vec<u32>) -> Result<()> {
     let live = keep.into_iter().collect::<std::collections::HashSet<_>>();
-    audio
-        .0
-        .lock()
-        .map_err(err)?
-        .sources
-        .retain(|k, _| live.contains(k));
+    let mut b = audio.0.lock().map_err(err)?;
+    b.upload = None;
+    b.sources.retain(|k, _| live.contains(k));
     Ok(())
 }
 #[tauri::command]
-pub async fn audio_start(audio: tauri::State<'_, Audio>, mut plan: Plan) -> Result<()> {
+pub async fn audio_mix_begin(
+    audio: tauri::State<'_, Audio>,
+    mut plan: Plan,
+    rate: u32,
+    bits: u16,
+) -> Result<()> {
+    let mut b = audio.0.lock().map_err(err)?;
+    let length = plan
+        .until
+        .checked_sub(plan.frame)
+        .ok_or("Invalid render range")?;
+    let mixer = Mixer::new(&mut plan, &b.sources)?;
+    b.bounce = Some(Bounce::new(mixer, length, rate, bits)?);
+    Ok(())
+}
+#[tauri::command]
+pub async fn audio_mix_read(audio: tauri::State<'_, Audio>) -> Result<Response> {
+    let mut b = audio.0.lock().map_err(err)?;
+    b.bounce
+        .as_mut()
+        .ok_or("Start a render first")?
+        .block()
+        .map(Response::new)
+}
+#[tauri::command]
+pub async fn audio_mix_end(audio: tauri::State<'_, Audio>) -> Result<()> {
+    audio.0.lock().map_err(err)?.bounce = None;
+    Ok(())
+}
+#[tauri::command]
+pub async fn audio_start(audio: tauri::State<'_, Audio>, mut plan: Plan) -> Result<[u32; 2]> {
     let mut b = audio.0.lock().map_err(err)?;
     if b.active.is_some() {
         return Err("Audio already running".into());
@@ -482,14 +708,14 @@ pub async fn audio_start(audio: tauri::State<'_, Audio>, mut plan: Plan) -> Resu
             r
         })
         .map_err(err)?;
-    if rx.recv().is_err() {
+    let Ok(rates) = rx.recv() else {
         return worker
             .join()
             .map_err(|_| "Audio thread stopped")?
-            .map(|_| ());
-    }
+            .and_then(|_| Err("Audio stopped before startup".into()));
+    };
     b.active = Some(Active { state, worker });
-    Ok(())
+    Ok(rates)
 }
 #[tauri::command]
 pub async fn audio_status(audio: tauri::State<'_, Audio>) -> Result<Response> {
@@ -532,7 +758,10 @@ mod tests {
     fn setup(tracks: serde_json::Value, start: u64, end: u64, pcm: Vec<f32>) -> (Plan, Mixer) {
         let mut p: Plan =
             serde_json::from_value(json!({"tracks":tracks,"frame":start,"until":end})).unwrap();
-        let sources = Sources::from([(1, Arc::new(pcm)), (2, Arc::new(vec![-0.2; 8]))]);
+        let sources = Sources::from([
+            (1, Arc::new(Channel::Memory(pcm))),
+            (2, Arc::new(Channel::Memory(vec![-0.2; 8]))),
+        ]);
         let m = Mixer::new(&mut p, &sources).unwrap();
         (p, m)
     }
@@ -583,6 +812,8 @@ mod tests {
         let (tx, rx) = RingBuffer::new(10);
         let epoch = Instant::now();
         let mut input = Input {
+            converter: None,
+            offset: 0,
             state: state.clone(),
             epoch,
             recording,
@@ -591,9 +822,13 @@ mod tests {
             stereo: true,
         };
         let mut out = Output {
+            converter: None,
+            offset: 0,
+            hardware_rate: RATE,
+            hardware_frames: 0,
             state: state.clone(),
             epoch,
-            mixer,
+            feed: Feed::Live(mixer),
             monitoring: Some(rx),
             cursor: 0,
         };
@@ -621,6 +856,149 @@ mod tests {
         assert_eq!(bytes[4..8], 14u32.to_le_bytes());
         assert_eq!(bytes.len(), 16);
     }
+    #[test]
+    fn device_selection_prefers_default_and_honors_routing() {
+        let range = |n, min, max| {
+            cpal::SupportedStreamConfigRange::new(
+                n,
+                cpal::SampleRate(min),
+                cpal::SampleRate(max),
+                cpal::SupportedBufferSize::Unknown,
+                SampleFormat::F32,
+            )
+        };
+        let devices = [range(2, 44100, 96000), range(4, 44100, 44100)];
+        let mut p = Options::default();
+        assert_eq!(
+            choose(&devices, false, &p, Some(96000))
+                .unwrap()
+                .sample_rate()
+                .0,
+            96000
+        );
+        p.output_channel = 2;
+        let cfg = choose(&devices, false, &p, None).unwrap();
+        assert_eq!((cfg.channels(), cfg.sample_rate().0), (4, 44100));
+        p.rate = 96000;
+        assert!(choose(&devices, false, &p, None).is_none());
+        p.input_channel = 1;
+        assert!(choose(&devices, true, &p, None).is_some());
+        p.stereo = true;
+        assert!(choose(&devices, true, &p, None).is_none());
+    }
+    #[test]
+    fn routes_input_three_and_live_output_three_four_with_different_rates() {
+        let (_, mixer) = setup(json!([]), 0, 0, vec![0.; 8]);
+        let state = Arc::new(State::new(vec![]));
+        let (take, recording) = Take::new(false).unwrap();
+        let (tx, rx) = RingBuffer::new(8192);
+        let epoch = Instant::now();
+        let mut input = Input {
+            state: state.clone(),
+            epoch,
+            recording,
+            monitoring: Some(tx),
+            first: true,
+            stereo: false,
+            converter: Converter::new(44100, RATE),
+            offset: 2,
+        };
+        let mut out = Output {
+            state: state.clone(),
+            epoch,
+            feed: Feed::Live(mixer),
+            monitoring: Some(rx),
+            cursor: 0,
+            hardware_frames: 0,
+            hardware_rate: 96000,
+            converter: Converter::new(RATE, 96000),
+            offset: 2,
+        };
+        for _ in 0..10 {
+            input.callback(&[0.1f32, -0.2, 0.5, -0.7].repeat(441), 4, Duration::ZERO)
+        }
+        let mut buf = vec![1f32; 4 * 8000];
+        for chunk in buf.chunks_mut(4 * 317) {
+            out.callback(chunk, 4, Duration::ZERO)
+        }
+        assert_eq!(state.timing.frames.load(Acquire), 4000);
+        for frame in buf.chunks_exact(4).skip(1000) {
+            assert_eq!(frame[0..2], [0., 0.]);
+            assert!((frame[2] - 0.5).abs() < 1e-5 && frame[2] == frame[3]);
+        }
+        state.timing.input.store(0, Release);
+        state.timing.output.store(0, Release);
+        let buf = take.finish(&state, 0).unwrap();
+        assert!((4700..=4800).contains(&((buf.len() - 12) / 4)));
+    }
+    fn disk_mixer(n: usize) -> Mixer {
+        let mut t = track(&[1, 1]);
+        t["clips"] =
+            json!([{"at":1500,"start":200,"frames":n-1500},{"at":4000,"start":0,"frames":1800}]);
+        t["rack"] = json!([[0.5, 0., 0., 0., 0.]]);
+        let mut p: Plan = serde_json::from_value(
+            json!({"tracks":[t],"frame":0,"until":n,"master":[[0.5,0.,0.,0.,0.]]}),
+        )
+        .unwrap();
+        let bytes = vec![0.5f32.to_le_bytes(); n].concat();
+        let disk = Upload::append(&mut None, 1, 0, n, &bytes).unwrap().unwrap();
+        Mixer::new(&mut p, &Sources::from([(1, Arc::new(disk))])).unwrap()
+    }
+    #[test]
+    fn read_ahead_handles_seeks_overlap_and_both_racks() {
+        let mixer = disk_mixer(180000);
+        let (Feed::Buffered(mut rx), Some(mut producer)) = Ahead::prepare(mixer, 2048).unwrap()
+        else {
+            panic!("Expected a disk source")
+        };
+        for n in 0..180010 {
+            if n % 311 == 0 {
+                producer.fill().unwrap()
+            }
+            let expected = match n {
+                0..1500 | 180000.. => 0.,
+                4000..5800 => 0.25,
+                _ => 0.125,
+            };
+            assert_eq!(rx.pop().unwrap(), [expected; 2]);
+        }
+    }
+    #[test]
+    fn disk_bounce_preserves_gaps_headers_and_samples_across_blocks() {
+        for rate in [44100, 48000, 88200, 96000] {
+            for bits in [16, 24, 32] {
+                let frames = rate as usize * 3;
+                let stride = bits as usize / 4;
+                let mut wave = Bounce::new(disk_mixer(144000), 144000, rate, bits).unwrap();
+                let mut bytes = Vec::new();
+                loop {
+                    let block = wave.block().unwrap();
+                    if block.len() == 4 {
+                        break;
+                    }
+                    bytes.extend_from_slice(&block[4..]);
+                }
+                assert_eq!(bytes.len(), 44 + frames * stride);
+                assert_eq!(&bytes[24..28], &rate.to_le_bytes());
+                assert_eq!(&bytes[34..36], &bits.to_le_bytes());
+                assert_eq!(&bytes[40..44], &((frames * stride) as u32).to_le_bytes());
+                let value = |i: usize| {
+                    let off = 44 + stride * i;
+                    let mut b = [0u8; 4];
+                    b[..stride / 2].copy_from_slice(&bytes[off..off + stride / 2]);
+                    if bits == 32 {
+                        f32::from_le_bytes(b)
+                    } else {
+                        u32::from_le_bytes(b) as f32 / (1u32 << (bits - 1)) as f32
+                    }
+                };
+                assert_eq!(value(128), 0.);
+                for i in [65535, 65536, 65537, 131072] {
+                    assert!((value(i) - 0.125).abs() < 1e-5)
+                }
+            }
+        }
+    }
     // Only invoked explicitly by the Linux workflow with its isolated virtual
     // PulseAudio sink and monitor. Normal tests never open the microphone.
     #[cfg(target_os = "linux")]
@@ -638,11 +1016,15 @@ mod tests {
             .collect();
         let (mut plan, mixer) = setup(json!([t]), 0, (RATE * 4).into(), pcm);
         plan.record = true;
+        // Request a non-project device rate for both directions on the CI
+        // interface. The isolated Pulse sink itself runs at 48 kHz.
+        plan.options.rate = 44100;
         let state = Arc::new(State::new(mixer.controls.clone()));
         let shared = state.clone();
         let (tx, rx) = mpsc::channel();
         let handle = thread::spawn(move || stream(plan, mixer, shared, tx));
-        if rx.recv().is_ok() {
+        if let Ok(rates) = rx.recv() {
+            assert_eq!(rates, [44100, 44100]);
             thread::sleep(Duration::from_secs(3));
         }
         let bytes = Active {

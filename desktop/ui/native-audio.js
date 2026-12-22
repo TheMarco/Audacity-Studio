@@ -1,3 +1,4 @@
+import {RATE,duration,schedule} from './session.js';
 import {coefficients} from './rack.js';
 // Serialize transport changes, including rapid seeks. Cache immutable channel
 // arrays by identity, so a new play position only sends the new clip schedule.
@@ -29,23 +30,69 @@ export function readTake(buffer,at){
   }
   return {channels:pcm,at:at+delay,interrupted:!!bytes.getUint32(8,true)};
 }
+// Use a bounded packet even when a single channel spans many minutes.
+const chunk=2**21;
+async function prepare(tracks,frame,until,master,cancelled=()=>false){
+  if(cancelled())return null;
+  await retain(tracks.flatMap(t=>t.channels));
+  for(const track of tracks)for(const ch of track.channels){
+    if(cancelled())return null;
+    if(ids.has(ch))continue;
+    const id=++nextId;
+    const large=ch.byteLength>chunk;
+    const header=large?12:4;
+    for(let pos=0;pos<ch.byteLength;pos+=chunk){
+      if(cancelled()){await retain(tracks.flatMap(t=>t.channels));return null}
+      const n=Math.min(chunk,ch.byteLength-pos);
+      const packet=new Uint8Array(n+header);
+      const view=new DataView(packet.buffer);
+      view.setUint32(0,id,true);
+      if(large){view.setUint32(4,pos/4,true);view.setUint32(8,ch.length,true)}
+      packet.set(new Uint8Array(ch.buffer,ch.byteOffset+pos,n),header);
+      await invoke(large?'audio_part':'audio_source',packet);
+    }
+    ids.set(ch,id);
+  }
+  if(cancelled())return null;
+  return {frame,until,master:coefficients(master),tracks:tracks.map(({alternate,sourceFX,...t})=>
+    ({...t,rack:coefficients(t.rack),channels:t.channels.map(ch=>ids.get(ch))}))};
+}
+
+export function nativeWave(tracks,bits,{rate=RATE,frame=0,until=duration(tracks),master=[]}={}){
+  if(until<=frame||!schedule(tracks,frame).some(c=>c.delay<until-frame))
+    throw Error('Choose an audible track to export');
+  const depth=bits==='float'?32:bits;
+  const frames=Math.max(1,Math.round((until-frame)*rate/RATE));
+  const size=44+frames*depth/4;
+  if(size>0xffffffff)throw Error('WAV exceeds 4 GB. Choose a shorter range or lower resolution.');
+  const result={peak:0,size,frames};
+  async function* blocks(){
+    await serialize(async()=>{
+      const plan=await prepare(tracks,frame,until,master);
+      await invoke('audio_mix_begin',{plan,rate,bits:depth});
+    });
+    let remaining=size;
+    try{
+      while(remaining>0){
+        const packet=await invoke('audio_mix_read');
+        if(packet.byteLength<=4||packet.byteLength>remaining+4)throw Error('Incomplete mix');
+        result.peak=new DataView(packet).getFloat32(0,true);
+        const part=new Uint8Array(packet,4);
+        remaining-=part.byteLength;
+        yield part;
+      }
+    }finally{await invoke('audio_mix_end')}
+  }
+  result.parts=blocks();
+  return result;
+}
+
 export function nativePlay(tracks,frame,until,options,record,cancelled,failed,master=[]){
   return serialize(async()=>{
-    if(cancelled())return null;
-    await retain(tracks.flatMap(t=>t.channels));
-    for(const track of tracks)for(const ch of track.channels){
-      if(cancelled())return null;
-      if(ids.has(ch))continue;
-      const packet=new Uint8Array(ch.byteLength+4);
-      const id=++nextId;
-      new DataView(packet.buffer).setUint32(0,id,true);
-      packet.set(new Uint8Array(ch.buffer,ch.byteOffset,ch.byteLength),4);
-      await invoke('audio_source',packet);
-      ids.set(ch,id);
-    }
-    if(cancelled())return null;
-    const plan={frame,until,options,record,master:coefficients(master),tracks:tracks.map(t=>({...t,rack:coefficients(t.rack),channels:t.channels.map(ch=>ids.get(ch))}))};
-    await invoke('audio_start',{plan});
+    const plan=await prepare(tracks,frame,until,master,cancelled);
+    if(!plan)return null;
+    Object.assign(plan,{options,record});
+    const rates=await invoke('audio_start',{plan});
     if(cancelled()){await invoke('audio_stop');return null}
     const stereo=[new Float32Array(1024),new Float32Array(1024)];
     const peaks=new Float32Array(tracks.length);
@@ -56,7 +103,7 @@ export function nativePlay(tracks,frame,until,options,record,cancelled,failed,ma
     });
     let timer,stopping;
     const stream={
-      native:true,frame,elapsed:0,inputPeak:0,meters,strips,
+      native:true,rates,frame,elapsed:0,inputPeak:0,meters,strips,
       stop(){
         if(!stopping){
           clearTimeout(timer);
@@ -93,7 +140,7 @@ const prefKey='studio-audio-options';
 export function settings(){
   let saved;
   try{saved=JSON.parse(localStorage.getItem(prefKey))}catch{}
-  return {mode:'auto',input:'',output:'',buffer:0,stereo:false,overdub:true,correction:0,...saved,monitor:false};
+  return {mode:'auto',rate:0,inputChannel:0,outputChannel:0,input:'',output:'',buffer:0,stereo:false,overdub:true,correction:0,...saved,monitor:false};
 }
 export async function preferences(options){
   const d=document.querySelector('#audio-settings'),form=d.querySelector('form');
@@ -105,24 +152,46 @@ export async function preferences(options){
     return {inputs:[],outputs:[],host:'Native audio unavailable'};
   });
   for(const k of ['input','output']){
-    const list=devices[k+'s'];
+    const list=devices[k+'s'].map(d=>d.name??d);
     const names=Array.from(new Set(list));
     f[k].replaceChildren(new Option('System default',''),...names.map(s=>new Option(s,s)));
     if(options[k]&&!names.includes(options[k]))f[k].add(new Option(options[k]+' (unavailable)',options[k]));
   }
-  for(const key of ['input','output','buffer','mode','correction'])f[key].value=options[key];
+  for(const rate of [32000,44100,48000,88200,96000,176400,192000])f.rate.add(new Option(rate/1000+' kHz',rate));
+  for(const key of ['input','output','buffer','mode','correction','rate'])f[key].value=options[key];
   for(const key of ['stereo','overdub','monitor'])f[key].checked=options[key];
+  let initial=true;
   const sync=()=>{
+    const warnings=[];
+    for(const key of ['output','input']){
+      const selector=f[key+'Channel'];
+      const start=initial?options[key+'Channel']:Number(selector.value);
+      const selected=f[key].value||devices[key];
+      const spec=devices[key+'s'].find(d=>d.name===selected)?.channels;
+      const count=spec&&Object.keys(spec).length
+        ?(Number(f.rate.value)?spec[f.rate.value]??0:Math.max(...Object.values(spec))):2;
+      const pair=key==='output'||f.stereo.checked;
+      const choices=Math.max(0,count-(pair?1:0));
+      selector.replaceChildren();
+      for(let i=0;i<choices;i++)selector.add(new Option(pair?(i+1)+' + '+(i+2):'Input '+(i+1),i));
+      if(!choices){
+        selector.add(new Option('Unavailable',0));
+        warnings.push('Check '+key+' channels or choose Auto.');
+      }else if(start<choices)selector.value=start;
+    }
+    initial=false;
     const compat=f.mode.value==='web';
     d.querySelector('fieldset').disabled=compat;
     note.textContent=compat?'System playback and microphone. Recording pauses playback.':
-      devices.host+' · 48 kHz · Use headphones for overdubbing. Monitoring sends your input to the output.';
+      devices.host+' · '+(warnings.join(' ')||'48 kHz project · Device rates convert automatically. Use headphones for monitoring.');
   };
-  f.mode.onchange=sync;sync();
+  for(const key of ['mode','rate','input','output','stereo'])f[key].onchange=sync;
+  sync();
   return new Promise(resolve=>{
     d.onclose=()=>{
       if(d.returnValue!=='save')return resolve(options);
-      const next={mode:f.mode.value,input:f.input.value,output:f.output.value,buffer:Number(f.buffer.value),
+      const next={rate:Number(f.rate.value),inputChannel:Number(f.inputChannel.value),outputChannel:Number(f.outputChannel.value),
+        mode:f.mode.value,input:f.input.value,output:f.output.value,buffer:Number(f.buffer.value),
         correction:f.correction.valueAsNumber,stereo:f.stereo.checked,overdub:f.overdub.checked,monitor:f.monitor.checked};
       try{localStorage.setItem(prefKey,JSON.stringify({...next,monitor:false}))}catch{}
       resolve(next);

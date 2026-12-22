@@ -59,6 +59,11 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
         assert call("studio_state")["tracks"] == []
         demo = call("studio_demo")
         assert len(demo["tracks"]) == 4
+        assert "studio_mix_peak" in tools
+        mix = call("studio_mix_peak", rate=44100)
+        assert 0 < mix["samplePeak"] < 5 and mix["frames"] == 44100 * 16, mix
+        assert mix["bytes"] == mix["frames"] * 8 + 44
+        print("Disk-backed demo and native 44.1 kHz render passed", flush=True)
         if "--native-audio" in sys.argv:
             playing = call("studio_transport", action="play")
             assert playing["audio"] == "native", playing
@@ -113,6 +118,15 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
             assert call("studio_undo")["tracks"] == demo["tracks"]
             before = call("studio_loudness", track=1, clip=1)
             assert before["hasSignal"]
+            fx = call("studio_source_fx", track=1, action="add", id="builtin:Amplify", params={"Ratio":0.5})
+            assert fx["tracks"][0]["sourceFX"]["slots"][0]["params"]["Ratio"] == .5
+            wet = call("studio_loudness", track=1, clip=1)
+            assert 5.9 < before["samplePeakMaxDbfs"] - wet["samplePeakMaxDbfs"] < 6.1
+            call("studio_source_fx", track=1, action="bypass")
+            dry = call("studio_loudness", track=1, clip=1)
+            assert abs(dry["samplePeakMaxDbfs"] - before["samplePeakMaxDbfs"]) < .001
+            assert call("studio_source_fx", track=1, action="restore")["tracks"] == demo["tracks"]
+            print("Reversible source chain, bypass and restore passed", flush=True)
             call("studio_process", track=1, clip=1, id="builtin:Amplify", params={"Ratio":0.5})
             after = call("studio_loudness", track=1, clip=1)
             assert 5.9 < before["samplePeakMaxDbfs"] - after["samplePeakMaxDbfs"] < 6.1, (before, after)

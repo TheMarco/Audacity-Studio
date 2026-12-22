@@ -173,3 +173,15 @@ main>aside{position:relative;width:min(var(--studio-side,220px),40vw)}
 @media(max-width:1100px){main>aside{width:min(var(--studio-side,186px),40vw)}#scope .flex{gap:3px}#scope output{white-space:normal}}
 .clip b{padding-inline:15px}
 #layouts button.close{padding:4px 9px;font-size:21px}
+#track-source{width:100%;margin-top:6px;background:#343943;color:#dec8ff}
+#source-dialog{width:min(570px,94vw);max-height:92vh}
+#source-dialog h2{margin:0}
+#source-dialog .note{overflow-wrap:anywhere;line-height:1.5}
+#source-dialog button:not(.primary){background:#393e48}
+#source-dialog button[aria-pressed=true]{background:#24588f}
+#source-list{background:#16181d;padding:12px;border-radius:7px;margin:12px 0;color:#bfc4ce;line-height:1.5;overflow:auto;max-height:40vh}
+#source-list>div+div{margin-top:7px}
+#source-list strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#eee}
+#source-dialog output{display:block;min-height:34px;padding:8px 0;color:#ffd28a;overflow-wrap:anywhere}
+#source-dialog .flex:last-child{padding-top:12px;border-top:1px solid #41434b}
+#rack-dialog{max-height:93vh;overflow-y:auto}

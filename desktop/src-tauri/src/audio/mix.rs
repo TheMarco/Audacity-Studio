@@ -1,5 +1,6 @@
-// The render callback owns its cursors and filters. The UI only publishes
-// parameter targets and reads the meters. No IPC, locks or allocation here.
+// Long sessions run on the read-ahead producer, small ones in the callback.
+// The UI only publishes parameter targets and reads the meters.
+use super::storage::{Channel, Reader};
 use super::{Plan, RATE};
 use serde::Deserialize;
 use std::{
@@ -11,7 +12,7 @@ use std::{
     },
 };
 
-pub type Sources = HashMap<u32, Arc<Vec<f32>>>;
+pub(super) type Sources = HashMap<u32, Arc<Channel>>;
 #[derive(Deserialize)]
 pub struct Strip {
     pub channels: Vec<u32>,
@@ -199,7 +200,7 @@ fn filter(rack: &mut [Shelf], pair: &mut [f32; 2]) {
 }
 struct Voice {
     rack: Vec<Shelf>,
-    channels: Vec<Arc<Vec<f32>>>,
+    channels: Vec<Reader>,
     clips: Vec<Clip>,
     next: usize,
     active: Vec<usize>,
@@ -233,8 +234,8 @@ impl Voice {
                 return false;
             }
             let gain = clip.level(offset);
-            for (out, ch) in pair.iter_mut().zip(&self.channels) {
-                *out += ch[clip.start + offset] * gain;
+            for (out, ch) in pair.iter_mut().zip(&mut self.channels) {
+                *out += ch.at(clip.start + offset) * gain;
             }
             true
         });
@@ -307,7 +308,7 @@ impl Mixer {
             let current = balance(channels.len() == 1, t.pan, control.gain.get());
             mixer.voices.push(Voice {
                 rack: compile_rack(&t.rack)?,
-                channels,
+                channels: channels.into_iter().map(Reader::new).collect(),
                 active: Vec::with_capacity(t.clips.len()),
                 clips: t.clips,
                 next: 0,
@@ -319,6 +320,16 @@ impl Mixer {
             });
         }
         Ok(mixer)
+    }
+    pub fn needs_io(&self) -> bool {
+        self.voices
+            .iter()
+            .any(|v| v.channels.iter().any(Reader::needs_io))
+    }
+    pub fn failed(&self) -> bool {
+        self.voices
+            .iter()
+            .any(|v| v.channels.iter().any(Reader::failed))
     }
     pub fn begin(&mut self) {
         for v in &mut self.voices {
@@ -356,7 +367,11 @@ mod tests {
             "gain":0,"pan":0,"low":0,"high":0,"mute":false,"solo":false,"rack":[[0.5,0,0,0,0]]}]
         }))
         .unwrap();
-        let mut m = Mixer::new(&mut plan, &Sources::from([(1, Arc::new(vec![1.; 5]))])).unwrap();
+        let mut m = Mixer::new(
+            &mut plan,
+            &Sources::from([(1, Arc::new(Channel::Memory(vec![1.; 5])))]),
+        )
+        .unwrap();
         m.begin();
         assert_eq!(m.next(), [0.25, 0.25]);
         assert!(compile_rack(&[[1., 0., 0., 1.2, -0.8]]).is_err());
