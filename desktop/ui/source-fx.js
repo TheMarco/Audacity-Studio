@@ -1,5 +1,22 @@
 // A rendered chain runs on the source before timeline cuts, automation and
 // mix controls. Both versions stay playable, even with a missing processor.
+// The engine's VST3 identifier contains a machine-specific module path and
+// a portable class ID. A single module can provide several different effects.
+function classID(id){
+  return id?.startsWith('vst3:') ? /;([0-9a-f]{32})$/i.exec(id)?.[1].toUpperCase() : undefined;
+}
+export function sameProcessor(id,entry){
+  if(entry.id===id)return true;
+  const uid=classID(id);
+  return !!uid&&entry.family==='VST3'&&classID(entry.id)===uid;
+}
+export function resolveProcessor(id,catalog){
+  const exact=catalog.find(e=>e.id===id);
+  if(exact)return exact;
+  const matches=catalog.filter(e=>sameProcessor(id,e));
+  return matches.length===1?matches[0]:null;
+}
+
 export function validSourceFX(fx){
   return fx===undefined||!!fx&&typeof fx.bypass==='boolean'&&Array.isArray(fx.slots)&&
     fx.slots.length>0&&fx.slots.length<=16&&fx.slots.every(slot=>

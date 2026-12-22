@@ -16,6 +16,7 @@
 //   samplePeakMaxDbfs,truePeakMaxDbtp,hasSignal}.
 //
 // No DOM is touched at import time; the dialog is built inside editEffects().
+import {resolveProcessor,sameProcessor} from './source-fx.js';
 
 export const PROCESS_EFFECT_TYPE = 2;
 
@@ -33,6 +34,12 @@ export function selectDefaultEffect(effects) {
   const list = Array.isArray(effects) ? effects : [];
   if (!list.length) return null;
   return list.find((e) => /normaliz/i.test(`${e?.name ?? ''} ${e?.id ?? ''}`)) ?? list[0];
+}
+
+function effectInfo({vendor,family,category}){
+  // AU and VST3 categories already repeat the vendor in parentheses.
+  const group=category===`${family} (${vendor})`?family:category;
+  return [...new Set([vendor||family,group].filter(Boolean))].join(' · ');
 }
 
 export function effectCategories(effects) {
@@ -205,7 +212,7 @@ const skeleton = `
     <p class="fx-meta"></p>
     <p class="fx-desc"></p>
     <dl class="fx-loud" hidden></dl>
-    <fieldset class="fx-params"><legend>Parameters</legend><div class="fx-rows"></div></fieldset>
+    <fieldset class="fx-params" hidden><legend>Parameters</legend><div class="fx-rows"></div></fieldset>
     <p class="fx-error" role="alert" hidden></p>
     <div class="fx-status"><progress class="fx-progress" hidden></progress><span class="fx-status-text" role="status"></span></div>
   </section>
@@ -213,11 +220,11 @@ const skeleton = `
 <footer class="fx-foot">
   <div class="fx-foot-group">
     <button type="button" class="fx-play-orig">▶ Original</button>
-    <button type="button" class="fx-preview">Preview</button>
+    <button type="button" class="fx-preview" disabled>Preview</button>
     <button type="button" class="fx-play-proc" disabled>▶ Processed</button>
   </div>
   <div class="fx-foot-group">
-    <button type="button" class="fx-reset">Reset</button>
+    <button type="button" class="fx-reset" disabled>Reset</button>
     <button type="button" class="fx-cancel">Cancel</button>
     <button type="button" class="fx-apply fx-primary" disabled>Apply</button>
   </div>
@@ -299,6 +306,7 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
 
     if(sourceMode)applyBtn.textContent=sourceSlot?'Update processor':'Add processor';
     let all = [], selected = null, params = [], initial = {}, current = {};
+    let alternatives = [];
     let cache = null, busy = false, measuring = false, settled = false, request = 0;
     let audioCtx = null, activeSource = null;
     const editors = new Map();
@@ -411,7 +419,9 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
       applyBtn.disabled = previewBtn.disabled = resetBtn.disabled = playProcBtn.disabled = true;
       cache=null; stopAudio();
       nameEl.textContent=entry.name;
+      metaEl.textContent=effectInfo(entry);
       descEl.textContent='';
+      $('.fx-params').hidden=true;
       params = [];
       renderParams();
       try {
@@ -421,7 +431,7 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         params = raw.map(normalizeParam).filter((p) => p.key);
         initial = initialValues(params);
         current = { ...initial };
-        if(sourceSlot?.id===entry.id){
+        if(sourceSlot&&sameProcessor(sourceSlot.id,entry)){
           for(const p of params)if(Object.hasOwn(sourceSlot.params,p.key))
             current[p.key]=coerceParamValue(p,sourceSlot.params[p.key]);
         }
@@ -430,6 +440,7 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         nameEl.textContent = spec && typeof spec === 'object' && spec.name ? String(spec.name) : entry.name;
         descEl.textContent = spec && typeof spec === 'object' && spec.description ? String(spec.description) : '';
         renderParams();
+        $('.fx-params').hidden=false;
         applyBtn.disabled = previewBtn.disabled = resetBtn.disabled = false;
         setStatus(`${params.length} parameter${params.length === 1 ? '' : 's'} ready.`, false);
       } catch (err) {
@@ -452,16 +463,22 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         const item = el('li', 'fx-item', entry.name);
         item.setAttribute('role', 'option');
         item.tabIndex = 0;
-        const sub = `${entry.vendor || entry.family || ''}${entry.category ? ` · ${entry.category}` : ''}`.trim();
+        const sub = effectInfo(entry);
         if (sub) item.append(el('small', 'fx-sub', sub));
-        item.setAttribute('aria-selected', String(selected && selected.id === entry.id));
+        if (alternatives.includes(entry)) {
+          item.append(el('small','fx-sub',entry.id.slice(5,entry.id.lastIndexOf(';'))));
+        }
+        item.setAttribute('aria-selected', String(selected?.id === entry.id));
         if (selected && selected.id === entry.id) item.classList.add('fx-active');
         const pick = () => {
           if (busy || (selected && selected.id === entry.id)) return;
           selected = entry;
-          metaEl.textContent = `${entry.vendor || entry.family || 'Unknown vendor'} · ${entry.category || 'Effects'}`;
+          const old=listEl.querySelector('.fx-active');
+          old?.classList.remove('fx-active');
+          old?.setAttribute('aria-selected','false');
+          item.classList.add('fx-active');
+          item.setAttribute('aria-selected','true');
           clearError();
-          renderList();
           loadParams(entry, ++request);
         };
         item.onclick = pick;
@@ -571,13 +588,21 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         if (seen !== request) return;
         all = filterProcessEffects(Array.isArray(raw) ? raw : raw?.effects ?? []);
         refreshCategories();
-        selected = all.find(e=>e.id===sourceSlot?.id)??selectDefaultEffect(visible())??selectDefaultEffect(all);
-        if(sourceSlot&&selected?.id!==sourceSlot.id)showError('This processor is unavailable. Choose a replacement or cancel to keep the rendered sound.');
+        selected = sourceSlot ? resolveProcessor(sourceSlot.id,all) : selectDefaultEffect(visible())??selectDefaultEffect(all);
+        if(sourceSlot&&!selected){
+          alternatives=all.filter(entry=>sameProcessor(sourceSlot.id,entry));
+          if(alternatives.length)all=[...alternatives,...all.filter(entry=>!alternatives.includes(entry))];
+        }
         renderList();
         setStatus(all.length ? '' : 'No process effects found.', false);
         if (selected) {
-          metaEl.textContent = `${selected.vendor || selected.family || 'Unknown vendor'} · ${selected.category || 'Effects'}`;
+          listEl.querySelector('.fx-active')?.scrollIntoView({block:'nearest'});
           await loadParams(selected, seen);
+        } else if (sourceSlot) {
+          nameEl.textContent = sourceSlot.name;
+          descEl.textContent = alternatives.length ? 'Multiple installations match this plug-in. Choose one to use your saved settings.' :
+            'This processor is unavailable. Choose a replacement or cancel to keep the rendered sound.';
+          applyBtn.textContent='Replace processor';
         } else {
           nameEl.textContent = 'No effects';
           showError('The catalog returned no process (non-spectral) effects.');

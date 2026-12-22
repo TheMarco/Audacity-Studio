@@ -1,6 +1,6 @@
 import {processing} from './engine.js';
-import {editEffects} from './effects.js';
-import {checkLength,flatten,freeze,original,processSlots,swapSource} from './source-fx.js';
+import {editEffects,filterProcessEffects} from './effects.js';
+import {checkLength,flatten,freeze,original,processSlots,resolveProcessor,swapSource} from './source-fx.js';
 
 export async function sourceEditor(track,commit,listen,stop,available){
   const d=document.createElement('dialog');
@@ -19,9 +19,18 @@ export async function sourceEditor(track,commit,listen,stop,available){
   const list=$('#source-list'),report=$('output');
   const chain=()=>track.sourceFX?.slots??[];
   const fx=channels=>processing({name:track.name,channels},{start:0,frames:channels[0].length}).effects;
+  // Share one discovery pass across all processors in this edit.
+  let discovery;
+  const catalog=()=>discovery??=fx(track.channels).catalog().then(filterProcessEffects);
   async function process(channels,slot){
     report.textContent='Rendering '+slot.name+'…';
-    return fx(channels).apply(slot.id,slot.params);
+    let id=slot.id;
+    if(id.startsWith('vst3:')){
+      const entry=resolveProcessor(id,await catalog());
+      if(!entry)throw Error('Could not match '+slot.name+'. Edit that processor to choose a replacement or bypass it.');
+      id=entry.id;
+    }
+    return fx(channels).apply(id,slot.params);
   }
   function change(next){
     track=next;
@@ -31,7 +40,7 @@ export async function sourceEditor(track,commit,listen,stop,available){
   let pending=false;
   async function job(work){
     if(pending)return;
-    stop();pending=true;report.textContent='Preparing audio…';
+    stop();pending=true;discovery=undefined;report.textContent='Preparing audio…';
     for(const b of d.querySelectorAll('button'))b.disabled=true;
     try{
       const result=await work();
@@ -48,7 +57,7 @@ export async function sourceEditor(track,commit,listen,stop,available){
       const slots=chain().slice();
       const dry=original(track);
       const source=await processSlots(dry,slots.slice(0,i),process);
-      const edit=await editEffects({...fx(source),sourceMode:true,sourceSlot:slots[i]});
+      const edit=await editEffects({...fx(source),catalog,sourceMode:true,sourceSlot:slots[i]});
       if(!edit)return;
       slots[i]=edit.slot;
       const rendered=await processSlots(checkLength(dry,edit.channels),slots.slice(i+1),process);

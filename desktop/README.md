@@ -35,6 +35,8 @@ Choose **FX → Source FX → Add processor** to render an Audacity effect or a 
 
 Source FX uses the engine’s parameter controls and renders on change. There are no live vendor plug-in windows. Sessions with Source FX use the new ASDP v2 layout and store the original and rendered samples, so the track plays on machines without the plug-in. Editing the chain requires the processors. Sessions without Source FX still save in v1 format.
 
+When a VST3 moves to another folder or computer, Studio looks for the same plug-in by class ID. If several installations match, choose one by its path in **Edit**. If none match, choose a replacement or cancel to keep the rendered sound.
+
 ### Record and export
 
 Drop WAV stems together to open each on a separate track at zero. Click **Audio** in the footer to select devices, an output pair and a mono input or adjacent stereo pair. Auto selects a supported rate independently for each device. A manual rate requests the same rate on both devices. The native interface supports 32, 44.1, 48, 88.2, 96, 176.4 and 192 kHz when available. The mixer and project clock stay at 48 kHz. Start with Auto for the buffer size and use Compatibility if your device cannot open.

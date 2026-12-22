@@ -1,11 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {makeTrack,pack,readProject,split,unpackSession} from '../ui/session.js';
-import {flatten,freeze,processSlots,swapSource,original} from '../ui/source-fx.js';
+import {flatten,freeze,processSlots,swapSource,original,resolveProcessor,sameProcessor} from '../ui/source-fx.js';
 import {replaceClip} from '../ui/engine.js';
 const step=(db,bypass=false)=>({id:'gain',name:'Gain',params:{db},bypass});
 const dry=makeTrack('Vocal',[Float32Array.of(.1,.22,.3),Float32Array.of(-.3,-.21,.13)],42);
 const wet=dry.channels.map(c=>c.map(x=>x*.5));
+test('VST3 projects use a unique portable class ID when the installed path changes',()=>{
+  const uid='0CDBB66985D548A9BFD8371909D24BB3';
+  const id=String.raw`vst3:C:\Common Files\VST3\ADelay.vst3;${uid}`;
+  const installed={family:'VST3',id:'vst3:/usr/lib/vst3/ADelay.vst3;'+uid.toLowerCase()};
+  const other={...installed,id:'vst3:/home/user/.vst3/ADelay.vst3;'+uid};
+  const exact={...installed,id};
+  assert.equal(resolveProcessor(id,[installed]),installed);
+  assert.equal(resolveProcessor(id,[installed,other]),null);
+  assert.equal(resolveProcessor(id,[installed,exact]),exact);
+  assert.equal(sameProcessor(id,other),true);
+  assert.equal(resolveProcessor(id,[{...installed,id:installed.id.slice(0,-1)+'0'}]),null);
+  assert.equal(resolveProcessor(id,[{...installed,family:'Nyquist'}]),null);
+  assert.equal(resolveProcessor('nyquist:delay;'+uid,[installed]),null);
+  assert.equal(resolveProcessor('vst3:a;1234',[{family:'VST3',id:'vst3:b;1234'}]),null);
+});
 test('reordering and bypass recompute from the original samples',async()=>{
   let calls=[];
   const data=await processSlots(dry.channels,[step(-6),step(-8,true),step(3)],async(ch,slot)=>{

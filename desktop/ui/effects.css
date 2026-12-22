@@ -43,7 +43,7 @@ dialog.fx-dialog .fx-list { margin: 0; padding: 8px; list-style: none; overflow:
   border-right: 1px solid #101115; }
 dialog.fx-dialog .fx-item { padding: 8px 10px; border-radius: 7px; cursor: pointer;
   font-weight: 560; }
-dialog.fx-dialog .fx-item small.fx-sub { display: block; color: #9b9fa9;
+dialog.fx-dialog .fx-item small.fx-sub { display: block; color: #9b9fa9; overflow-wrap: anywhere;
   font-size: 11px; font-weight: 400; margin-top: 2px; }
 dialog.fx-dialog .fx-item:hover { background: #ffffff10; }
 dialog.fx-dialog .fx-item.fx-active { background: #187cf340;
