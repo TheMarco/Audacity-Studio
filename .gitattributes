@@ -4,6 +4,8 @@
 *.png -text
 *.gif -text
 *.jpg -text
+*.webp -text
+*.woff2 -text
 *.icns -text
 *.wav -text
 *.au -text

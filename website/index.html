@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Audacity Studio — Free audio editor for Mac</title>
+  <meta name="description" content="Record, edit and mix audio in a native Mac app built on Audacity’s engine. Explore multitrack editing, spectral tools, effects and optional AI workflows. Free and open source for Apple silicon.">
+  <meta name="theme-color" content="#06070b">
+  <meta property="og:title" content="Audacity Studio — Audacity, remastered.">
+  <meta property="og:description" content="A free, open-source recording and mixing studio built for Apple silicon.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="assets/social.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="favicon.png" type="image/png">
+  <link rel="preload" href="assets/fonts/manrope-latin-800-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+  <script src="demo.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="apple" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M17.05 12.54c-.03-2.74 2.25-4.07 2.35-4.13-1.29-1.88-3.29-2.14-4-2.17-1.68-.18-3.31 1.01-4.16 1.01-.88 0-2.2-1-3.62-.97-1.83.03-3.54 1.09-4.48 2.73-1.94 3.36-.5 8.29 1.36 11.01.94 1.33 2.03 2.82 3.45 2.76 1.39-.06 1.91-.89 3.58-.89 1.65 0 2.14.89 3.59.86 1.5-.03 2.44-1.34 3.34-2.69 1.08-1.54 1.51-3.06 1.53-3.14-.04-.01-2.91-1.11-2.94-4.38zM15.04 4.46c.75-.94 1.26-2.22 1.12-3.51-1.09.05-2.46.76-3.25 1.68-.7.81-1.33 2.14-1.17 3.38 1.23.09 2.52-.62 3.3-1.55z"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.6 11.6 0 0 0-3.66 22.61c.58.11.79-.25.79-.56v-2.16c-3.22.7-3.9-1.37-3.9-1.37-.53-1.34-1.29-1.69-1.29-1.69-1.05-.72.08-.71.08-.71 1.16.08 1.78 1.2 1.78 1.2 1.04 1.78 2.72 1.26 3.38.96.11-.75.41-1.26.74-1.55-2.57-.29-5.28-1.29-5.28-5.73 0-1.27.45-2.3 1.19-3.11-.12-.29-.51-1.47.11-3.07 0 0 .97-.31 3.19 1.19a11.08 11.08 0 0 1 5.8 0c2.21-1.5 3.18-1.19 3.18-1.19.63 1.6.24 2.78.12 3.07.74.81 1.19 1.84 1.19 3.11 0 4.45-2.71 5.43-5.3 5.72.42.36.79 1.07.79 2.15v3.18c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7z"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="currentColor" d="m7 4 12.5 8L7 20z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="zoom" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="download-icon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5m-13 5v4.5c0 .8.7 1.5 1.5 1.5h13a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
+  </svg>
+  <header class="site-nav wrap">
+    <a class="brand" href="#top"><img src="assets/pulse.png" alt="" width="38" height="38">Audacity Studio</a>
+    <nav id="navigation" aria-label="Main">
+      <a href="#studio">Studio</a>
+      <a href="#tools">AI &amp; MCP</a>
+      <a href="manual/index.html">Manual</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="nav-right">
+      <a class="github" href="https://github.com/TheMarco/Audacity-SwiftUI"><svg aria-hidden="true"><use href="#github"/></svg>GitHub</a>
+      <a class="button small" href="#download"><svg aria-hidden="true"><use href="#download-icon"/></svg>Download</a>
+      <button type="button" class="toggle" aria-expanded="false" aria-controls="navigation" aria-label="Open menu"><span></span><span></span></button>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="heading">
+      <div class="hero-copy">
+        <a class="version" href="https://github.com/TheMarco/Audacity-SwiftUI/releases/tag/v4.0.4"><span><i></i>Version 4.0.4</span>What’s new<svg aria-hidden="true"><use href="#next"/></svg></a>
+        <h1 id="heading">Audacity,<br><span>remastered.</span></h1>
+        <p class="lead">Record, edit, and mix in a native Mac audio studio. Built on the Audacity engine, free and open source.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/TheMarco/Audacity-SwiftUI/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg"><svg aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
+          <button class="button listen" type="button" data-demo aria-haspopup="dialog"><svg aria-hidden="true"><use href="#play"/></svg>Play demo</button>
+        </div>
+        <p class="platform">Apple silicon <span>·</span> macOS 14 or later <span>·</span> 21.3 MB</p>
+      </div>
+      <div class="hero-image"><img src="assets/headphones.webp" srcset="assets/headphones-small.webp 864w, assets/headphones.webp 1536w" sizes="(max-width: 760px) 100vw, 62vw" alt="" fetchpriority="high" width="1536" height="1024"></div>
+    </section>
+    <section class="showcase wrap" id="studio" data-gallery aria-label="Explore the workspace">
+      <button type="button" class="screen" data-full aria-label="Enlarge the Audacity Studio multitrack workspace">
+        <img src="assets/screens/multitrack.webp" alt="Three tracks with a piano, drums and bass, the Inspector, and the multitrack mixer in Audacity Studio" width="2920" height="1800">
+        <span class="enlarge"><svg aria-hidden="true"><use href="#zoom"/></svg></span>
+      </button>
+      <div class="tour">
+          <div class="choices" role="group" aria-label="Studio views">
+            <button type="button" aria-pressed="true" data-image="multitrack" data-title="Build the arrangement." data-copy="Record a take, split it with the Razor tool, then pull the fade handles to blend it into the next clip." data-alt="Electric piano, drum and bass tracks with the Inspector and mixer">Multitrack</button>
+            <button type="button" aria-pressed="false" data-image="waveform" data-title="Cut on the zero crossing." data-copy="Zoom into a single track and press Z to move the selection to nearby zero crossings. Trim a breath or bring up a quiet phrase." data-alt="A stereo recording open in the Waveform editor">Waveform</button>
+            <button type="button" aria-pressed="false" data-image="spectral" data-title="See the sound you want to remove." data-copy="Draw a box around a whistle or a stray note in the spectrogram. Apply Spectral EQ to just that slice of time and frequency." data-alt="A piano waveform above its color spectrogram">Spectral edit</button>
+            <button type="button" aria-pressed="false" data-image="mix" data-title="Give each track its place." data-copy="Set levels and pan, shape the tone in the effects rack, then ride the volume with automation. Use Audio Units, VST3 or the built-in effects." data-alt="Track faders and pan controls in the Studio mixer">Mixer</button>
+            <button type="button" aria-pressed="false" data-image="mastering" data-title="Check the final mix." data-copy="Watch the spectrum and stereo phase as you listen. Check loudness and true peak before exporting the full mix or individual regions." data-alt="Audio tracks and spectral layers above the master analysis panel">Mastering</button>
+          </div>
+          <div aria-live="polite" class="caption"><h3>Build the arrangement.</h3><p>Record a take, split it with the Razor tool, then pull the fade handles to blend it into the next clip.</p></div>
+      </div>
+    </section>
+
+    <section class="feature wrap" id="tools" data-gallery aria-labelledby="connected">
+      <div class="feature-copy">
+        <p class="eyebrow">AI &amp; MCP Studio</p>
+        <h2 id="connected">From an idea<br> to <span class="spectrum">audio tracks.</span></h2>
+        <div class="choices" role="group" aria-label="Audio providers">
+            <button type="button" aria-pressed="true" data-image="suno" data-title="Start with a song." data-copy="Describe the track or bring your own lyrics. Listen to takes inside Studio, then open a set of stems as separate tracks, all lined up at the start." data-alt="The Suno song composer with a written music prompt">Suno</button>
+            <button type="button" aria-pressed="false" data-image="voices" data-title="Turn a script into a voiceover." data-copy="Write the voiceover, choose a voice and review the model. Listen to the result, then add the take to your session." data-alt="An example voiceover script and voice controls in ElevenLabs">ElevenLabs</button>
+            <button type="button" aria-pressed="false" data-image="models" data-title="Find a model for the job." data-copy="Choose your team and project, then search public or project models. Studio carries your choice through setup and progress checks." data-alt="The Scenario model picker showing example search results">Scenario</button>
+            <button type="button" aria-pressed="false" data-image="mac" data-title="Hear a script read aloud." data-copy="Choose a voice installed on your Mac and adjust the pace. Generate the take locally, then add it at the playhead or on a new track. No account needed." data-alt="Mac Voices script editor and speaking rate control">Mac Voices</button>
+          </div>
+          <div aria-live="polite" class="caption"><h3>Start with a song.</h3><p>Describe the track or bring your own lyrics. Listen to takes inside Studio, then open a set of stems as separate tracks, all lined up at the start.</p></div>
+        <a class="detail-link" href="manual/index.html#providers">Connect your tools <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <figure>
+        <button type="button" class="screen" data-full aria-label="Enlarge the Suno song composer">
+          <img src="assets/screens/suno.webp" loading="lazy" width="2760" height="1790" alt="The Suno song composer with a written music prompt">
+          <span class="enlarge"><svg aria-hidden="true"><use href="#zoom"/></svg></span>
+        </button>
+        <figcaption>Example session. Available tools and credit costs depend on the provider.</figcaption>
+      </figure>
+    </section>
+
+    <section class="wrap faq" id="faq" aria-labelledby="questions">
+      <div>
+        <p class="eyebrow">Getting started</p>
+        <h2 id="questions">A few<br> questions.</h2>
+        <a class="detail-link" href="manual/index.html">Read the Studio manual <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <div class="answers">
+        <details><summary>Is Audacity Studio free?</summary><p>Yes. Record, edit, mix and export without a subscription or an account. Optional online services such as Suno and ElevenLabs have their own plans and credit costs.</p></details>
+        <details><summary>How does it relate to Audacity?</summary><p>Audacity Studio is an independent, open-source Mac app built on the <a href="https://www.audacityteam.org/">Audacity</a> audio engine. It pairs that engine with a SwiftUI interface and Metal-rendered waveforms and spectrograms. The <a href="https://github.com/TheMarco/Audacity-SwiftUI">source code</a> is available under the GPLv3.</p></details>
+        <details><summary>Will it run on my Mac?</summary><p>You need a Mac with Apple silicon and macOS 14 Sonoma or later. In the Apple menu, choose About This Mac to check your chip and macOS version.</p></details>
+        <details><summary>Can I open my existing projects?</summary><p>Choose File → Open Project to open .aup3 or .aup4 files. Use Save Project As to keep the original intact. You can also import audio straight into the timeline.</p></details>
+        <details><summary>Can I use my own plug-ins?</summary><p>Studio supports Audio Units, VST3 and Nyquist plug-ins. You can also start with the built-in effects and generators. See <a href="manual/index.html#mixing">Mixing and effects</a> for a first pass through the rack.</p></details>
+        <details><summary>Do I need an internet connection?</summary><p>The editor and Mac Voices work locally. Connect a remote service only when you want to use it. Studio supports compatible Model Context Protocol (MCP) servers, with each provider deciding which tools to offer.</p></details>
+      </div>
+    </section>
+
+    <section class="download wrap" id="download" aria-labelledby="get-studio">
+      <img src="assets/pulse.png" alt="" width="114" height="114" loading="lazy">
+      <h2 id="get-studio">Audacity Studio <span class="spectrum">4.0.4</span></h2>
+      <p>Free and open source for Apple silicon. Requires macOS 14 or later.</p>
+      <a class="button primary" href="https://github.com/TheMarco/Audacity-SwiftUI/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg"><svg aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
+      <div class="file-info"><span>DMG · 21.3 MB</span><a href="https://github.com/TheMarco/Audacity-SwiftUI/releases/download/v4.0.4/Audacity-Studio-4.0.4-macos-arm64.dmg.sha256">SHA-256</a><a href="https://github.com/TheMarco/Audacity-SwiftUI/releases">All releases</a></div>
+    </section>
+  </main>
+
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="assets/pulse.png" alt="" width="32" height="32">Audacity Studio</a>
+    <nav aria-label="Footer"><a href="manual/index.html">Manual</a><a href="https://github.com/TheMarco/Audacity-SwiftUI/issues">Report a bug</a><a href="https://github.com/TheMarco/Audacity-SwiftUI">GitHub</a><a href="https://github.com/TheMarco/Audacity-SwiftUI/blob/main/LICENSE.txt">License</a></nav>
+    <p>An independent project by <a href="https://github.com/TheMarco">TheMarco</a>, built on the work of the <a href="https://www.audacityteam.org/">Audacity</a> community.</p>
+  </footer>
+
+  <dialog class="viewer" aria-label="Studio screenshot">
+    <button class="round dismiss" aria-label="Close screenshot"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+    <button class="full-image" aria-label="Zoom in"><img alt=""></button>
+  </dialog>
+  <dialog class="demo" aria-labelledby="song">
+    <button class="round dismiss" aria-label="Close demo"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+    <p class="eyebrow">Interactive browser demo</p>
+    <h2 id="song">After Hours</h2>
+    <p class="demo-info">120 BPM · Adjust each track as the loop plays.</p>
+    <div id="stems"></div>
+    <div class="transport">
+      <button class="round" id="playback" aria-label="Play"><svg aria-hidden="true"><use href="#play"/></svg></button>
+      <time>0:00</time>
+      <input type="range" id="seek" min="0" max="16" value="0" step="0.01" aria-label="Playback position">
+      <span>0:16</span>
+      <button id="reset-mix">Reset mix</button>
+    </div>
+    <p role="status"></p>
+  </dialog>
+</body>
+</html>

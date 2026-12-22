@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Studio manual — Audacity Studio for Mac</title>
+  <meta name="description" content="Learn recording, editing, mixing, effects, Suno stems and export in Audacity Studio. Includes keyboard shortcuts and troubleshooting for Mac.">
+  <link rel="icon" href="../favicon.png" type="image/png">
+  <link rel="stylesheet" href="../styles.css">
+  <script src="../manual.js" defer></script>
+</head>
+<body class="manual" id="top">
+  <a class="skip" href="#chapters">Skip to chapters</a>
+  <header class="site-nav wrap">
+    <a class="brand" href="../index.html"><img src="../assets/pulse.png" alt="" width="38" height="38">Audacity Studio</a>
+    <a class="button small" href="../index.html#download">Download</a>
+  </header>
+  <main class="wrap">
+    <aside>
+      <label for="search">Search the manual</label>
+      <input type="search" id="search" placeholder="Try “stems” or “fade”" autocomplete="off" aria-controls="chapters">
+      <nav aria-label="Chapters">
+        <a href="#install">Install on Mac</a>
+        <a href="#first-session">First session</a>
+        <a href="#recording">Recording</a>
+        <a href="#timeline">Timeline and clips</a>
+        <a href="#waveform">Waveform and spectral editing</a>
+        <a href="#mixing">Mixing and effects</a>
+        <a href="#workspaces">Workspaces and panels</a>
+        <a href="#providers">Providers and AI tools</a>
+        <a href="#suno">Suno music and stems</a>
+        <a href="#export">Export and project files</a>
+        <a href="#shortcuts">Keyboard shortcuts</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+      </nav>
+      <p role="status"></p>
+    </aside>
+    <article class="guide" id="chapters">
+      <p class="eyebrow">Audacity Studio 4.0.4 · Mac</p>
+      <h1>Studio <span class="spectrum">manual.</span></h1>
+      <p class="lead">Take a recording from the first take to the finished mix, or jump to the tool you need.</p>
+<section id="install">
+<h2>Install on Mac</h2>
+<p>You’ll need a Mac with Apple silicon running macOS 14 or later. To check, choose About This Mac from the Apple menu.</p>
+<ol>
+<li><a href="../index.html#download">Download Audacity Studio</a> and open the .dmg file.</li>
+<li>Drag Audacity Studio into Applications. Open it from there, then eject the disk image.</li>
+<li>Connect your microphone or interface before setting up a recording. Allow microphone access when macOS asks.</li>
+</ol>
+<p>Studio includes effects, generators and Nyquist plug-ins. It can also load compatible Audio Units and VST3 plug-ins installed on your Mac. Some formats, including M4A, AC3, WMA and Matroska, require a separate FFmpeg installation. Restart Studio after installing it.</p>
+</section>
+
+<section id="first-session">
+<h2>First session</h2>
+<p>For a quick tour, open the demo session from More tools (…). Press <kbd>Space</kbd> to listen, then click a clip to see its controls in the Inspector.</p>
+<img src="../assets/screens/multitrack.webp" width="2920" height="1800" loading="lazy" alt="Multitrack timeline with the Media panel on the left, the Inspector on the right and mixer below">
+<ol>
+<li>Choose File → New Multitrack Session to start fresh. Use File → Open Project for an existing .aup3 or .aup4 file.</li>
+<li>Drag a recording onto the timeline or choose File → Import → Audio Files.</li>
+<li>Choose Save Project. To try a different edit while keeping the original, use Save Project As.</li>
+</ol>
+<p>The numbers on the display describe your project. An empty session starts at 120 BPM, 4/4 and 48 kHz. Click the tempo area to change the grid tempo or time signature. Importing a song leaves its original speed intact.</p>
+</section>
+
+<section id="recording">
+<h2>Recording</h2>
+<p>Choose Transport → Audio Hardware and Preferences. Select your input, output, sample rate and buffer size. Try a smaller buffer if the monitor sounds delayed, or a larger one if you hear crackles.</p>
+<ol>
+<li>In Multitrack, add a mono track for one microphone or a stereo track for a pair.</li>
+<li>Click <kbd>R</kbd> in the track header to arm the track. For live monitoring, put on headphones and enable input monitoring in Transport.</li>
+<li>Speak or play your loudest passage. Turn down the input on your interface if the meter reaches the top.</li>
+<li>Click the ruler where the take should start, or press <kbd>Home</kbd> to go to the beginning.</li>
+<li>Click Record. When you finish, click Stop and save the project.</li>
+</ol>
+<p>For a second take, disarm the first track and arm a new one. Use the Mute and Solo buttons to compare them.</p>
+</section>
+
+<section id="timeline">
+<h2>Timeline and clips</h2>
+<p>Use <kbd>V</kbd> to move clips, <kbd>T</kbd> to select a time range and <kbd>R</kbd> to cut with the Razor. Hold Shift when choosing the Razor to cut all tracks together.</p>
+<ol>
+<li>Drag the clip header to move it. Drag either edge to trim it.</li>
+<li>Press <kbd>G</kbd> for snapping. Choose a note division in the grid menu. Hold Option as you drag to ignore the grid temporarily.</li>
+<li>Place the playhead and choose Edit → Split Clip at Playhead. Use Join Clips to reconnect the pieces.</li>
+<li>Drag the diamonds on a selected clip to fade in or out. Use Equal Power Crossfade Clips to blend adjacent takes.</li>
+</ol>
+<h3>Zoom and playback speed</h3>
+<p>Press <kbd>+</kbd> or <kbd>−</kbd> to zoom, <kbd>⌘</kbd> <kbd>E</kbd> to fill the view with a selection, or <kbd>⌘</kbd> <kbd>0</kbd> to fit the whole session. At the bottom right, drag the slider between the magnifying glasses to zoom. The separate speed slider changes how fast you hear the recording. Double-click the speed slider to return to 1×.</p>
+<p>Use <kbd>L</kbd> to loop a passage and <kbd>M</kbd> to add a marker. For exact edits, type selection endpoints in seconds in the Inspector. Press Return to apply or Escape to cancel.</p>
+</section>
+
+<section id="waveform">
+<h2>Waveform and spectral editing</h2>
+<p>Select a track and press <kbd>⌘</kbd> <kbd>1</kbd>. Waveform view shows amplitude over time. The spectrogram below it shows low frequencies at the bottom and high frequencies at the top.</p>
+<img src="../assets/screens/spectral.webp" width="2920" height="1800" loading="lazy" alt="A selection spans the piano waveform and the same interval in the spectrogram">
+<h3>Repair a click or a noisy pause</h3>
+<ol>
+<li>Select the problem area with Time Selection and zoom in. Press <kbd>Z</kbd> to move the cut boundaries to nearby zero crossings.</li>
+<li>Use Silence Audio to preserve timing or ripple Delete to close the gap. For a quieter phrase, adjust the gain of the selection.</li>
+<li>For steady background noise, select a sample of the noise alone and choose Capture Noise Print. Select the passage to repair, then preview Noise Reduction.</li>
+<li>For a whistle or narrow band of noise, draw a Spectral Marquee around it and try Spectral EQ or Spectral Delete.</li>
+</ol>
+<p>Listen from just before the edit to catch any discontinuity. Press <kbd>⌘</kbd> <kbd>2</kbd> to return to Multitrack.</p>
+</section>
+
+<section id="mixing">
+<h2>Mixing and effects</h2>
+<p>Press <kbd>⌘</kbd> <kbd>3</kbd> for the mixer. Start with the most important voice or instrument, then bring up the other tracks one by one. Check the balance at a low listening volume.</p>
+<ol>
+<li>Adjust the faders and pan controls. To enter precise values, type gain in dB and pan in percent in the Inspector. Negative pan moves left.</li>
+<li>Open the FX Rack and choose Track FX or Master Bus. Each rack has up to 16 slots. Start with an EQ or compressor and compare with the effect bypassed.</li>
+<li>Use the Effects menu for Audio Units, VST3 and Nyquist. Repeat Last Effect reuses the previous settings.</li>
+<li>Use Mix and Render to New Track to keep an editable version of the arrangement alongside a rendered mix. Solo the render so you hear it once.</li>
+</ol>
+<img src="../assets/screens/mastering.webp" width="2920" height="1800" loading="lazy" alt="Mastering workspace with track spectrograms and the analysis dock">
+<p>Press <kbd>⌘</kbd> <kbd>4</kbd> for Meters &amp; Scope. Watch the spectrum and stereo phase, then run Broadcast Loudness and True Peak and Quick Clipping Scan before delivery.</p>
+</section>
+
+<section id="workspaces">
+<h2>Workspaces and panels</h2>
+<p>Open Workspace and choose Multitrack, Spectral Edit, Mastering or Voice / Podcast. Each preset remembers a different arrangement of editors and panels.</p>
+<ol>
+<li>Use the buttons beside Workspace to toggle the sidebar, bottom panel and Inspector. Drag a divider to resize or double-click it to restore the default.</li>
+<li>Choose Focus Editor to hide the panels temporarily. Choose Restore Panels to bring them back.</li>
+<li>Use the Inspector’s (…) menu to move it into the sidebar. With Solo Sections on, opening a section folds the others.</li>
+<li>Choose Save Workspace As to name your layout. Update stores later changes. Save as Startup opens Studio with your chosen layout.</li>
+</ol>
+<p>Layouts also remember track height, grid and follow settings, time format and spectral display options. Deleting a custom workspace leaves the project open.</p>
+</section>
+
+<section id="providers">
+<h2>Providers and AI tools</h2>
+<p>Open More tools (…) → AI &amp; MCP Studio → Connect. Choose the service you want. Online providers can charge credits for requests. Review the model, inputs and price before running a job.</p>
+<h3>Make a voiceover on your Mac</h3>
+<p>Choose Free / Local → Open Mac Voices. Type a script or try an example, choose an installed voice and set the speaking rate. Click Generate speech. Listen in Results, then add the take at the playhead or on a new track. This works locally without an account.</p>
+<img src="../assets/screens/mac.webp" width="2760" height="1790" loading="lazy" alt="Example Mac Voices script, voice choice and speaking rate">
+<h3>Connect other tools</h3>
+<ul>
+<li><strong>ElevenLabs.</strong> Sign in through the browser and select a workspace. For Voiceover, write your script, choose a voice and check the model.</li>
+<li><strong>Scenario.</strong> Choose a team and project, then search Public models or Project models. You can also use Run a workflow when available.</li>
+<li><strong>fal.ai, Scenario and Replicate.</strong> Use Find a model, search by task and select Set up. If a version is missing, check the provider’s model page for its exact ID.</li>
+<li><strong>Custom MCP servers.</strong> Add the server in Connect. All tools lists the actions the server makes available. Switch to JSON for complex inputs.</li>
+</ul>
+<p>For queued jobs, choose Check progress in Results. Use Get job output if the provider offers a separate download step. Sign out from Connect on shared Macs.</p>
+</section>
+
+<section id="suno">
+<h2>Suno music and stems</h2>
+<p>Choose AI &amp; MCP Studio → Connect → Music &amp; SFX → Sign in with Suno. Complete sign-in in the browser. Creating songs or splitting stems can use credits.</p>
+<ol>
+<li>Choose Song, describe the music and click Create song. For your own words, select My lyrics and provide a style. You can also open Recent songs to work with an existing track.</li>
+<li>In Results, choose Listen, then press Play in the embedded player. Previewing a song does not request a paid download.</li>
+<li>Choose Get MP3 for the full mix. For separate tracks, choose Get stems, then Vocals + instrumental or 12 individual parts. Check the credit charge before approving.</li>
+<li>Choose a take and a format. Click Open in Multitrack and review any download charge. The parts arrive on separate tracks at 0:00. One Undo removes the entire import.</li>
+</ol>
+<p>If you stop waiting for a split, Suno may still finish it. Reopen the same result during this Studio session and check progress before starting another job.</p>
+</section>
+
+<section id="export">
+<h2>Export and project files</h2>
+<p>Save the editable project first. Export creates an audio file you can share with someone who doesn’t have Studio.</p>
+<ol>
+<li>Listen through the mix, check the fades and choose Edit Metadata Tags to add the title and artist.</li>
+<li>Choose File → Export → Export Audio. Pick the format, sample rate, bit depth and channels required for delivery.</li>
+<li>Use Export Multiple for chapters or loop packs, or Export Labels and Markers for a cue sheet.</li>
+<li>Open the exported file in another player and check the start, end and loudness.</li>
+</ol>
+<p>Keep the .aup3 or .aup4 file for revisions. For repeated exports, explore Macros and Batch Processing.</p>
+</section>
+
+<section id="shortcuts">
+<h2>Keyboard shortcuts</h2>
+<p>Tool keys apply when you’re working in the editor. With a slider, knob or fader focused, press the arrow keys to adjust it, Return to reset or Escape to release focus.</p>
+<table>
+<thead>
+<tr><th>Action</th><th>Shortcut</th></tr>
+</thead>
+<tbody>
+<tr><td>Play or pause</td><td><kbd>Space</kbd></td></tr>
+<tr><td>Record</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>R</kbd></td></tr>
+<tr><td>New Multitrack Session</td><td><kbd>Command</kbd> <kbd>N</kbd></td></tr>
+<tr><td>Open Project</td><td><kbd>Command</kbd> <kbd>O</kbd></td></tr>
+<tr><td>Save Project</td><td><kbd>Command</kbd> <kbd>S</kbd></td></tr>
+<tr><td>Save Project As</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>S</kbd></td></tr>
+<tr><td>Import Audio Files</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>I</kbd></td></tr>
+<tr><td>Export Audio or Export Multiple</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>E</kbd></td></tr>
+<tr><td>Undo</td><td><kbd>Command</kbd> <kbd>Z</kbd></td></tr>
+<tr><td>Redo</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>Z</kbd></td></tr>
+<tr><td>Cut</td><td><kbd>Command</kbd> <kbd>X</kbd></td></tr>
+<tr><td>Split Cut Selection</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>X</kbd></td></tr>
+<tr><td>Copy</td><td><kbd>Command</kbd> <kbd>C</kbd></td></tr>
+<tr><td>Paste at playhead</td><td><kbd>Command</kbd> <kbd>V</kbd></td></tr>
+<tr><td>Select All</td><td><kbd>Command</kbd> <kbd>A</kbd></td></tr>
+<tr><td>Deselect</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>A</kbd></td></tr>
+<tr><td>Delete with ripple</td><td><kbd>Command</kbd> <kbd>Delete</kbd></td></tr>
+<tr><td>Silence Audio</td><td><kbd>Command</kbd> <kbd>L</kbd></td></tr>
+<tr><td>Trim to Selection</td><td><kbd>Command</kbd> <kbd>T</kbd></td></tr>
+<tr><td>Split Clip at Playhead</td><td><kbd>Command</kbd> <kbd>K</kbd></td></tr>
+<tr><td>Split All Tracks at Playhead</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>K</kbd></td></tr>
+<tr><td>Join Clips</td><td><kbd>Command</kbd> <kbd>J</kbd></td></tr>
+<tr><td>Split Clip at Playhead alternate</td><td><kbd>Command</kbd> <kbd>I</kbd></td></tr>
+<tr><td>Waveform View</td><td><kbd>Command</kbd> <kbd>1</kbd></td></tr>
+<tr><td>Multitrack View</td><td><kbd>Command</kbd> <kbd>2</kbd></td></tr>
+<tr><td>Toggle Mixer</td><td><kbd>Command</kbd> <kbd>3</kbd></td></tr>
+<tr><td>Toggle Meters and Scope</td><td><kbd>Command</kbd> <kbd>4</kbd></td></tr>
+<tr><td>Zoom to Fit Session</td><td><kbd>Command</kbd> <kbd>0</kbd></td></tr>
+<tr><td>Zoom to Selection</td><td><kbd>Command</kbd> <kbd>E</kbd></td></tr>
+<tr><td>Toggle Spectral Frequency Display</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>D</kbd></td></tr>
+<tr><td>Capture Noise Print</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>P</kbd></td></tr>
+<tr><td>Broadcast Loudness and True Peak</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>L</kbd></td></tr>
+<tr><td>AI &amp; MCP Studio</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>M</kbd></td></tr>
+<tr><td>Agent Hub</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>M</kbd></td></tr>
+<tr><td>Focus Editor or Restore Panels</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>0</kbd></td></tr>
+<tr><td>Toggle Sidebar</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>S</kbd></td></tr>
+<tr><td>Toggle Inspector</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>I</kbd></td></tr>
+<tr><td>Show Effects Rack</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>F</kbd></td></tr>
+<tr><td>Previous or next audio track</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>Up</kbd> or <kbd>Option</kbd> <kbd>Command</kbd> <kbd>Down</kbd></td></tr>
+<tr><td>Previous or next clip</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>Left</kbd> or <kbd>Option</kbd> <kbd>Command</kbd> <kbd>Right</kbd></td></tr>
+<tr><td>Add Stereo Audio Track</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>N</kbd></td></tr>
+<tr><td>Add Marker at Playhead</td><td><kbd>Command</kbd> <kbd>B</kbd></td></tr>
+<tr><td>Repeat Last Effect</td><td><kbd>Command</kbd> <kbd>R</kbd></td></tr>
+<tr><td>Audio Hardware and Preferences</td><td><kbd>Command</kbd> <kbd>,</kbd></td></tr>
+<tr><td>Move tool</td><td><kbd>V</kbd></td></tr>
+<tr><td>Time Selection tool</td><td><kbd>T</kbd></td></tr>
+<tr><td>Razor tool or Razor All with Shift</td><td><kbd>R</kbd></td></tr>
+<tr><td>Slip tool</td><td><kbd>Y</kbd></td></tr>
+<tr><td>Automation tool</td><td><kbd>E</kbd></td></tr>
+<tr><td>Spectral Marquee tool</td><td><kbd>B</kbd></td></tr>
+<tr><td>Time Stretch tool</td><td><kbd>S</kbd></td></tr>
+<tr><td>Toggle snapping</td><td><kbd>G</kbd></td></tr>
+<tr><td>Toggle loop</td><td><kbd>L</kbd></td></tr>
+<tr><td>Add marker</td><td><kbd>M</kbd></td></tr>
+<tr><td>Pause or resume</td><td><kbd>P</kbd></td></tr>
+<tr><td>Find zero crossings</td><td><kbd>Z</kbd></td></tr>
+<tr><td>Jump to start</td><td><kbd>J</kbd> or <kbd>Home</kbd></td></tr>
+<tr><td>Jump to end</td><td><kbd>K</kbd> or <kbd>End</kbd></td></tr>
+<tr><td>Zoom in or out</td><td><kbd>+</kbd> or <kbd>-</kbd></td></tr>
+<tr><td>Deselect all</td><td><kbd>Escape</kbd></td></tr>
+</tbody>
+</table>
+</section>
+<section id="troubleshooting">
+<h2>Troubleshooting</h2>
+<h3>No sound or no input</h3>
+<p>Check your cables and select the input and output in Audio Hardware and Preferences. For recording, check microphone access in System Settings and arm the track. Check for a muted track or another track in Solo.</p>
+<h3>Clicks at edit points</h3>
+<p>Zoom into the cut, press <kbd>Z</kbd> to find zero crossings and add short fades. For adjacent clips, try Equal Power Crossfade Clips.</p>
+<h3>Playback sounds too fast or slow</h3>
+<p>Double-click the playback speed slider at the bottom of the window to reset it to 1×.</p>
+<h3>Missing formats or plug-ins</h3>
+<p>Install a compatible FFmpeg runtime for additional formats and restart Studio. Rescan Audio Units and VST3 plug-ins from Effects.</p>
+<h3>A panel disappeared</h3>
+<p>Choose Workspace → Restore Panels, or reset the current built-in layout. If a problem persists, <a href="https://github.com/TheMarco/Audacity-SwiftUI/issues">open an issue on GitHub</a> with the app version, macOS version and steps to reproduce it.</p>
+</section>
+      <a class="detail-link" href="#top">Back to top ↑</a>
+    </article>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="../index.html"><img src="../assets/pulse.png" alt="" width="32" height="32">Audacity Studio</a>
+    <nav aria-label="Footer"><a href="../index.html">Overview</a><a href="../index.html#faq">FAQ</a><a href="https://github.com/TheMarco/Audacity-SwiftUI">GitHub</a></nav>
+  </footer>
+</body>
+</html>

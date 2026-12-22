@@ -1,0 +1,12 @@
+# Audacity Studio website assets
+
+The headphone artwork was generated with OpenAI ImageGen. The site uses headphones.webp and headphones-small.webp. The social preview is a capture of the finished hero. The icon and editor screens come from Audacity Studio. Provider screens show example sessions with illustrative data. The demo loop is synthesized locally in demo.js.
+
+Manrope is distributed with its SIL Open Font License in assets/fonts/Manrope-LICENSE.txt.
+
+## Headphone artwork prompt
+
+Use case: ads-marketing
+Asset type: cinematic, ultra-premium key art for a professional Mac audio editor website. Artwork only, absolutely NO letters, no logo, no UI. Wide landscape 3:2 image, high definition.
+Subject: One exquisite, unbranded pair of black high-end over-ear studio headphones floats at a dramatic 3/4 product angle, the bridge at top arching back to the right, earcups at lower left and lower right. Physical realism and perfect industrial design, chunky matte graphite anodized aluminum outer cups with closely spaced concentric machined grooves, knurled dark steel, subtle shining chamfered edges and tactile black leather padded band and plump fine-grain ear pads. An impressive exquisitely fine sculptural ribbon of light, made from hundreds of undulating luminous filaments forming an audio waveform, sweeps through and wraps around the headphones. Waves pass both behind and in front of the earcups in one flowing S gesture. Electric cyan becoming blue, saturated violet and finally hot magenta, with fine spray of glowing points around the threads. It should feel alive like music is emanating from them. Black details are still strongly defined by silvery white rim lighting along the top and fine cyan on the left and magenta rim light on the right. The headband and both earcups readable with real dimensional depth. Product photography almost hyperreal, Houdini light painting, boutique audiophile, artistic and restrained. Rich inky black limbo backdrop fading to pure near black all around, with a very subtle diffused pool of reflected color beneath floating earcups. No scenery, no wires, no straight horizon.
+Composition: headphones are the center of this asset, fill about 85% of image height with a little breathing room above and below, completely in frame, slight tilt, compelling bold silhouette. Colorful rippling filaments extend left and right almost to side edges and fade into absolute black. No typography, people, stars, galaxies, flares, equalizer bars, watermarks, branding or extra objects.
