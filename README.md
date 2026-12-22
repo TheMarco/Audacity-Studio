@@ -10,6 +10,8 @@
 
 **Audacity Studio is a free, open-source, AI-first audio editor for Mac.** Start with a microphone, a folder of recordings or a song idea. Record takes, cut clips, automate a mix and export the master in one native SwiftUI and Metal workspace.
 
+**Audacity engine updates** · We review changes to Audacity’s C++ engine and bring relevant fixes into Studio. GitHub’s “behind” count includes changes across all of Audacity, even fixes we’ve applied independently. [See what changed, what we tested and which updates are in development](docs/engine-updates.md).
+
 [![The multitrack editor with three aligned tracks, an inspector and a live mixer](website/assets/screens/multitrack.webp)](https://themarco.github.io/Audacity-Studio/#studio)
 
 ## From a song idea to twelve tracks
