@@ -1,0 +1,39 @@
+<svg viewBox="0 0 1024 1024" width="1024" height="1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="body" x2="0" y2="1">
+      <stop stop-color="#303948"/><stop offset=".45" stop-color="#141c29"/><stop offset="1" stop-color="#090e17"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#697380"/><stop offset=".46" stop-color="#283445"/><stop offset="1" stop-color="#060911"/>
+    </linearGradient>
+    <linearGradient id="band" x2="0" y2="1">
+      <stop stop-color="#ffffff"/><stop offset=".35" stop-color="#e3ebf3"/><stop offset=".78" stop-color="#91a3b9"/><stop offset="1" stop-color="#718197"/>
+    </linearGradient>
+    <linearGradient id="shell" x2=".94" y2=".32">
+      <stop stop-color="#657991"/><stop offset=".25" stop-color="#ccd9ea"/><stop offset=".68" stop-color="#ffffff"/><stop offset="1" stop-color="#bbc6d9"/>
+    </linearGradient>
+    <linearGradient id="cushion" x2="0" y2="1">
+      <stop stop-color="#f6fbff"/><stop offset=".52" stop-color="#c9d7e7"/><stop offset="1" stop-color="#8d9eb6"/>
+    </linearGradient>
+    <linearGradient id="audio" gradientUnits="userSpaceOnUse" x1="435" y1="408" x2="568" y2="718">
+      <stop stop-color="#9bffe3"/><stop offset=".34" stop-color="#4de2d0"/><stop offset=".67" stop-color="#36c3ef"/><stop offset="1" stop-color="#3886ff"/>
+    </linearGradient>
+    <path id="tile" d="M512 100C698 100 792 100 858 166S924 326 924 512 924 792 858 858 698 924 512 924 232 924 166 858 100 698 100 512 100 232 166 166 326 100 512 100Z"/>
+    <path id="arch" d="M246 587V515a266 266 0 0 1 532 0v72"/>
+    <g id="ear">
+      <path d="M296 515a88 88 0 0 0-88 88v45a88 88 0 0 0 88 88z" fill="url(#shell)"/>
+      <rect x="281" y="493" width="72" height="266" rx="35" fill="#111926"/>
+      <rect x="294" y="497" width="59" height="254" rx="29.5" fill="url(#cushion)"/>
+    </g>
+  </defs>
+  <use href="#tile" transform="translate(0 12)" fill="#070a13" opacity=".2"/>
+  <use href="#tile" fill="url(#body)" stroke="url(#edge)" stroke-width="6"/>
+  <g fill="none">
+    <use href="#arch" stroke="#070c14" stroke-width="72" transform="translate(0 8)"/>
+    <use href="#arch" stroke="url(#band)" stroke-width="67"/>
+  </g>
+  <use href="#ear"/>
+  <use href="#ear" transform="translate(1024 0) scale(-1 1)"/>
+  <path fill="none" stroke="url(#audio)" stroke-width="38" stroke-linecap="round"
+    d="M403 536v65 M457 488v163 M512 408v313 M567 464v212 M621 522v95"/>
+</svg>
