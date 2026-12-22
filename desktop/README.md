@@ -10,6 +10,10 @@ Drop a set of WAV stems together to open each on a separate track, aligned at ze
 
 The preview keeps its audio in memory and is intended for small and medium sessions. Other audio codecs and recording depend on the OS and webview. There is no background playback while recording. Session files are specific to the preview. For interchange use WAV stems. Direct Suno and ElevenLabs connections, the Studio MCP server, spectral editing, AU/VST hosting and native Audacity project support remain outside this preview.
 
+## Software updates
+
+Use **Updates** in the footer to check for new Desktop Preview releases, change the daily check and automatic download settings, or skip a version. Verified updates install when you quit normally. You can cancel a pending update before quitting. If you use a Debian package, update through your package manager or download the new package. Background checks are off during MCP sessions. The full Mac app has a separate release channel.
+
 ## Connect an assistant
 
 Configure a local stdio MCP server in your assistant. Use the installed executable as the command, with one argument, `--mcp`. For example on a Mac with the preview in Applications

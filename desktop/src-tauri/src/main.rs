@@ -1,7 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updates;
 use std::io::Write;
 use tauri::ipc::{InvokeBody, Request};
+use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
 // Keep the native picker and the file operation together. The frontend only
@@ -69,12 +71,33 @@ fn send_reply(line: String) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(updates::Updater::default())
         .invoke_handler(tauri::generate_handler![
+            updates::get_update_preferences,
+            updates::set_update_preferences,
+            updates::check_for_updates,
+            updates::prepare_update,
+            updates::cancel_update,
+            updates::open_update_releases,
             save_document,
             mcp_enabled,
             next_request,
             send_reply
         ])
-        .run(tauri::generate_context!())
-        .expect("Audacity Studio failed to start");
+        .build(tauri::generate_context!())
+        .expect("Audacity Studio failed to start")
+        .run(|app, event| {
+            match event {
+                // Route application-level Quit through the same save/recording
+                // guard as the title bar. A cancelled close never reaches Exit.
+                tauri::RunEvent::ExitRequested { api, .. } => {
+                    if let Some(window) = app.get_webview_window("main") {
+                        api.prevent_exit();
+                        let _ = window.close();
+                    }
+                }
+                tauri::RunEvent::Exit => updates::install_on_exit(app),
+                _ => {}
+            }
+        });
 }

@@ -478,6 +478,7 @@ if(window.__TAURI__){
   win.onCloseRequested(async e=>{
     if(!dirty()&&!busy&&!recording)return;
     e.preventDefault();
+    if($('#updates-dialog').open)$('#updates-dialog').close();
     if(busy||$('dialog[open]'))return;
     if(recording){status('Stop recording before closing the session');return}
     if(await discard())await win.destroy();

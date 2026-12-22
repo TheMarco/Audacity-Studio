@@ -58,6 +58,10 @@ jobs:
           ls desktop/src-tauri/target/release/bundle/macos/*.zip
           ls desktop/src-tauri/target/release/bundle/dmg/*.dmg
 
+      - name: Check native updater on this platform
+        working-directory: desktop/src-tauri
+        run: cargo test --locked --release updates::
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -121,6 +125,10 @@ jobs:
           ls desktop/src-tauri/target/release/bundle/deb/*.deb
           ls desktop/src-tauri/target/release/bundle/appimage/*.AppImage
 
+      - name: Check native updater on this platform
+        working-directory: desktop/src-tauri
+        run: cargo test --locked --release updates::
+
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -173,6 +181,10 @@ jobs:
           set -euo pipefail
           ls desktop/src-tauri/target/release/bundle/nsis/*.exe
           ls desktop/src-tauri/target/release/bundle/msi/*.msi
+
+      - name: Check native updater on this platform
+        working-directory: desktop/src-tauri
+        run: cargo test --locked --release updates::
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

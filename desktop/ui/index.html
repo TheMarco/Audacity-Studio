@@ -7,6 +7,7 @@
 <link rel="icon" href="pulse.png">
 <link rel="stylesheet" href="studio.css">
 <script src="studio.js" type="module"></script>
+<script src="updates.js" type="module"></script>
 </head>
 <body>
 <header>
@@ -61,7 +62,7 @@
     <div id="controls"></div>
   </aside>
 </main>
-<footer><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><span id="connection" hidden>● MCP connected</span><span>48 kHz · Stereo</span><i></i><span>Desktop preview</span></footer>
+<footer><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><span id="connection" hidden>● MCP connected</span><span>48 kHz · Stereo</span><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span>Desktop preview</span></footer>
 <dialog id="render">
   <form method="dialog">
     <h2>Export mix</h2>
@@ -74,5 +75,25 @@
 <dialog id="confirm"><form method="dialog">
   <h2 id="question"></h2><p id="why"></p><div class="right"><button>Cancel</button><button value="yes" id="yes" class="primary"></button></div>
 </form></dialog>
+<dialog id="updates-dialog" aria-labelledby="updates-title">
+  <div class="updates">
+    <h2 id="updates-title">Software updates</h2>
+    <p id="updates-status" aria-live="polite">Check for updates when ready.</p>
+    <p id="updates-version" class="note"></p>
+    <progress id="updates-progress" max="100" value="0" hidden></progress>
+    <p id="updates-notes" class="note"></p>
+    <label><input type="checkbox" id="updates-auto-check"> Check for updates daily</label>
+    <label><input type="checkbox" id="updates-auto-install"> Download and install on quit</label>
+    <p id="updates-error" class="error" aria-live="polite"></p>
+    <div class="updates-actions">
+      <button id="updates-releases" type="button">Releases</button>
+      <button id="updates-skip" type="button">Skip this version</button>
+      <button id="updates-cancel" type="button">Cancel</button>
+      <button id="updates-check" type="button">Check for updates</button>
+      <button id="updates-download" type="button" class="primary">Download</button>
+      <button id="updates-close" type="button">Close</button>
+    </div>
+  </div>
+</dialog>
 </body>
 </html>
