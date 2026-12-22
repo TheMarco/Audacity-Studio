@@ -4,6 +4,8 @@ The headphone artwork was generated with OpenAI ImageGen. The site uses headphon
 
 Manrope is distributed with its SIL Open Font License in assets/fonts/Manrope-LICENSE.txt.
 
+The Windows and Linux preview screenshot shows the shared Desktop Preview 0.4.0 interface playing its built-in Midnight demo in a local Chromium session using system playback. The other workspace screenshots show the Mac app.
+
 ## Headphone artwork prompt
 
 Use case: ads-marketing

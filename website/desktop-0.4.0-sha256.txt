@@ -1,0 +1,4 @@
+ffb76de020eed9c31d1128396169392abd452c77aac86e92d2a8835e39400968  Audacity Studio Preview_0.4.0_amd64.AppImage
+63754f1cd39ec8fd3015eec79670bc2ad23afdf1585b2ae7449822deb00bddb5  Audacity Studio Preview_0.4.0_amd64.deb
+c849a1c819c1cb35532fe14df69dc0ad7082c17bfa77f1c838f2a42485f2a148  msi/Audacity Studio Preview_0.4.0_x64_en-US.msi
+87d4eba79b86bf96953c1c9d339e6f5ab9421981421ec326f8ef360d2b4fe214  nsis/Audacity Studio Preview_0.4.0_x64-setup.exe

@@ -1,5 +1,12 @@
 'use strict';
 
+// GitHub Actions removes the preview ZIPs after its retention period.
+const preview = document.querySelector('#preview-downloads');
+if (preview && Date.now() >= Date.parse(preview.dataset.expires)) {
+  preview.querySelector('p').textContent = 'These preview archives have expired. Open All builds to find a newer Windows or Linux installer.';
+  for (const formats of preview.querySelectorAll('.formats')) formats.hidden = true;
+}
+
 const toggle = document.querySelector('.toggle');
 const menu = document.querySelector('#navigation');
 const content = document.querySelectorAll('main, footer');

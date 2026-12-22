@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="canonical" href="https://themarco.github.io/Audacity-Studio/manual/">
-  <title>Studio manual — Audacity Studio for Mac</title>
-  <meta name="description" content="Learn recording, editing, mixing, effects, Suno stems and export in Audacity Studio. Includes keyboard shortcuts and troubleshooting for Mac.">
+  <title>Audacity Studio manual — Mac, Windows and Linux</title>
+  <meta name="description" content="Get started with Desktop Preview for Windows and Linux or explore the full Mac manual for recording, editing, effects, Suno stems and export.">
   <meta property="og:title" content="Audacity Studio manual">
   <meta property="og:image" content="https://themarco.github.io/Audacity-Studio/assets/social.jpg">
   <link rel="icon" href="../favicon.png" type="image/png">
@@ -24,6 +24,7 @@
       <input type="search" id="search" placeholder="Try “stems” or “fade”" autocomplete="off" aria-controls="chapters">
       <nav aria-label="Chapters">
         <a href="#install">Install on Mac</a>
+        <a href="#desktop">Windows and Linux</a>
         <a href="#first-session">First session</a>
         <a href="#recording">Recording</a>
         <a href="#timeline">Timeline and clips</a>
@@ -39,9 +40,9 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Audacity Studio 4.0.5 · Mac</p>
+      <p class="eyebrow">Mac 4.0.5 · Desktop Preview 0.4.0</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
-      <p class="lead">Take a recording from the first take to the finished mix, or jump to the tool you need.</p>
+      <p class="lead">Start with the <a href="#desktop">Windows and Linux guide</a> or follow the Mac chapters from your first recording to the finished mix.</p>
 <section id="install">
 <h2>Install on Mac</h2>
 <p>You’ll need a Mac with Apple silicon running macOS 14 or later. To check, choose About This Mac from the Apple menu.</p>
@@ -54,6 +55,29 @@
 <p>Using 4.0.4 or earlier? Save your work, quit Studio and install the latest <a href="https://github.com/TheMarco/Audacity-Studio/releases/latest">Mac disk image</a> manually. Replace the app in Applications, then open it from there.</p>
 <p>In 4.0.5 and later, choose <strong>Audacity Studio → Check for Updates…</strong> to check now or change your preferences. You can enable daily checks, skip a version or have Studio install a signed update when you quit.</p>
 <p>Studio includes effects, generators and Nyquist plug-ins. It can also load compatible Audio Units and VST3 plug-ins installed on your Mac. Some formats, including M4A, AC3, WMA and Matroska, require a separate FFmpeg installation. Restart Studio after installing it.</p>
+</section>
+
+<section id="desktop">
+<h2>Windows and Linux</h2>
+<p>Desktop Preview 0.4.0 is an unsigned x64 build. It includes the Audacity C++ engine and has its own interface. Keep a copy of your original projects. The other chapters in this manual describe the Mac edition.</p>
+<h3>Install the preview</h3>
+<p>Sign in to GitHub, choose your <a href="../#preview-downloads">preview ZIP</a> and extract it. If the link has expired, open a recent successful <a href="https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml">desktop build</a>. Under <strong>Artifacts</strong>, choose the <strong>studio-desktop</strong> archive for your system. The separate studio-engine archives are build components.</p>
+<ul>
+<li><strong>Windows x64</strong> requires WebView2. Open the nsis folder and run the setup EXE, or use the MSI in the msi folder. Install only one.</li>
+<li><strong>Linux x64</strong> was tested on Ubuntu 24.04. Open the .deb in your package manager, or make the AppImage executable and run it. The AppImage needs GTK 3, WebKitGTK 4.1 and the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/src-tauri/engine.conf.json">listed audio libraries</a>.</li>
+</ul>
+<h3>Make a first mix</h3>
+<img src="../assets/screens/desktop-preview.webp" width="2640" height="1728" loading="lazy" alt="Desktop Preview playing four tracks with the spectrum analyzer open">
+<ol>
+<li>Choose <strong>Try the demo</strong> or drop a set of WAV stems into the window. Press <kbd>Space</kbd> to listen. Choose <strong>Audio</strong> in the footer to set the input and output before recording.</li>
+<li>Click a clip and press <kbd>S</kbd> to split it. Press <kbd>W</kbd> for Waveform or <kbd>B</kbd> for Spectrum. Select a region in time and frequency to repair it.</li>
+<li>Open <strong>FX → Realtime FX</strong> for built-in filters. Use <strong>Source FX</strong> for compatible VST3 processors. Changes render on the whole source. Choose <strong>Hear original</strong> to compare.</li>
+<li>Choose <strong>Save</strong> for an editable .asdp session. For aligned audio files, choose <strong>Export → WAV → All tracks as stems</strong>. This includes muted tracks and skips the master rack.</li>
+</ol>
+<h3>Bring in music or voice</h3>
+<p>Open <strong>AI Studio</strong> to connect Suno, ElevenLabs, Scenario or another compatible MCP service. In Suno, choose a take, request separation if offered, then import the parts as individual tracks. Provider availability and credit costs vary. To control the editor from an assistant, follow the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/README.md#connect-an-assistant">desktop MCP setup</a>.</p>
+<h3>Move a session between editors</h3>
+<p>Use <strong>Import</strong> to open an Audacity project as rendered tracks. Choose <strong>Export → Audacity project</strong> to share an .aup3 file. Some effects and fades are rendered into the audio. Keep your .asdp session to retain editable settings and the original takes. Read the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/README.md">full preview guide</a> for hardware options, shortcuts and limitations.</p>
 </section>
 
 <section id="first-session">

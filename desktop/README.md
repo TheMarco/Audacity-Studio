@@ -4,7 +4,7 @@ The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker b
 
 ## Install the preview
 
-In the latest successful [desktop workflow](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml?query=branch%3Acodex%2Fstudio-desktop), open **Artifacts** while signed in to GitHub. Download the **studio-desktop** archive for your OS. The **studio-engine** archives are components for the build system.
+Sign in to GitHub and choose a [Windows or Linux preview ZIP](https://themarco.github.io/Audacity-Studio/#preview-downloads). The [0.4.0 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587) passed the Windows and Linux installer checks. If an archive has expired, open **Artifacts** in a recent successful [desktop workflow](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml) and download the **studio-desktop** archive for your OS. The **studio-engine** archives are components for the build system.
 
 - **Windows x64** — Extract the ZIP and run the setup EXE or MSI. Use one installer. WebView2 is required.
 - **Linux x64** — Extract the ZIP. On Ubuntu 24.04, install the .deb with your package manager, or make the AppImage executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.

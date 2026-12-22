@@ -72,6 +72,9 @@ h1,h2,h3{text-wrap:balance;font-weight:800}
 .listen svg{height:17px;width:17px}
 .platform{font-size:13px;color:var(--soft);margin-top:15px;letter-spacing:.002em}
 .platform span{padding:0 6px;color:#6d7589}
+.platform a{color:var(--accent);display:inline-flex;align-items:center;gap:2px}
+.platform a:hover{text-decoration:underline;text-underline-offset:3px}
+.platform svg{width:14px;height:14px}
 .hero-image{
   position:absolute;right:-11%;width:67%;pointer-events:none;z-index:-1;
   mix-blend-mode:screen;mask-image:linear-gradient(to right,transparent,#000 19%,#000 96%,transparent);
@@ -177,6 +180,10 @@ h2{font-size:clamp(43px,4.8vw,72px);line-height:1.065;letter-spacing:-.062em}
 .detail-link{display:inline-flex;align-items:center;gap:8px;letter-spacing:-.02em;font-size:16px;font-weight:700;color:var(--accent);margin-top:22px}
 .detail-link svg{transition:transform .3s var(--ease)}
 .detail-link:hover svg{transform:translateX(4px)}
+.desktop{display:grid;grid-template-columns:56% 1fr;align-items:center;gap:6%;border-top:1px solid var(--line);padding-block:clamp(80px,9vw,140px)}
+.desktop .screen{grid-column:1;grid-row:1;box-shadow:0 24px 110px #1762c127,0 0 0 1px #ffffff1f}
+.desktop-copy{grid-column:2}
+.desktop-copy p:not(.eyebrow){margin-top:18px;color:var(--muted);font-size:clamp(16px,1.25vw,18px);line-height:1.65;letter-spacing:-.015em;text-wrap:pretty}
 .faq{align-items:start}
 .answers details{border-bottom:1px solid var(--line)}
 .answers summary{display:flex;gap:15px;align-items:center;justify-content:space-between;font-weight:700;letter-spacing:-.03em;list-style:none;cursor:pointer;font-size:clamp(18px,1.5vw,22px);padding:23px 0}
@@ -189,9 +196,21 @@ h2{font-size:clamp(43px,4.8vw,72px);line-height:1.065;letter-spacing:-.062em}
 .download:before{background:radial-gradient(ellipse 38% 47% at 40% 41%,#005bba2b,transparent),radial-gradient(ellipse 36% 40% at 62% 48%,#8d52fe21,transparent)}
 .download img{margin-inline:auto;filter:drop-shadow(0 4px 30px #2549ef45)}
 .download h2{margin:20px 0 18px}
-.download .button{margin:32px auto 17px}
+.downloads{text-align:left;max-width:740px;margin:42px auto 0}
+.package{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.downloads h3,.downloads h4{display:flex;align-items:center;flex-wrap:wrap;margin:0;gap:4px 14px;letter-spacing:-.035em;font-size:25px}
+.downloads h4{font-size:20px}
+.downloads h3 span{font-size:13px;color:#63dfbe;font-weight:700;letter-spacing:0}
+.download .downloads p{font-size:15px;margin-top:4px}
+.downloads .button{min-height:47px;font-size:15px;padding-inline:22px}
+#preview-downloads{border-top:1px solid var(--line);margin-top:34px;padding-top:30px}
+#preview-downloads h3 span{color:#c3a4ff}
+#preview-downloads>p{margin:8px 0 20px;max-width:40em}
+#preview-downloads .package{border-top:1px solid var(--line);padding:18px 0}
+.formats{display:flex;flex-wrap:wrap;gap:10px}
+.formats svg{color:var(--accent);width:18px}
 .file-info,footer,footer nav,.transport{display:flex;align-items:center}
-.file-info{justify-content:center;gap:18px;font-size:13px;color:var(--soft)}
+.file-info{flex-wrap:wrap;gap:6px 18px;margin-top:13px;font-size:13px;color:var(--soft)}
 .file-info a,footer a{color:#c0c4cf}
 .file-info a:hover,footer a:hover{color:white;text-decoration:underline;text-underline-offset:4px}
 footer{flex-wrap:wrap;justify-content:space-between;border-top:1px solid var(--line);gap:24px;padding:36px 0 47px}
@@ -240,6 +259,9 @@ input[type=range]{cursor:pointer;accent-color:#459fff}
 }
 @media(max-width:900px){
   .feature,.faq{grid-template-columns:1fr;gap:36px;padding-block:74px}
+  .desktop{grid-template-columns:1fr;gap:36px;padding-block:64px}
+  .desktop-copy,.desktop .screen{grid-column:1;grid-row:auto}
+  .desktop h2 br{display:none}
   .feature-copy{padding-right:0}
   .feature h2{font-size:clamp(38px,8vw,56px)}
   .feature h2 br,.faq h2 br{display:none}
@@ -266,6 +288,11 @@ input[type=range]{cursor:pointer;accent-color:#459fff}
   .download h2{font-size:clamp(29px,7.95vw,43px)}
   .download p{font-size:15px}
   .download img{width:86px}
+  .downloads{margin-top:30px}
+  .package{align-items:flex-start;flex-direction:column;gap:14px}
+  .downloads .button{min-height:45px;padding-inline:17px;font-size:14px;gap:7px}
+  .downloads h3{font-size:22px}
+  .download .downloads p{font-size:14px}
   footer nav{gap:18px}
   .demo h2{font-size:31px}
   .demo .eyebrow{font-size:10px;letter-spacing:.09em}

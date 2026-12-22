@@ -2,13 +2,14 @@
 
 <p align="center">
   <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg">Download for Mac</a></strong>
+  &nbsp; · &nbsp; <strong><a href="https://themarco.github.io/Audacity-Studio/#preview-downloads">Windows &amp; Linux preview</a></strong>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/">Website</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/film/">Watch the film</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/manual/">Manual</a>
   &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.5">Release notes</a>
 </p>
 
-**Audacity Studio is a free, open-source, AI-first audio editor for Mac.** Start with a microphone, a folder of recordings or a song idea. Record takes, cut clips, automate a mix and export the master in one native SwiftUI and Metal workspace.
+**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.4.0](https://themarco.github.io/Audacity-Studio/#desktop).
 
 **Audacity engine updates** · We review changes to Audacity’s C++ engine and bring relevant fixes into Studio. GitHub’s “behind” count includes changes across all of Audacity, even fixes we’ve applied independently. [See the fixes and test results in 4.0.5](docs/engine-updates.md).
 
@@ -29,7 +30,7 @@
 
 ## An assistant at the mixer
 
-**“Solo the drums.”** Turn on the [built-in MCP server](https://themarco.github.io/Audacity-Studio/manual/#agent-hub) in Agent Hub and connect a compatible assistant. Ask it to list the tracks, change the mix or play a passage. The changes happen in the session you have open.
+**“Solo the drums.”** Connect a compatible assistant through [Agent Hub on Mac](https://themarco.github.io/Audacity-Studio/manual/#agent-hub) or the [local MCP server on Windows and Linux](desktop/README.md#connect-an-assistant). Ask it to list the tracks, change the mix or play a passage. The changes happen in the session you have open.
 
 Studio also works as an **MCP client**. Direct a voiceover with ElevenLabs, explore Scenario models, or connect another [compatible provider](https://themarco.github.io/Audacity-Studio/manual/#providers). Recording, editing, mixing and Mac Voices work locally without a provider account. Online services may charge separately for generation, stem separation and downloads.
 
@@ -44,7 +45,10 @@ Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whis
 | Edition | Availability |
 | --- | --- |
 | **Mac · 4.0.5** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
-| **Desktop Preview · Windows, Linux and Mac** | [Preview guide](desktop/README.md) · [Build artifacts](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml). Windows and Linux include the Audacity C++ worker, waveform and multitrack views, spectral repair, mixer, AI Studio and local MCP. The portable Mac build is an interface preview. |
+| **Windows x64 · Preview 0.4.0** | [Setup EXE and MSI](https://themarco.github.io/Audacity-Studio/#preview-downloads) · Requires WebView2 |
+| **Linux x64 · Preview 0.4.0** | [Debian package and AppImage](https://themarco.github.io/Audacity-Studio/#preview-downloads) · Tested on Ubuntu 24.04 |
+
+Sign in to GitHub to download the unsigned preview ZIPs. Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, aligned stem export, AI Studio and 28 local MCP tools. Keep your original projects and save preview sessions as .asdp. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/#desktop) · [Preview guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587)
 
 Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upgrading from 4.0.4 or earlier, save your work and quit Studio first. Starting with 4.0.5, choose **Audacity Studio → Check for Updates…** to manage automatic updates.
 
