@@ -25,8 +25,8 @@
 ## Build & Run
 
 ```bash
-git clone --recurse-submodules https://github.com/TheMarco/Audacity-SwiftUI.git
-cd Audacity-SwiftUI
+git clone --recurse-submodules https://github.com/TheMarco/Audacity-Studio.git
+cd Audacity-Studio
 
 # Build headless AU3 C++ engine + SwiftUI Metal app + package Audacity Studio.app
 ./swiftui/scripts/build_app.sh

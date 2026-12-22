@@ -54,7 +54,7 @@ struct StudioAboutView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingCredits = false
     @State private var copied = false
-    private static let repository = URL(string: "https://github.com/TheMarco/Audacity-SwiftUI")!
+    private static let repository = URL(string: "https://github.com/TheMarco/Audacity-Studio")!
 
     private var version: String {
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String

@@ -231,7 +231,7 @@ enum MCPOAuthEngine {
         }
     }
 
-    static let clientDocument = "https://cdn.jsdelivr.net/gh/TheMarco/Audacity-SwiftUI@main/swiftui/oauth/client.json"
+    static let clientDocument = "https://cdn.jsdelivr.net/gh/TheMarco/Audacity-Studio@main/swiftui/oauth/client.json"
     static let clientPort: UInt16 = 49627
 
     static func redirectURL(port: UInt16) -> String { "http://127.0.0.1:\(port)/callback" }
