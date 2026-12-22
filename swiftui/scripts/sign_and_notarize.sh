@@ -84,6 +84,13 @@ xcrun stapler staple "${DMG_PATH}"
 xcrun stapler validate "${DMG_PATH}"
 spctl -a -vvv -t open --context context:primary-signature "${DMG_PATH}"
 
+# The updater consumes the stapled application, not the installer disk image.
+ARCHIVE="${DIST_DIR}/Audacity-Studio-${VERSION}-macos-arm64.tar.gz"
+tar -czf "${ARCHIVE}" -C "${DIST_DIR}" "Audacity Studio.app"
+node "${ROOT_DIR}/../packaging/sign_update.mjs" --native "${VERSION}" "${ARCHIVE}"
+
 echo "==> DONE! Signed & Notarized Release Artifacts:"
 echo "  App: ${APP_BUNDLE}"
 echo "  DMG: ${DMG_PATH}"
+echo "  Update: ${ARCHIVE}"
+echo "  Signature: ${ARCHIVE}.update.json"

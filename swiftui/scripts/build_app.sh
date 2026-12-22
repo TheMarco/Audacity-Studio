@@ -57,6 +57,7 @@ mkdir -p "${APP_BUNDLE}/Contents/Frameworks"
 mkdir -p "${APP_BUNDLE}/Contents/Resources/share"
 
 cp "${SWIFT_BIN_DIR}/AudacityStudio" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"
+cp "${AU4_ROOT}/desktop/src-tauri/update-key.pub" "${APP_BUNDLE}/Contents/Resources/"
 cp "${AU4_ROOT}/LICENSE.txt" "${APP_BUNDLE}/Contents/Resources/"
 cp "${ROOT_DIR}/artwork/Studio-Pulse.icns" "${APP_BUNDLE}/Contents/Resources/"
 
@@ -109,9 +110,9 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>4.0.4</string>
+    <string>4.0.5</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>4</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key>

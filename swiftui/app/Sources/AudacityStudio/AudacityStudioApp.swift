@@ -99,6 +99,7 @@ enum StudioEntryPoint {
 struct AudacityStudioApp: App {
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var appDelegate
     @State private var store = StudioStore()
+    @StateObject private var updates = SoftwareUpdates()
 
     var body: some Scene {
         WindowGroup("Audacity Studio") {
@@ -107,14 +108,16 @@ struct AudacityStudioApp: App {
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 740)
                 .onAppear {
+                    updates.start()
                     appDelegate.onShouldTerminate = { [store] in
                         MainActor.assumeIsolated {
                             store.confirmDiscardUnsavedChangesIfNeeded(actionName: "quitting Audacity Studio")
                         }
                     }
-                    appDelegate.onTerminate = { [store] in
+                    appDelegate.onTerminate = { [store, updates] in
                         MainActor.assumeIsolated {
                             store.shutdownEngine()
+                            updates.installWhenQuitting()
                         }
                     }
                     if appDelegate.keyMonitor == nil {
@@ -306,6 +309,7 @@ struct AudacityStudioApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Audacity Studio") { StudioAboutPanel.shared.showAbout() }
+                Button(updates.menuLabel) { updates.show() }
             }
 
             // ================================================================

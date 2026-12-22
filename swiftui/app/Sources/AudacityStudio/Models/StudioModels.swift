@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum StudioVersion {
-    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.0.4"
+    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.0.5"
 }
 
 // ============================================================================
