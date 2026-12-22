@@ -237,7 +237,8 @@ VST3EffectsModule::FindModulePaths(PluginManagerInterface& pluginManager,
     pathList.push_back(wxGetHomeDir() + "/Library/Audio/Plug-ins/VST3/");
     pathList.push_back("/Library/Audio/Plug-ins/VST3/");
     pathList.push_back("/Network/Library/Audio/Plug-ins/VST3/");
-#elif __WXGTK__
+#elif defined(__WXGTK__) || defined(__linux__)
+    // The headless Studio worker can use wxBase without a GTK backend.
     pathList.push_back(wxGetHomeDir() + "/.vst3/");
     pathList.push_back("/usr/lib/vst3/");
     pathList.push_back("/usr/local/lib/vst3/");
@@ -246,7 +247,7 @@ VST3EffectsModule::FindModulePaths(PluginManagerInterface& pluginManager,
     // bundled/app specific
     {
         auto path = wxFileName(PlatformCompatibility::GetExecutablePath());
-#ifdef __WXGTK__
+#if defined(__WXGTK__) || defined(__linux__)
         path.AppendDir("vst3");
 #else
         path.AppendDir("VST3");

@@ -240,7 +240,7 @@ function numericEditor(param, current, onChange) {
     slider.type = 'range';
     slider.min = String(lo);
     slider.max = String(hi);
-    slider.step = finiteOr(param.step, (hi - lo) / 200) || (param.type === 'int' ? 1 : 'any');
+    slider.step = param.type==='int' ? '1' : finiteOr(param.step, 0)>0 ? String(param.step) : 'any';
     slider.value = String(current);
     slider.setAttribute('aria-label', `${param.label} slider`);
     wrap.append(slider);
@@ -249,23 +249,26 @@ function numericEditor(param, current, onChange) {
   box.type = 'number';
   if (Number.isFinite(lo)) box.min = String(lo);
   if (Number.isFinite(hi)) box.max = String(hi);
-  if (param.step != null && param.step !== '') box.step = String(param.step);
+  box.step = param.type==='int' ? '1' : 'any';
   box.value = String(current);
   box.setAttribute('aria-label', param.label);
+  wrap.append(box);
+  let last = current;
   const commit = (raw, fromSlider) => {
-    const value = coerceParamValue(param, raw);
-    if (fromSlider !== true) {
-      if (slider) slider.value = String(value);
-      box.value = String(value);
-    } else {
-      box.value = String(value);
+    if (raw === '' || !Number.isFinite(Number(raw))) {
+      box.value = String(last);
+      return;
     }
+    const value = coerceParamValue(param, raw);
+    last = value;
+    if (slider && !fromSlider) slider.value = String(value);
+    box.value = String(value);
     onChange(value);
   };
   if (slider) slider.oninput = () => commit(slider.value, true);
   box.onchange = () => commit(box.value);
   box.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(box.value); } };
-  return { node: wrap, commit, sync: (v) => { box.value = String(v); if (slider) slider.value = String(v); } };
+  return { node: wrap, commit, sync: (v) => { last=v; box.value = String(v); if (slider) slider.value = String(v); } };
 }
 
 // Opens the effects browser for one clip. `channels` is treated as immutable.

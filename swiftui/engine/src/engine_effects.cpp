@@ -912,12 +912,20 @@ static bool applyEffectValues(EffectPlugin* plugin, EffectSettings& settings, co
                     continue;
                 }
                 if (!std::isfinite(norm)) return false;
-                VST3ParameterExtraction::setParameterValue(vstInst, vp.id, norm, nullptr);
+                if (!validateOnly && !VST3ParameterExtraction::setParameterValue(vstInst, vp.id, norm, nullptr))
+                    return false;
                 ++matched;
                 any = true;
             }
-            if (any) vstInst->GetWrapper().StoreSettings(settings);
-            return matched == doc.MemberCount();
+            if (matched != doc.MemberCount()) return false;
+            if (any && !validateOnly) {
+                // Controller edits are queued until the processor consumes
+                // them. Saving first would capture the previous DSP state.
+                auto& wrapper = vstInst->GetWrapper();
+                wrapper.FlushParameters(settings);
+                wrapper.StoreSettings(settings);
+            }
+            return true;
         }
         return false;
     }

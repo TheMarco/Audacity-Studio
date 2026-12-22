@@ -343,6 +343,32 @@ add_executable(studio-engine EXCLUDE_FROM_ALL src/desktop_main.cpp)
 target_link_libraries(studio-engine PRIVATE AudacityEngine Qt6::Core)
 
 if(NOT APPLE)
+    # A real processor for a worker integration test. Built only on request
+    # and never staged in the editor or in the engine runtime cache.
+    set(delay_src "${VST3_SDK_PATH}/public.sdk/samples/vst/adelay/source")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/test-version/projectversion.h"
+        "#define FULL_VERSION_STR \"1.0.0\"\n")
+    add_library(studio-delay-test MODULE EXCLUDE_FROM_ALL
+        ${delay_src}/adelaycontroller.cpp ${delay_src}/adelayprocessor.cpp ${delay_src}/factory.cpp
+        ${sdk}/main/moduleinit.cpp ${sdk}/common/pluginview.cpp
+        ${sdk}/vst/vstaudioeffect.cpp ${sdk}/vst/vstbus.cpp
+        ${sdk}/vst/vstcomponent.cpp ${sdk}/vst/vstcomponentbase.cpp
+        ${sdk}/vst/vsteditcontroller.cpp ${sdk}/vst/vstparameters.cpp
+        ${sdk}/vst/utility/testing.cpp)
+    target_compile_features(studio-delay-test PRIVATE cxx_std_20)
+    target_compile_definitions(studio-delay-test PRIVATE RELEASE)
+    target_include_directories(studio-delay-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/test-version")
+    target_link_libraries(studio-delay-test PRIVATE vst_sdk_3)
+    set_target_properties(studio-delay-test PROPERTIES PREFIX "" OUTPUT_NAME ADelay
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugin"
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test-plugin")
+    if(WIN32)
+        target_sources(studio-delay-test PRIVATE ${sdk}/main/dllmain.cpp)
+        set_target_properties(studio-delay-test PROPERTIES SUFFIX ".vst3")
+        target_link_libraries(studio-delay-test PRIVATE ole32 uuid)
+    else()
+        target_sources(studio-delay-test PRIVATE ${sdk}/main/linuxmain.cpp)
+    endif()
     return()
 endif()
 

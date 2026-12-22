@@ -6,12 +6,6 @@ on:
       platforms:
         type: string
         default: '["linux", "windows"]'
-  push:
-    branches: [codex/studio-desktop]
-    paths:
-      - 'swiftui/engine/**'
-      - 'au3/**'
-      - '.github/workflows/studio-engine.yml'
 permissions:
   contents: read
 jobs:
@@ -59,10 +53,13 @@ jobs:
         run: cmake -S swiftui/engine -B build-engine -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Compile native worker
         if: steps.runtime.outputs.cache-hit != 'true'
-        run: cmake --build build-engine --target studio-engine --parallel 4
+        run: cmake --build build-engine --target studio-engine studio-delay-test --parallel 4
       - name: Collect runtime libraries and Nyquist
         if: steps.runtime.outputs.cache-hit != 'true'
         run: python swiftui/engine/stage_desktop.py build-engine studio-runtime
+      - name: Verify VST3 parameter delivery with the SDK delay processor
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: python swiftui/engine/tests/desktop_vst3.py studio-runtime build-engine/test-plugin
       - name: Process generated audio and reopen an Audacity project
         run: python swiftui/engine/tests/desktop_roundtrip.py studio-runtime/studio-engine${{ runner.os == 'Windows' && '.exe' || '' }}
       - uses: actions/upload-artifact@v4

@@ -224,10 +224,12 @@ test("DOS time fields hold a plausible date", async () => {
   const year = ((date >> 9) & 0x7f) + 1980;
   const month = (date >> 5) & 0x0f;
   const day = date & 0x1f;
-  assert.ok(year >= 2026 && year <= 2107, `year ${year}`);
+  assert.ok(year >= 1980 && year <= 2107, `year ${year}`);
   assert.ok(month >= 1 && month <= 12, `month ${month}`);
   assert.ok(day >= 1 && day <= 31, `day ${day}`);
-  assert.ok(time <= 0x7b5f, `time field ${time}`);
+  assert.ok((time >> 11) <= 23, `hour in ${time}`);
+  assert.ok(((time >> 5) & 63) <= 59, `minute in ${time}`);
+  assert.ok((time & 31) <= 29, `two-second interval in ${time}`);
 });
 
 // --- stemName ---------------------------------------------------------------

@@ -7,6 +7,9 @@ on:
       - codex/studio-desktop
     paths:
       - desktop/**
+      - swiftui/engine/**
+      - au3/**
+      - .github/workflows/studio-engine.yml
       - .github/workflows/studio-desktop.yml
 
 permissions:
