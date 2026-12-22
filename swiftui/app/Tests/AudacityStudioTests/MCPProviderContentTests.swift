@@ -2,6 +2,26 @@ import XCTest
 @testable import AudacityStudio
 
 final class MCPProviderContentTests: XCTestCase {
+    @MainActor
+    func testElevenLabsAliasesYieldOneFilePerDistinctTake() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let server = MCPServerConfig(id: "creative", name: "ElevenLabs", url: "https://api.elevenlabs.io/v1/mcp")
+        func block(_ byte: UInt8, _ name: String) -> [String: String] {
+            ["type": "audio", "title": name, "mimeType": "audio/wav",
+             "data": Data(repeating: byte, count: 256).base64EncodedString()]
+        }
+        let result = ["content": [block(1, "Take A"), block(1, "Copy"), block(1, "Preview"), block(2, "Take B")]]
+        let takes = await MCPClientManager.extractAudioAssets(from: result, server: server, cacheDirectory: dir)
+        XCTAssertEqual(takes.map(\.label), ["Take A", "Take B"])
+        XCTAssertEqual(takes.map(\.index), [0, 1])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, 2)
+        let other = MCPServerConfig(id: "audio", name: "Stems", url: "https://example.org")
+        let stems = await MCPClientManager.extractAudioAssets(from: result, server: other, cacheDirectory: dir)
+        XCTAssertEqual(stems.count, 4)
+    }
+
     func testEachAdvertisedCatalogHasItsOwnCursors() throws {
         var pages = MCPToolPages()
         let first = try pages.begin(["result": ["capabilities": ["tools": [:], "prompts": [:], "resources": [:]]]])

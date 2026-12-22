@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CryptoKit
 
 // ============================================================================
 // Universal Audio MCP Client Manager
@@ -1583,18 +1584,27 @@ final class MCPClientManager {
 
     // MARK: - Universal Audio Output Extractor (Native MCP Audio, Data URIs, URLs & Local Paths)
 
-    private static func extractAudioAssets(from result: [String: Any], server: MCPServerConfig, downloadURL: String? = nil) async -> [MCPOutputAudioAsset] {
+    static func extractAudioAssets(from result: [String: Any], server: MCPServerConfig,
+                                   downloadURL: String? = nil, cacheDirectory: URL? = nil) async -> [MCPOutputAudioAsset] {
         var assets: [MCPOutputAudioAsset] = []
         var seenSources = Set<String>()
+        // ElevenLabs can link the same take through several different assets.
+        // Keep this local to one response. Other providers may return separately
+        // named stems with identical audio, especially silent tracks.
+        let compareTakes = server.workflowProvider == "elevenlabs"
+        var savedTakes = Set<SHA256.Digest>()
 
         func appendSaved(data: Data, ext: String, mime: String, sourceTag: String, sourceUrl: String? = nil, label: String? = nil) {
             guard !data.isEmpty, !seenSources.contains(sourceTag) else { return }
-            seenSources.insert(sourceTag)
+            let take = compareTakes ? SHA256.hash(data: data) : nil
+            if let take, savedTakes.contains(take) { return }
             let salt = UUID().uuidString.prefix(6)
             let name = "ai_\(Int(Date().timeIntervalSince1970))_\(salt)_\(assets.count + 1).\(ext)"
-            let dst = outputCacheDir.appendingPathComponent(name)
+            let dst = (cacheDirectory ?? outputCacheDir).appendingPathComponent(name)
             do {
                 try data.write(to: dst, options: .atomic)
+                seenSources.insert(sourceTag)
+                if let take { savedTakes.insert(take) }
                 let dur = (try? AVAudioPlayer(contentsOf: dst))?.duration
                 assets.append(MCPOutputAudioAsset(
                     index: assets.count,
