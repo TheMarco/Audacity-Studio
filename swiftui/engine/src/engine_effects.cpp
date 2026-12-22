@@ -6,10 +6,12 @@
 #include "au3-project-history/ProjectHistory.h"
 
 #include "au3-audio-io/AudioIO.h"
+#ifdef __APPLE__
 #include "au3-audio-unit/AudioUnitEffectBase.h"
 #include "au3-audio-unit/AudioUnitEffectsModule.h"
 #include "au3-audio-unit/AudioUnitInstance.h"
 #include "au3-audio-unit/AudioUnitWrapper.h"
+#endif
 #include "au3-builtin-effects/AutoDuckBase.h"
 #include "au3-builtin-effects/ChangeSpeedBase.h"
 #include "au3-builtin-effects/ChangeTempoBase.h"
@@ -296,7 +298,9 @@ public:
     }
 };
 
+#ifdef __APPLE__
 std::unique_ptr<AudioUnitEffectsModule> g_auModule;
+#endif
 std::unique_ptr<VST3EffectsModule> g_vst3Module;
 std::unique_ptr<NyquistEffectsModule> g_nyqModule;
 std::string g_lastEffectMessage;
@@ -385,8 +389,10 @@ void initializePluginProviders(EngineState& st) {
         }
     );
 
+#ifdef __APPLE__
     g_auModule = std::make_unique<AudioUnitEffectsModule>();
     g_auModule->Initialize();
+#endif
 
     g_vst3Module = std::make_unique<VST3EffectsModule>();
     g_vst3Module->Initialize();
@@ -398,7 +404,9 @@ void initializePluginProviders(EngineState& st) {
 void shutdownPluginProviders() {
     if (g_nyqModule) { g_nyqModule->Terminate(); g_nyqModule.reset(); }
     if (g_vst3Module) { g_vst3Module->Terminate(); g_vst3Module.reset(); }
+#ifdef __APPLE__
     if (g_auModule) { g_auModule->Terminate(); g_auModule.reset(); }
+#endif
     g_nyqDebugHook.reset();
     g_rtFactoryHook.reset();
 }
@@ -507,6 +515,7 @@ void registerAllBuiltinAndExternalEffects(EngineState& st) {
         }
     }
 
+#ifdef __APPLE__
     // ========================================================================
     // 3. ALL Installed macOS Audio Units (AUv2 / AUv3 via au3-audio-unit)
     // ========================================================================
@@ -540,9 +549,10 @@ void registerAllBuiltinAndExternalEffects(EngineState& st) {
             }
         } catch (...) {}
     }
+#endif
 
     // ========================================================================
-    // 4. ALL Installed macOS VST3 Plugins (via au3-vst3)
+    // 4. ALL Installed VST3 Plugins (via au3-vst3)
     // ========================================================================
     if (g_vst3Module) {
         try {
@@ -563,7 +573,9 @@ void registerAllBuiltinAndExternalEffects(EngineState& st) {
                             entry->effectType = studioEffectType(ep->GetType());
                             entry->category = "VST3 (" + (entry->vendor.empty() ? "Plugin" : entry->vendor) + ")";
                             entry->realtime = (ep->RealtimeSupport() != EffectDefinitionInterface::RealtimeSince::Never);
+#ifdef __APPLE__
                             entry->hasNativeUI = true;
+#endif
                             entry->pluginPath = wxToUtf8(ep->GetPath());
                             st.effectOrder.push_back(id);
                             st.effects[id] = std::move(entry);
@@ -583,9 +595,12 @@ EffectPlugin* resolveEffectById(EngineState& st, const std::string& id) {
     if (!entry.plugin && !entry.pluginPath.empty()) {
         // Lazy-load AU or VST3 plugin instance
         std::unique_ptr<ComponentInterface> loaded;
+#ifdef __APPLE__
         if (entry.family == "AudioUnit" && g_auModule) {
             loaded = g_auModule->LoadPlugin(utf8ToWx(entry.pluginPath));
-        } else if (entry.family == "VST3" && g_vst3Module) {
+        }
+#endif
+        if (entry.family == "VST3" && g_vst3Module) {
             loaded = g_vst3Module->LoadPlugin(utf8ToWx(entry.pluginPath));
         }
         if (auto* ep = dynamic_cast<EffectPlugin*>(loaded.get())) {
@@ -605,6 +620,7 @@ EffectSettings* resolveEffectSettings(EngineState& st, const std::string& id) {
     return &it->second->settings;
 }
 
+#ifdef __APPLE__
 static std::string cfStringToStdString(CFStringRef ref) {
     if (!ref) return {};
     char buf[512];
@@ -630,6 +646,7 @@ static std::string auUnitString(const AudioUnitParameterInfo& info) {
         default: return {};
     }
 }
+#endif
 
 std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings& settings, const std::string& family) {
     rapidjson::Document doc;
@@ -694,6 +711,7 @@ std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings
             arr.PushBack(p, alloc);
         }
         doc.AddMember("params", arr, alloc);
+#ifdef __APPLE__
     } else if (auto* auEff = dynamic_cast<AudioUnitEffectBase*>(plugin)) {
         rapidjson::Value arr(rapidjson::kArrayType);
         const auto& auSettings = AudioUnitWrapper::GetSettings(settings);
@@ -746,6 +764,7 @@ std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings
             return true;
         });
         doc.AddMember("params", arr, alloc);
+#endif
     } else if (auto* vstEff = dynamic_cast<VST3EffectBase*>(plugin)) {
         rapidjson::Value arr(rapidjson::kArrayType);
         auto inst = vstEff->MakeInstance();
@@ -842,6 +861,7 @@ static bool applyEffectValues(EffectPlugin* plugin, EffectSettings& settings, co
         return true;
     }
 
+#ifdef __APPLE__
     if (auto* auEff = dynamic_cast<AudioUnitEffectBase*>(plugin)) {
         auto& auSettings = AudioUnitWrapper::GetSettings(settings);
         bool any = false;
@@ -865,6 +885,7 @@ static bool applyEffectValues(EffectPlugin* plugin, EffectSettings& settings, co
         if (any) auSettings.mPresetNumber.reset();
         return matched == doc.MemberCount();
     }
+#endif
 
     if (auto* vstEff = dynamic_cast<VST3EffectBase*>(plugin)) {
         auto inst = vstEff->MakeInstance();
@@ -1445,9 +1466,12 @@ bool au_rtfx_set_params_json(int64_t track_id, int slot_index, const char* param
             access->ModifySettings([&](EffectSettings& s) -> std::unique_ptr<EffectInstance::Message> {
                 applied = updateEffectParams(plugin, s, params_json);
                 if (applied) {
+#ifdef __APPLE__
                     if (auto* auInst = dynamic_cast<AudioUnitInstance*>(liveInst.get())) {
                         auInst->StoreSettings(*plugin, AudioUnitWrapper::GetSettings(s));
-                    } else if (auto* vstInst = dynamic_cast<VST3Instance*>(liveInst.get())) {
+                    }
+#endif
+                    if (auto* vstInst = dynamic_cast<VST3Instance*>(liveInst.get())) {
                         vstInst->GetWrapper().FetchSettings(s, false);
                     }
                 }
@@ -1508,9 +1532,12 @@ bool au_rtfx_load_preset(int64_t track_id, int slot_index, const char* preset_na
         access->ModifySettings([&](EffectSettings& s) {
             loaded = loadPreset(*plugin, s, target);
             if (loaded) {
+#ifdef __APPLE__
                 if (auto* auInst = dynamic_cast<AudioUnitInstance*>(liveInst.get())) {
                     auInst->StoreSettings(*plugin, AudioUnitWrapper::GetSettings(s));
-                } else if (auto* vstInst = dynamic_cast<VST3Instance*>(liveInst.get())) {
+                }
+#endif
+                if (auto* vstInst = dynamic_cast<VST3Instance*>(liveInst.get())) {
                     vstInst->GetWrapper().FetchSettings(s, false);
                 }
             }

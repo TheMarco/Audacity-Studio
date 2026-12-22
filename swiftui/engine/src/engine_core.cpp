@@ -771,8 +771,15 @@ bool au_engine_init(const char* resources_dir) {
         }
 
         // Set up data & resource directories
-        QString appSupport = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-        if (appSupport.isEmpty()) appSupport = QDir::homePath() + "/Library/Application Support/AudacityStudio";
+        QString appSupport = qEnvironmentVariable("STUDIO_JOB_DATA");
+        if (appSupport.isEmpty()) appSupport = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        if (appSupport.isEmpty()) {
+#ifdef __APPLE__
+            appSupport = QDir::homePath() + "/Library/Application Support/AudacityStudio";
+#else
+            appSupport = QDir::homePath() + "/.audacity-studio";
+#endif
+        }
         else appSupport += "/AudacityStudio";
         QDir().mkpath(appSupport);
         QDir().mkpath(appSupport + "/SessionData");
@@ -789,7 +796,8 @@ bool au_engine_init(const char* resources_dir) {
             searchPaths.push_back(utf8ToWx(st.resourcesDir + "/nyquist-runtime"));
             searchPaths.push_back(utf8ToWx(st.resourcesDir + "/nyquist-plug-ins"));
             // Also point XLISPPATH for libnyquist
-            setenv("XLISPPATH", (st.resourcesDir + "/nyquist-runtime").c_str(), 0);
+            if (!qEnvironmentVariableIsSet("XLISPPATH"))
+                qputenv("XLISPPATH", QByteArray::fromStdString(st.resourcesDir + "/nyquist-runtime"));
         }
         searchPaths.push_back(utf8ToWx(st.dataDir));
         FileNames::SetAudacityPathList(searchPaths);

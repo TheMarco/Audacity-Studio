@@ -1,13 +1,21 @@
-# Audacity Studio — Headless AU3 Engine Shared Library for Native SwiftUI macOS App
+# Audacity Studio — Headless AU3 Engine for the native Mac editor and Desktop
 cmake_minimum_required(VERSION 3.25)
 
 # CMake initializes an empty deployment target during project(). Set the
 # default first, including for existing build directories with an empty cache.
-if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+if(CMAKE_HOST_APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment target" FORCE)
 endif()
-set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "macOS build architecture")
-project(AudacityStudioEngine LANGUAGES C CXX OBJC OBJCXX)
+if(CMAKE_HOST_APPLE)
+    set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "macOS build architecture")
+endif()
+project(AudacityStudioEngine LANGUAGES C CXX)
+if(APPLE)
+    enable_language(OBJC OBJCXX)
+elseif(MSVC)
+    add_compile_options(/bigobj /utf-8 /Zc:__cplusplus /permissive-)
+    add_compile_definitions(_USE_MATH_DEFINES NOMINMAX _CRT_SECURE_NO_WARNINGS)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,7 +40,7 @@ set(CMAKE_MODULE_PATH
 set(AU_BUILD_CLOUD_AUDIOCOM OFF CACHE BOOL "" FORCE)
 set(AU_MODULE_EFFECTS_VST ON CACHE BOOL "" FORCE)
 set(AU_MODULE_EFFECTS_NYQUIST ON CACHE BOOL "" FORCE)
-set(AU_MODULE_EFFECTS_AUDIO_UNIT ON CACHE BOOL "" FORCE)
+set(AU_MODULE_EFFECTS_AUDIO_UNIT "${APPLE}" CACHE BOOL "" FORCE)
 set(AU_MODULE_EFFECTS_LV2 OFF CACHE BOOL "" FORCE)
 set(AU_USE_SBSMS ON CACHE BOOL "" FORCE)
 set(AU_USE_SOUNDTOUCH ON CACHE BOOL "" FORCE)
@@ -45,7 +53,9 @@ include(version)
 include(SetupCompileWarnings)
 
 # Qt6 Core + Network + Gui (required by au3-strings, au3-network-manager, au3-musehub; NO QML/Quick/Widgets!)
-list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/qtbase" "/opt/homebrew")
+if(APPLE)
+    list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/qtbase" "/opt/homebrew")
+endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Network Gui)
 
 # Resolve external dependencies via muse_deps (uses prebuilts or offline-deps/downloads cache)
@@ -123,12 +133,19 @@ add_library(vst_sdk_3 STATIC
     ${VST3_SDK_PATH}/public.sdk/source/vst/utility/stringconvert.cpp
     ${VST3_SDK_PATH}/public.sdk/source/vst/vstinitiids.cpp
     ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/plugprovider.cpp
-    ${VST3_SDK_PATH}/public.sdk/source/vst/hosting/module_mac.mm
-    ${VST3_SDK_PATH}/public.sdk/source/common/threadchecker_mac.mm
 )
+set(sdk "${VST3_SDK_PATH}/public.sdk/source")
+if(APPLE)
+    target_sources(vst_sdk_3 PRIVATE ${sdk}/vst/hosting/module_mac.mm ${sdk}/common/threadchecker_mac.mm)
+    target_compile_options(vst_sdk_3 PRIVATE -w -fobjc-arc)
+elseif(WIN32)
+    target_sources(vst_sdk_3 PRIVATE ${sdk}/vst/hosting/module_win32.cpp
+        ${sdk}/common/threadchecker_win32.cpp ${sdk}/common/systemclipboard_win32.cpp)
+else()
+    target_sources(vst_sdk_3 PRIVATE ${sdk}/vst/hosting/module_linux.cpp ${sdk}/common/threadchecker_linux.cpp)
+endif()
 target_include_directories(vst_sdk_3 PUBLIC "${VST3_SDK_PATH}")
 target_compile_definitions(vst_sdk_3 PRIVATE RELEASE)
-target_compile_options(vst_sdk_3 PRIVATE -w -fobjc-arc)
 
 # All headless AU3 libraries
 add_subdirectory("${AUDACITY_ROOT}/libraries" au3-libraries)
@@ -236,7 +253,14 @@ set(AU4_BUILTIN_EFFECTS_SRC
     ${BC}/changepitch/changepitcheffect.cpp
 )
 
-add_library(AudacityEngine SHARED
+# On desktop the engine runs in a dedicated process. Keep all static
+# registration units linked, without exporting a Windows C++ DLL ABI.
+if(APPLE)
+    set(engine_type SHARED)
+else()
+    set(engine_type OBJECT)
+endif()
+add_library(AudacityEngine ${engine_type}
     src/engine_core.cpp
     src/engine_project.cpp
     src/engine_tracks.cpp
@@ -244,7 +268,6 @@ add_library(AudacityEngine SHARED
     src/engine_waveform.cpp
     src/engine_spectrum.cpp
     src/engine_effects.cpp
-    src/engine_plugin_ui.mm
     src/muse_shims.cpp
     ${AU4_ROOT}/src/au3audio/internal/defaultplaybackpolicy.cpp
     ${AU4_ROOT}/src/shared/types/decibel.cpp
@@ -252,7 +275,10 @@ add_library(AudacityEngine SHARED
     ${AU4_BUILTIN_EFFECTS_SRC}
 )
 
-set_source_files_properties(src/engine_plugin_ui.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+if(APPLE)
+    target_sources(AudacityEngine PRIVATE src/engine_plugin_ui.mm)
+    set_source_files_properties(src/engine_plugin_ui.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+endif()
 
 target_include_directories(AudacityEngine
     PUBLIC
@@ -275,14 +301,13 @@ target_compile_definitions(AudacityEngine
         -DUSE_NYQUIST=1
 )
 
-target_compile_options(AudacityEngine PRIVATE -w)
-
-find_library(APPKIT_FW AppKit REQUIRED)
-find_library(AUDIOTOOLBOX_FW AudioToolbox REQUIRED)
-find_library(AUDIOUNIT_FW AudioUnit REQUIRED)
-find_library(COREAUDIO_FW CoreAudio REQUIRED)
-find_library(COREAUDIOKIT_FW CoreAudioKit REQUIRED)
-find_library(COREFOUNDATION_FW CoreFoundation REQUIRED)
+if(APPLE)
+    target_compile_options(AudacityEngine PRIVATE -w)
+    foreach(fw IN ITEMS AppKit AudioToolbox AudioUnit CoreAudio CoreAudioKit CoreFoundation)
+        find_library(${fw}_FW ${fw} REQUIRED)
+        target_link_libraries(AudacityEngine PRIVATE ${${fw}_FW})
+    endforeach()
+endif()
 
 target_link_libraries(AudacityEngine
     PRIVATE
@@ -300,24 +325,26 @@ target_link_libraries(AudacityEngine
         Qt6::Core
         Qt6::Network
         Qt6::Gui
-        ${APPKIT_FW}
-        ${AUDIOTOOLBOX_FW}
-        ${AUDIOUNIT_FW}
-        ${COREAUDIO_FW}
-        ${COREAUDIOKIT_FW}
-        ${COREFOUNDATION_FW}
+        ${CMAKE_DL_LIBS}
 )
-
-set_target_properties(AudacityEngine PROPERTIES
-    INSTALL_RPATH "@loader_path;@loader_path/../Frameworks"
-    BUILD_WITH_INSTALL_RPATH OFF
-)
+if(APPLE)
+    set_target_properties(AudacityEngine PROPERTIES
+        INSTALL_RPATH "@loader_path;@loader_path/../Frameworks"
+        BUILD_WITH_INSTALL_RPATH OFF)
+endif()
 
 # Write out runtime dylib manifest so the packaging script bundles every dependency cleanly
 file(WRITE "${CMAKE_BINARY_DIR}/runtime_libs.txt" "")
 foreach(_lib ${AU_ENGINE_RUNTIME_LIBS})
     file(APPEND "${CMAKE_BINARY_DIR}/runtime_libs.txt" "${_lib}\n")
 endforeach()
+
+add_executable(studio-engine EXCLUDE_FROM_ALL src/desktop_main.cpp)
+target_link_libraries(studio-engine PRIVATE AudacityEngine Qt6::Core)
+
+if(NOT APPLE)
+    return()
+endif()
 
 # Automated end-to-end engine smoke test
 add_executable(audacity_engine_smoke_test tests/engine_smoke_test.cpp)
