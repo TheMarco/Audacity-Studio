@@ -10,6 +10,23 @@ Drop a set of WAV stems together to open each on a separate track, aligned at ze
 
 The preview keeps its audio in memory and is intended for small and medium sessions. Other audio codecs and recording depend on the OS and webview. There is no background playback while recording. Session files are specific to the preview. For interchange use WAV stems. Direct Suno and ElevenLabs connections, the Studio MCP server, spectral editing, AU/VST hosting and native Audacity project support remain outside this preview.
 
+## Connect an assistant
+
+Configure a local stdio MCP server in your assistant. Use the installed executable as the command, with one argument, `--mcp`. For example on a Mac with the preview in Applications
+
+```json
+{
+  "mcpServers": {
+    "studio-preview": {
+      "command": "/Applications/Audacity Studio Preview.app/Contents/MacOS/audacity-studio-desktop",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split clips and undo edits. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
+
 ## Build and test
 
 Use Node 22, Rust stable 1.94 or later, and the [Tauri 2 desktop prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS. From this directory run

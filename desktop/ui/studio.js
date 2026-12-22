@@ -2,6 +2,7 @@ import {RATE, adjust, clamp, duration, makeTrack, pack, split, unpack} from './s
 import {audio, decode, graph, render} from './audio.js';
 import {clock, icon, surface, time, waveform} from './graphics.js';
 import {demo} from './demo.js';
+import {serve} from './mcp.js';
 
 const $=sel=>document.querySelector(sel);
 const view=$('#view'), rows=$('#rows'), world=$('#world'), inspector=$('aside');
@@ -487,3 +488,60 @@ if(window.__TAURI__){
   };
 }
 refresh();
+
+function state(){
+  return {title,rate:RATE,seconds:end()/RATE,position:position/RATE,playing:!!playback,
+    tracks:tracks.map(({channels,clips,...t},i)=>({...t,track:i+1,channels:channels.length,
+      clips:clips.map((c,j)=>({clip:j+1,at:c.at/RATE,length:c.frames/RATE}))}))};
+}
+
+async function operate(name,args){
+  if(name==='studio_state')return state();
+  if(busy||drag||recording||$('dialog[open]')||document.activeElement.matches('input'))
+    throw Error('Finish the current edit or recording first');
+  const index=args.track-1;
+  const track=tracks[index];
+  if(args.track&&!track)throw Error('Track does not exist');
+  switch(name){
+    case 'studio_demo':
+      if(tracks.length||dirty())throw Error('Open a new session first');
+      replace(demo(),'Midnight · Demo');
+      break;
+    case 'studio_mix':{
+      const {track:_,...params}=args;
+      remember();
+      Object.assign(track,params);
+      trackIndex=index;clipIndex=0;
+      refresh();
+      break;
+    }
+    case 'studio_transport':
+      if(!tracks.length)throw Error('Open audio first');
+      if(args.action==='play'){
+        if(!playback)await play();
+        if(!playback)throw Error('Press Play once in Studio to enable audio');
+      }else if(args.action==='pause')pause();
+      else if(args.action==='stop')$('#stop').click();
+      else seek(args.seconds*RATE);
+      break;
+    case 'studio_split':{
+      const c=track.clips[args.clip-1],frame=Math.round(args.seconds*RATE);
+      if(!c||split(c,frame).length!==2)throw Error('Choose a time inside the clip');
+      pause();choose(index,args.clip-1);seek(frame);cut();
+      break;
+    }
+    case 'studio_undo':
+      if(!past.length)throw Error('Nothing to undo');
+      history(past,future);
+      break;
+  }
+  status('MCP · '+name.slice(7).replaceAll('_',' '));
+  return state();
+}
+
+if(window.__TAURI__){
+  serve(window.__TAURI__.core.invoke,operate,connected=>{
+    $('#connection').hidden=!connected;
+    if(!connected)status('Assistant disconnected');
+  }).catch(err=>status('MCP · '+String(err)));
+}

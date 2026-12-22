@@ -33,10 +33,48 @@ async fn save_document(app: tauri::AppHandle, request: Request<'_>) -> Result<bo
     Ok(true)
 }
 
+#[tauri::command]
+fn mcp_enabled() -> bool {
+    std::env::args_os().nth(1).is_some_and(|arg| arg == "--mcp")
+}
+
+#[tauri::command]
+async fn next_request() -> Result<Option<String>, String> {
+    if !mcp_enabled() {
+        return Ok(None);
+    }
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut line = String::new();
+        match std::io::stdin().read_line(&mut line) {
+            Ok(0) => Ok(None),
+            Ok(_) => Ok(Some(line)),
+            Err(e) => Err(e.to_string()),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn send_reply(line: String) -> Result<(), String> {
+    if !mcp_enabled() {
+        return Err("Start Studio with --mcp to connect an assistant".into());
+    }
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}")
+        .and_then(|_| out.flush())
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![save_document])
+        .invoke_handler(tauri::generate_handler![
+            save_document,
+            mcp_enabled,
+            next_request,
+            send_reply
+        ])
         .run(tauri::generate_context!())
         .expect("Audacity Studio failed to start");
 }

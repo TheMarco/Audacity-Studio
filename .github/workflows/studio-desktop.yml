@@ -67,6 +67,10 @@ jobs:
             desktop/src-tauri/target/release/bundle/macos/*.zip
             desktop/src-tauri/target/release/bundle/dmg/*.dmg
 
+      - name: Exercise the packaged Mac editor over MCP
+        working-directory: desktop
+        run: python3 test/native-smoke.py "src-tauri/target/release/bundle/macos/Audacity Studio Preview.app/Contents/MacOS/audacity-studio-desktop"
+
   build-linux:
     name: Linux x64 (.deb + AppImage)
     runs-on: ubuntu-24.04
@@ -95,7 +99,7 @@ jobs:
             libayatana-appindicator3-dev patchelf libfuse2t64 \
             librsvg2-dev \
             libssl-dev \
-            libxdo-dev
+            libxdo-dev xvfb xauth
 
       - name: Install dependencies
         working-directory: desktop
@@ -125,6 +129,10 @@ jobs:
           path: |
             desktop/src-tauri/target/release/bundle/deb/*.deb
             desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+
+      - name: Exercise the Linux editor over MCP
+        working-directory: desktop
+        run: xvfb-run -a python3 test/native-smoke.py src-tauri/target/release/audacity-studio-desktop
 
   build-windows:
     name: Windows x64 (NSIS + MSI)
@@ -174,3 +182,7 @@ jobs:
           path: |
             desktop/src-tauri/target/release/bundle/nsis/*.exe
             desktop/src-tauri/target/release/bundle/msi/*.msi
+
+      - name: Exercise the Windows editor over MCP
+        working-directory: desktop
+        run: python test/native-smoke.py src-tauri/target/release/audacity-studio-desktop.exe

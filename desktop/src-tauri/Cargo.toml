@@ -19,4 +19,5 @@ tauri-plugin-dialog = "2"
 tempfile = "3"
 
 [profile.release]
-strip = "debuginfo"
+# macOS 27 rejects some stripped Rust build macros with misaligned LINKEDIT.
+strip = "none"
