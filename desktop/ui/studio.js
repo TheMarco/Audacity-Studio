@@ -3,6 +3,10 @@ import {audio, decode, graph, render} from './audio.js';
 import {clock, icon, surface, time, waveform} from './graphics.js';
 import {demo} from './demo.js';
 import {serve} from './mcp.js';
+import {job,processing,replaceClip,replaceRange,importNative,importProject,floatWave} from './engine.js';
+import {editSpectrum} from './spectrum.js';
+import {editEffects} from './effects.js';
+import {services} from './services.js';
 
 const $=sel=>document.querySelector(sel);
 const view=$('#view'), rows=$('#rows'), world=$('#world'), inspector=$('aside');
@@ -17,6 +21,34 @@ const left=()=>$('#trackcount').offsetWidth;
 const width=()=>view.clientWidth-left();
 let tracks=[],trackIndex=0,clipIndex=0,title='Untitled session';
 let position=0,scale=1/RATE,playback,recording,request=0,busy=false,drag;
+let nativeEngine=false,range=null;
+const single=()=>world.classList.contains('single');
+function selection(value){
+  range=value;
+  const el=rows.querySelector('.clip.selected');
+  rows.querySelector('.range-overlay')?.remove();
+  if(el&&range){
+    const overlay=document.createElement('div');
+    overlay.className='range-overlay';
+    overlay.style.left=100*range.start/selected().frames+'%';
+    overlay.style.width=100*(range.end-range.start)/selected().frames+'%';
+    el.append(overlay);
+  }
+  $('#remove').title=range?'Delete the selected audio':'Delete selected clip (Backspace)';
+}
+function showWave(singleTrack){
+  if(!tracks.length||drag||recording)return;
+  pause();selection(null);
+  world.classList.toggle('single',singleTrack);
+  pressed($('#wave'),singleTrack);pressed($('#multi'),!singleTrack);
+  view.scrollTop=0;
+  layout();
+  if(!singleTrack)view.scrollTop=Math.max(0,rows.children[trackIndex].offsetTop-36);
+  status(singleTrack?'Drag over audio to select · drag the title to move · W to return':'Multitrack');
+}
+$('#wave').onclick=()=>showWave(true);
+$('#multi').onclick=()=>showWave(false);
+$('#vertical').onchange=()=>paint();
 let revision=0,nextRevision=0,saved=0;
 const past=[],future=[];
 const dirty=()=>revision!==saved;
@@ -44,8 +76,11 @@ function buttons(){
     $('#'+id).disabled=!tracks.length;
   $('#split').disabled=!c || position<=c.at || position>=c.at+c.frames;
   $('#remove').disabled=!c;
+  $('#spectrum').disabled=$('#process').disabled=!c||!!recording;
+  $('#services').disabled=!!recording;
   $('#stop').disabled=!recording&&!playback&&!position;
-  $('#trackcount').textContent='TRACKS'+(tracks.length?'   ·   '+tracks.length:'');
+  $('#amplitude').hidden=!tracks.length;
+  $('#multi').disabled=$('#wave').disabled=!!recording;
   $('#welcome').hidden=!!tracks.length;
   $('#world').hidden=!tracks.length;
   $('#rec').classList.toggle('live',!!recording);
@@ -60,13 +95,14 @@ function buttons(){
 
 const samples=new Float32Array(1024);
 function transport(){
-  let peak=0;
-  if(playback){
-    playback.meter.getFloatTimeDomainData(samples);
-    for(const s of samples) peak=Math.max(peak,Math.abs(s));
-  }
-  clock($('#clock'),position,Math.max(0,1+Math.log10(peak)/2.8));
-  $('#selection').textContent=time(position);
+  const levels=playback?.meters.map(meter=>{
+    let peak=0;
+    meter.getFloatTimeDomainData(samples);
+    for(const s of samples)peak=Math.max(peak,Math.abs(s));
+    return Math.max(0,1+Math.log10(peak)/2.8);
+  })??[0,0];
+  clock($('#clock'),position,levels,tracks.length>0);
+  $('#selection').textContent=range?time(selected().at+range.start)+' – '+time(selected().at+range.end):time(position);
   $('#line').style.left=(left()+position*scale)+'px';
   const c=selected();
   $('#split').disabled=!!recording || !c || position<=c.at || position>=c.at+c.frames;
@@ -84,6 +120,11 @@ function tick(token){
   if(token!==request)return;
   const p=playback;
   position=p.frame+Math.max(0,Math.round((p.ctx.currentTime-p.start)*RATE));
+  if(range&&position>=selected().at+range.end){
+    position=selected().at+range.start;pause();
+    if(enabled($('#loop'))) play();
+    return;
+  }
   if(position>=end()){
     position=0;
     pause();
@@ -99,11 +140,13 @@ async function play(){
   if(!tracks.length||recording)return;
   pause();
   const token=request;
-  if(position>=end())position=0;
+  if(range)position=selected().at+range.start;
+  else if(position>=end())position=0;
   try{
     const ctx=await audio();
     if(token!==request)return;
-    playback=graph(ctx,tracks,position,true);
+    const focus=single()?tracks.map((t,i)=>({...t,mute:i!==trackIndex,solo:false})):tracks;
+    playback=graph(ctx,focus,position,true,false,range?selected().at+range.end:Infinity);
     icon($('#play'),'pause');
     $('#play').setAttribute('aria-label','Pause');
     $('#play').classList.add('active');
@@ -126,8 +169,9 @@ function zoom(value){
 }
 function layout(){
   if(!tracks.length)return;
+  world.style.setProperty('--editor-height',Math.max(116,view.clientHeight-36)+'px');
   const fit=(width()-3)/Math.max(end(),1);
-  const max=Math.min(fit*4096,1);
+  const max=Math.min(1,15000000/Math.max(end(),1));
   scale=fit*Math.pow(Math.max(1,max/fit),Number($('#zoom').value)/100);
   world.style.width=Math.ceil(left()+end()*scale+2)+'px';
   for(const el of rows.querySelectorAll('.clip')){
@@ -155,13 +199,16 @@ function paint(){
   for(const el of rows.querySelectorAll('.clip')){
     const t=tracks[el.dataset.track],clip=t.clips[el.dataset.clip];
     const row=el.parentElement.parentElement;
-    if(row.offsetTop+row.offsetHeight<view.scrollTop||row.offsetTop>view.scrollTop+view.clientHeight)continue;
-    waveform(el.querySelector('canvas'),t.channels,clip,color(el.dataset.track),scale,scroll,w);
+    if(!row.offsetHeight||row.offsetTop+row.offsetHeight<view.scrollTop||row.offsetTop>view.scrollTop+view.clientHeight)continue;
+    waveform(el.querySelector('canvas'),t.channels,clip,color(el.dataset.track),scale,scroll,w,
+      scale*Math.max(end(),1)/(width()-3),$('#vertical').value);
   }
 }
 
 function choose(i,j){
+  if(i!==trackIndex||j!==clipIndex)selection(null);
   trackIndex=i;clipIndex=j;
+  Array.from(rows.children).forEach((row,n)=>row.classList.toggle('featured',n===i));
   rows.querySelectorAll('.channel').forEach((ch,n)=>ch.classList.toggle('focus',n===i));
   for(const el of rows.querySelectorAll('.clip'))
     el.classList.toggle('selected',Number(el.dataset.track)===i&&Number(el.dataset.clip)===j);
@@ -224,7 +271,8 @@ function inspect(){
 }
 
 function refresh(){
-  if(!tracks.length)pause();
+  selection(null);
+  if(!tracks.length){resetView();pause()}
   position=Math.min(position,end());
   if(playback)play();
   trackIndex=clamp(trackIndex,0,Math.max(0,tracks.length-1));
@@ -266,10 +314,12 @@ world.onpointerdown=e=>{
   if(e.button!==0||recording||busy||e.target.closest('.channel,.trackhead'))return;
   const el=e.target.closest('.clip');
   const x=e.clientX-view.getBoundingClientRect().left+view.scrollLeft-left();
+  selection(null);
   if(el){
     choose(Number(el.dataset.track),Number(el.dataset.clip));
-    const edge=e.target.matches('em')?e.target.className:'move';
-    drag={el,edge,x:e.clientX,clip:selected(),active:false};
+    const edge=e.target.matches('em')?e.target.className:single()&&e.target===el?'range':'move';
+    drag={el,edge,x:e.clientX,clip:selected(),active:false,origin:snap(x/scale)};
+    if(edge==='range')pause();
     world.setPointerCapture(e.pointerId);
   }
   seek(snap(x/scale));
@@ -277,6 +327,14 @@ world.onpointerdown=e=>{
 world.onpointermove=e=>{
   if(!drag)return;
   const {clip,edge,el,x}=drag;
+  if(edge==='range'){
+    const a=clamp(drag.origin-clip.at,0,clip.frames);
+    const b=clamp(snap(drag.origin+(e.clientX-x)/scale)-clip.at,0,clip.frames);
+    selection(a===b?null:{start:Math.min(a,b),end:Math.max(a,b)});
+    transport();
+    status(range?'Selected '+time(range.end-range.start)+' · Play, Effects, Spectrum or Delete':'Ready');
+    return;
+  }
   if(!drag.active){
     if(Math.abs(e.clientX-x)<3)return;
     drag.active=true;
@@ -299,6 +357,11 @@ function cut(){
 }
 function remove(){
   if(!selected())return;
+  if(range&&range.end-range.start<selected().frames){
+    const updated=replaceRange(current(),clipIndex,range,current().channels.map(()=>new Float32Array(0)));
+    pause();remember();position=selected().at+range.start;
+    tracks[trackIndex]=updated;refresh();return;
+  }
   remember();current().clips.splice(clipIndex,1);
   if(!current().clips.length)tracks.splice(trackIndex,1);
   refresh();
@@ -317,13 +380,19 @@ async function ask(question,reason,action){
   return (await dialog('#confirm'))==='yes';
 }
 const discard=()=>!dirty()||ask('Discard unsaved edits?','Save the session first to keep your edits.','Discard');
+function resetView(){
+  world.classList.remove('single');
+  pressed($('#wave'),false);pressed($('#multi'),true);selection(null);
+}
 function replace(newTracks,name){
+  resetView();
   pause();tracks=newTracks;trackIndex=clipIndex=position=0;
   past.length=future.length=0;saved=revision=++nextRevision;
   title=name;view.scrollLeft=view.scrollTop=0;$('#zoom').value=0;
   refresh();status('Ready');
 }
 function append(newTracks){
+  resetView();
   remember();
   trackIndex=tracks.length;clipIndex=0;
   tracks.push(...newTracks);
@@ -335,12 +404,12 @@ function append(newTracks){
 async function run(task){
   if(busy||recording||drag)return;
   busy=true;
-  for(const el of document.querySelectorAll('header,nav,main'))el.inert=true;
+  for(const el of document.querySelectorAll('body > header,body > nav,body > main'))el.inert=true;
   try{await task()}
   catch(err){status(err.message||String(err))}
   finally{
     busy=false;
-    for(const el of document.querySelectorAll('header,nav,main'))el.inert=false;
+    for(const el of document.querySelectorAll('body > header,body > nav,body > main'))el.inert=false;
   }
 }
 async function openFiles(files){
@@ -351,15 +420,46 @@ async function openFiles(files){
     if(await discard())replace(content,files[0].name);
     return;
   }
+  if(files.some(f=>/\.aup[34]$/i.test(f.name))){
+    if(!nativeEngine)throw Error('Open Audacity projects in a build with the C++ engine.');
+    if(files.length!==1)throw Error('Open one project at a time');
+    if(!await ask('Import Audacity tracks?', 'Each audio track becomes a continuous stem with effects rendered. Labels and edit history stay in the original project. This replaces the current session.','Import tracks')||!await discard())return;
+    const file=files[0];
+    status('Rendering project tracks…');
+    const imported=await importProject(await file.arrayBuffer(),file.name.slice(-4).toLowerCase());
+    replace(imported,file.name);
+    revision=++nextRevision;buttons();status('Imported '+tracks.length+' tracks · Save as a new session');
+    return;
+  }
   const added=[];
   for(const file of files){
     status('Opening '+file.name+'…');
     try{
-      const channels=await decode(await file.arrayBuffer());
+      const channels=await openAudio(await file.arrayBuffer(),file.name);
       added.push(makeTrack(file.name.replace(/\.[^.]+$/,'').slice(0,512),channels));
     }catch(err){throw Error('Could not open '+file.name+' · '+err.message)}
   }
   append(added);
+}
+async function openAudio(bytes,name){
+  const ext=name.split('.').pop().toLowerCase();
+  if(nativeEngine && /^(mp3|mp2|aiff?|flac|ogg|oga|opus|wv|aac|m4a|mp4|wma|caf)$/.test(ext)){
+    try{return await importNative(bytes,ext)}
+    catch(nativeError){try{return await decode(bytes)}catch{throw nativeError}}
+  }
+  return decode(bytes);
+}
+async function editAudio(mode){
+  pause();
+  const i=trackIndex,j=clipIndex,t=tracks[i],clip=t?.clips[j];
+  if(!clip)return;
+  const part=range?{...clip,start:clip.start+range.start,frames:range.end-range.start}:clip;
+  const {effects,spectrum}=processing(t,part);
+  const result=await (mode==='spectrum'?editSpectrum(spectrum):editEffects(effects));
+  if(!result)return;
+  const edited=replaceRange(t,j,range,result);
+  remember();tracks[i]=edited;refresh();
+  status(mode==='spectrum'?'Spectral edit applied · Undo to restore':'Effect applied · Undo to restore');
 }
 async function write(bytes,extension){
   if(window.__TAURI__)
@@ -376,15 +476,40 @@ async function save(){
   if(!await write(pack(tracks),'asdp'))return status('Save cancelled');
   saved=revision;buttons();status(window.__TAURI__?'Project saved':'Project download requested');
 }
+const format=$('#format');
+const exportNote=$('#export-note').textContent;
+format.onchange=()=>{
+  $('#depth').hidden=format.value!=='wav';
+  $('#export-note').textContent=format.value==='aup3'?'Exports one continuous stem per track with EQ rendered. Faders, pan, mute and solo remain editable. Save an .asdp session to keep individual clip edits.':exportNote;
+};
 async function mixdown(){
+  format.onchange();
   $('#summary').textContent=time(end())+'   ·   48 kHz   ·   Stereo';
   if(await dialog('#render')!=='export')return;
   pause();status('Rendering audio…');
-  const {bytes,peak}=await render(tracks,Number($('#bits').value));
-  if(peak>1 && !await ask('The mix will clip','The peak is '+dbText(20*Math.log10(peak))+' above full scale. Lower the track levels to avoid distortion.','Export anyway'))
+  const ext=format.value;
+  if(ext==='aup3'){
+    const sources=[];
+    for(const track of tracks){
+      // Keep mono tracks mono and leave the mixer settings editable.
+      const {gain,pan,solo,mute,...source}=track;
+      const len=duration([track]);
+      const ctx=new OfflineAudioContext(track.channels.length,len,RATE);
+      graph(ctx,[{...source,gain:0,pan:0,solo:false,mute:false}],0,false,true);
+      const rendered=await ctx.startRendering();
+      sources.push(floatWave(track.channels.map((_,i)=>rendered.getChannelData(i))));
+    }
+    const meta=tracks.map(({name,gain,pan,solo,mute})=>({name,gain,pan,solo,mute}));
+    const {files}=await job({op:'save',tracks:meta},sources);
+    return status(await write(files[0],ext)?'Exported Audacity project':'Export cancelled');
+  }
+  const bits=ext==='wav' && $('#bits').value!=='float'?Number($('#bits').value):'float';
+  let {bytes,peak}=await render(tracks,bits);
+  if(peak>1 && !(ext==='wav'&&bits==='float') && !await ask('The mix will clip','The peak is '+dbText(20*Math.log10(peak))+' above full scale. Lower the track levels to avoid distortion.','Export anyway'))
     return status('Export cancelled');
-  if(!await write(bytes,'wav'))return status('Export cancelled');
-  status((window.__TAURI__?'Exported WAV':'WAV download requested')+'  ·  Peak '+dbText(20*Math.log10(peak))+'FS');
+  if(ext!=='wav')bytes=(await job({op:'convert',format:ext.toUpperCase()},[bytes])).files[0];
+  if(!await write(bytes,ext))return status('Export cancelled');
+  status((window.__TAURI__?'Exported '+ext.toUpperCase():'WAV download requested')+'  ·  Peak '+dbText(20*Math.log10(peak))+'FS');
 }
 
 async function record(){
@@ -412,7 +537,7 @@ async function record(){
     status('Recording at '+time(start)+' · Press Stop to finish');
     function elapsed(){
       if(recording!==recorder)return;
-      clock($('#clock'),start+Math.round((performance.now()-origin)*RATE/1000),0);
+      clock($('#clock'),start+Math.round((performance.now()-origin)*RATE/1000),[0,0]);
       requestAnimationFrame(elapsed);
     }
     elapsed();
@@ -430,8 +555,8 @@ for(let i=0;i<35;i++){
 }
 
 $('#play').onclick=()=>playback?pause():play();
-$('#stop').onclick=()=>{if(recording)return finish();pause();seek(0);view.scrollLeft=0};
-$('#home').onclick=()=>{seek(0);view.scrollLeft=0};
+$('#stop').onclick=()=>{if(recording)return finish();pause();seek(range?selected().at+range.start:0);if(!range)view.scrollLeft=0};
+$('#home').onclick=()=>{selection(null);seek(0);view.scrollLeft=0};
 $('#rec').onclick=()=>recording?finish():run(record);
 for(const id of ['loop','grid']){
   const b=$('#'+id);b.onclick=()=>pressed(b,!enabled(b));
@@ -449,6 +574,12 @@ document.ondrop=e=>{
 };
 $('#save').onclick=()=>run(save);
 $('#export').onclick=()=>run(mixdown);
+$('#spectrum').onclick=()=>run(()=>editAudio('spectrum'));
+$('#process').onclick=()=>run(()=>editAudio('effects'));
+$('#services').onclick=()=>run(async()=>{
+  pause();
+  await services({openAudio,append,approve:ask});
+});
 $('#inspect').onclick=()=>{inspector.hidden=!inspector.hidden;inspect()};
 $('#undo').onclick=()=>history(past,future);
 $('#redo').onclick=()=>history(future,past);
@@ -466,14 +597,27 @@ new ResizeObserver(layout).observe(view);
 document.onkeydown=e=>{
   if(drag||busy||$('dialog[open]')||e.target.matches('input[type=text],select,textarea'))return;
   const key=e.key.toLowerCase();
+  if(!e.metaKey&&!e.ctrlKey&&!e.altKey){
+    if(key==='w'&&!e.repeat){showWave(!single());return}
+    if(key==='escape'&&range){pause();selection(null);transport();return}
+  }
   const action=e.metaKey||e.ctrlKey ? {z:e.shiftKey?'redo':'undo',y:'redo',s:'save',o:'add'}[key]
-    : {' ':recording?'stop':'play',home:'home',s:'split',backspace:'remove',delete:'remove','+':'plus','=':'plus','-':'minus'}[key];
+    : {' ':recording?'stop':'play',home:'home',s:'split',b:'spectrum',e:'process',backspace:'remove',delete:'remove','+':'plus','=':'plus','-':'minus'}[key];
   if(action){
     e.preventDefault();
     if(!e.repeat||action==='plus'||action==='minus')$('#'+action).click();
   }
 };
 if(window.__TAURI__){
+  $('#services').hidden=false;
+  nativeEngine=await window.__TAURI__.core.invoke('engine_available').catch(()=>false);
+  if(nativeEngine){
+    for(const button of document.querySelectorAll('.engine'))button.hidden=false;
+    $('#edition').textContent='Audacity engine';
+    $('#welcome .note').textContent='Open .asdp sessions, import Audacity projects or drop a set of stems.';
+    for(const [ext,label] of [['flac','FLAC'],['mp3','MP3'],['ogg','Ogg Vorbis'],['aup3','Audacity project (.aup3)']])
+      format.add(new Option(label,ext));
+  }
   const win=window.__TAURI__.window.getCurrentWindow();
   win.onCloseRequested(async e=>{
     if(!dirty()&&!busy&&!recording)return;
@@ -523,7 +667,7 @@ async function operate(name,args){
         if(!playback)throw Error('Press Play once in Studio to enable audio');
       }else if(args.action==='pause')pause();
       else if(args.action==='stop')$('#stop').click();
-      else seek(args.seconds*RATE);
+      else {selection(null);seek(args.seconds*RATE)}
       break;
     case 'studio_split':{
       const c=track.clips[args.clip-1],frame=Math.round(args.seconds*RATE);
@@ -531,6 +675,60 @@ async function operate(name,args){
       pause();choose(index,args.clip-1);seek(frame);cut();
       break;
     }
+    case 'studio_rename':
+      remember();track.name=args.name.trim();refresh();break;
+    case 'studio_trim':
+    case 'studio_duplicate':
+    case 'studio_move':{
+      const j=args.clip-1,c=track.clips[j];
+      if(!c)throw Error('Clip does not exist');
+      const l=Math.round((args.left??0)*RATE),r=Math.round((args.right??0)*RATE);
+      const next=name==='studio_trim'
+        ?{at:c.at+l,start:c.start+l,frames:c.frames-l-r}
+        :{...c,at:Math.round(args.seconds*RATE)};
+      if(next.frames<1 || next.at+next.frames>RATE*86400 || (name==='studio_trim'&&!l&&!r))
+        throw Error('Choose a valid clip range');
+      remember();trackIndex=index;clipIndex=j;
+      if(name==='studio_duplicate')clipIndex=track.clips.push(next)-1;
+      else track.clips[j]=next;
+      refresh();break;
+    }
+    case 'studio_effects':
+    case 'studio_parameters':
+    case 'studio_process':
+    case 'studio_loudness':
+    case 'studio_spectral':{
+      if(!nativeEngine)throw Error('This build does not have the Audacity engine');
+      const j=args.clip-1,c=track?.clips[j];
+      if(args.clip&&!c)throw Error('Clip does not exist');
+      busy=true;
+      const controls=document.querySelectorAll('body > header,body > nav,body > main');
+      for(const el of controls)el.inert=true;
+      try{
+        if(name==='studio_effects')return {effects:(await job({op:'effects'})).state.filter(e=>e.effectType===2)};
+        if(name==='studio_parameters')return (await job({op:'parameters',plugin:args.id})).state;
+        const {effects,spectrum}=processing(track,c);
+        if(name==='studio_loudness')return await effects.loudness();
+        pause();
+        let changed;
+        if(name==='studio_spectral'){
+          const start=Math.round(args.start*RATE),end=Math.round(args.end*RATE);
+          if(!(start<end && end<=c.frames && args.high>args.low))throw Error('Choose a band inside this clip');
+          changed=await spectrum.apply({...args,start,end,gain:args.gain??-96});
+        }else{
+          if(!(await effects.catalog()).some(e=>e.id===args.id&&e.effectType===2&&!e.supportsSpectral))
+            throw Error('Choose a clip processor from studio_effects');
+          changed=await effects.apply(args.id,args.params??{});
+        }
+        const edited=replaceClip(track,j,changed);
+        remember();trackIndex=index;clipIndex=j;tracks[index]=edited;refresh();
+      }finally{busy=false;for(const el of controls)el.inert=false}
+      break;
+    }
+    case 'studio_redo':
+      if(!future.length)throw Error('Nothing to redo');
+      history(future,past);
+      break;
     case 'studio_undo':
       if(!past.length)throw Error('Nothing to undo');
       history(past,future);
@@ -544,5 +742,5 @@ if(window.__TAURI__){
   serve(window.__TAURI__.core.invoke,operate,connected=>{
     $('#connection').hidden=!connected;
     if(!connected)status('Assistant disconnected');
-  }).catch(err=>status('MCP · '+String(err)));
+  },nativeEngine).catch(err=>status('MCP · '+String(err)));
 }

@@ -1,5 +1,5 @@
 // Standalone dependency-free ES module for WAV serialization.
-// Supports integer PCM 16/24 encoding and PCM 8/16/24/32 + float32 LE decoding.
+// Supports integer PCM 16/24 and float32 encoding and PCM 8/16/24/32 + float32 LE decoding.
 
 function readAscii(view, offset, length) {
   let s = "";
@@ -40,10 +40,10 @@ function sanitizeSample(v) {
 }
 
 /**
- * Encode mono/stereo float samples as integer PCM WAV.
+ * Encode mono/stereo float samples as integer PCM or IEEE float WAV.
  * @param {Float32Array[]} channels - 1 or 2 channels, same nonzero length
  * @param {number} sampleRate - positive integer sample rate
- * @param {number} [bits=24] - 16 or 24
+ * @param {number|string} [bits=24] - 16, 24 or "float"
  * @returns {ArrayBuffer}
  */
 export function encodeWav(channels, sampleRate, bits = 24) {
@@ -51,7 +51,9 @@ export function encodeWav(channels, sampleRate, bits = 24) {
   if (!Number.isInteger(sampleRate) || sampleRate <= 0 || sampleRate > 384000) {
     throw new RangeError("sampleRate must be a positive integer (1..384000)");
   }
-  if (bits !== 16 && bits !== 24) {
+  const floating = bits === "float";
+  if (floating) bits = 32;
+  if (!floating && bits !== 16 && bits !== 24) {
     throw new RangeError("bits must be 16 or 24");
   }
   const numChannels = channels.length;
@@ -67,7 +69,7 @@ export function encodeWav(channels, sampleRate, bits = 24) {
   writeAscii(view, 8, "WAVE");
   writeAscii(view, 12, "fmt ");
   view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM
+  view.setUint16(20, floating ? 3 : 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, byteRate, true);
@@ -77,7 +79,12 @@ export function encodeWav(channels, sampleRate, bits = 24) {
   view.setUint32(40, dataSize, true);
 
   let offset = 44;
-  if (bits === 16) {
+  if (floating) {
+    for (let i = 0; i < frames; i++) for (const channel of channels) {
+      view.setFloat32(offset, Number.isFinite(channel[i]) ? channel[i] : 0, true);
+      offset += 4;
+    }
+  } else if (bits === 16) {
     for (let i = 0; i < frames; i++) {
       for (let c = 0; c < numChannels; c++) {
         const s = sanitizeSample(channels[c][i]);

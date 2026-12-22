@@ -8,7 +8,10 @@ test('MCP advertises tools, ignores notifications and responds to the negotiated
   assert.equal(init.id,0);
   assert.equal(init.result.protocolVersion,'2025-03-26');
   assert.equal(await respond('{"jsonrpc":"2.0","method":"notifications/initialized"}'),undefined);
-  assert.equal((await call('tools/list')).result.tools.length,6);
+  const names=(await call('tools/list')).result.tools.map(t=>t.name);
+  assert.ok(names.includes('studio_redo')&&!names.includes('studio_spectral'));
+  const native=await respond(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'}),null,true);
+  assert.ok(native.result.tools.some(t=>t.name==='studio_spectral'));
   assert.equal((await respond('bad input')).error.code,-32700);
 });
 

@@ -1,3 +1,4 @@
+import {clockFace,narrowFace,samplesFace,captionFace} from './lcd-font.js';
 import {RATE} from './session.js';
 
 const paths = {
@@ -37,37 +38,60 @@ export function time(frames) {
   return two(Math.floor(ms/60000))+':'+two(Math.floor(ms/1000)%60)+'.'+String(ms%1000).padStart(3,'0');
 }
 
-const glyphs=[
-  [14,17,17,17,17,17,14],[4,12,4,4,4,4,14],[14,17,1,2,4,8,31],
-  [30,1,1,14,1,1,30],[2,6,10,18,31,2,2],[31,16,16,30,1,1,30],
-  [6,8,16,30,17,17,14],[31,1,2,4,8,8,8],[14,17,17,14,17,17,14],
-  [14,17,17,15,1,2,12],[0,0,4,0,4,0,0],[0,0,0,0,0,0,4]
-];
-export function clock(canvas,position,peak) {
+// Use whole physical pixels for each lit cell and the same pitch for both
+// channels, the sample-rate label and the time counter.
+function lcd(ctx,label,face,x,y,spacing,pitch) {
+  const {width,height,bits,dot,order}=face;
+  const cell=(a,b)=>ctx.fillRect(a*pitch,b*pitch,pitch,pitch);
+  for(const ch of label){
+    const rows=bits[order.indexOf(ch)];
+    if(rows){
+      for(let row=0;row<height;row++)for(let col=0;col<width;col++){
+        if(rows[row] & (1<<(width-1-col)))cell(x+col,y+row);
+      }
+      x+=width+spacing;
+    }else{
+      const bottom=height-dot;
+      const quarter=Math.floor(bottom/4);
+      const offsets=ch==='.'?[bottom]:[quarter,bottom-quarter];
+      for(const dy of offsets)ctx.fillRect(x*pitch,(y+dy)*pitch,dot*pitch,dot*pitch);
+      x+=dot+spacing;
+    }
+  }
+}
+export function clock(canvas,position,levels,hasAudio=true) {
+  const pitch=window.devicePixelRatio>=1.5?2:1;
+  const w=canvas.clientWidth, h=canvas.clientHeight;
+  if(canvas.width!==w*pitch||canvas.height!==h*pitch){
+    canvas.width=w*pitch; canvas.height=h*pitch;
+  }
   const ctx=canvas.getContext('2d');
   const label=time(position);
   canvas.setAttribute('aria-label',label);
-  ctx.clearRect(0,0,488,86);
-  let x=8;
-  const step=label.length>9?6:7;
-  for(const c of label) {
-    const rows=glyphs['0123456789:.'.indexOf(c)];
-    const narrow=c==='.'||c===':';
-    if(narrow)x-=step*2;
-    for(let row=0;row<7;row++) for(let col=0;col<5;col++){
-      if(rows[row]&(16>>col)) {
-        ctx.fillStyle='#87f5de';
-        ctx.fillRect(x+col*step,19+row*7,step-1,6);
-      }
-    }
-    x+=(narrow?4:6)*step;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const start=w-56;
+  const n=label.length-2;
+  const face=[clockFace,narrowFace,samplesFace,captionFace].find(f=>n*f.width+2*f.dot+(n+1)*2<start-8)??captionFace;
+  const size=n*face.width+2*face.dot+(n+1)*2;
+  ctx.fillStyle='#87f5de';
+  lcd(ctx,label,face,Math.floor((start-size)/2),Math.floor((h-face.height)/2),2,pitch);
+  ctx.fillStyle='#75939666';
+  ctx.fillRect(start*pitch,5*pitch,1,(h-10)*pitch);
+  if(hasAudio){
+    ctx.fillStyle='#eed194';
+    lcd(ctx,'48.0K',captionFace,start+9,4,2,pitch);
   }
-  ctx.fillStyle='#eed194';
-  ctx.font='600 18px monospace';
-  ctx.fillText('48 kHz',369,36);
-  for(let i=0;i<18;i++){
-    ctx.fillStyle=i/18<peak?(i<13?'#61dfab':i<16?'#fbcb56':'#fa535b'):'#173030';
-    ctx.fillRect(368+i*6,49,5,14);
+  for(let channel=0;channel<2;channel++){
+    const level=levels[channel];
+    for(let i=0;i<23;i++){
+      ctx.fillStyle=i/23<level?(i<17?'#61dfab':i<20?'#fbcb56':'#fa535b'):'#173030';
+      ctx.fillRect((start+6+i*2)*pitch,(19+channel*8)*pitch,pitch,6*pitch);
+    }
+  }
+  if(pitch>1){
+    ctx.fillStyle='#05101855';
+    for(let x=1;x<w*pitch;x+=pitch)ctx.fillRect(x,0,1,h*pitch);
+    for(let y=1;y<h*pitch;y+=pitch)ctx.fillRect(0,y,w*pitch,1);
   }
 }
 
@@ -96,7 +120,9 @@ function envelope(ch) {
   return data;
 }
 
-export function waveform(canvas,channels,clip,tint,scale,scroll,width) {
+// Keep channels on the same display scale. Measure only visible bins so that
+// quiet passages grow as louder transients leave the view.
+export function waveform(canvas,channels,clip,tint,scale,scroll,width,zoom=1,vertical='auto') {
   const left=Math.floor(clip.at*scale);
   const offset=Math.max(0,scroll-left);
   const w=Math.ceil(Math.min(clip.frames*scale-offset,width+scroll-left-offset));
@@ -105,16 +131,15 @@ export function waveform(canvas,channels,clip,tint,scale,scroll,width) {
   const height=canvas.clientHeight;
   const ctx=surface(canvas,w,height);
   const half=height/(2*channels.length);
-  ctx.fillStyle=tint;
   const step=1/scale;
-  channels.forEach((ch,index)=>{
+  let peak=0;
+  const bins=channels.map(ch=>{
     const cache=step>=block*2 ? envelope(ch) : null;
-    const center=half*(1+2*index);
-    // Measure the visible region only. Preserve the boundaries of trimmed clips.
+    const bins=new Float32Array(w*2);
     for(let x=0;x<w;x++){
       let a=clip.start+Math.floor((x+offset)*step);
       const b=clip.start+Math.min(clip.frames,Math.ceil((x+offset+1)*step));
-      let lo=0,hi=0;
+      let lo=Infinity,hi=-Infinity;
       while(a<b) {
         if(cache && a%block===0 && a+block<=b){
           const j=a/block*2;
@@ -124,8 +149,27 @@ export function waveform(canvas,channels,clip,tint,scale,scroll,width) {
           lo=Math.min(lo,ch[a]);hi=Math.max(hi,ch[a++]);
         }
       }
-      const factor=half*.94;
-      ctx.fillRect(x,center-hi*factor,1,Math.max(.8,(hi-lo)*factor));
+      if(lo>hi)continue;
+      bins[x*2]=lo;bins[x*2+1]=hi;
+      peak=Math.max(peak,-lo,hi);
+    }
+    return bins;
+  });
+  const mult=vertical==='auto'?Math.max(1,Math.min(Math.sqrt(zoom),32,1/peak)):Number(vertical);
+  const factor=half*.94*mult;
+  ctx.fillStyle=tint;
+  bins.forEach((values,index)=>{
+    const center=half*(1+2*index);
+    const y=v=>center-Math.max(-half+1,Math.min(half-1,v*factor));
+    ctx.globalAlpha=.24;
+    ctx.fillRect(0,center,w,1);
+    if(index)ctx.fillRect(0,center-half,w,1);
+    ctx.globalAlpha=1;
+    let previous=y(values[0]);
+    for(let x=0;x<w;x++){
+      const top=y(values[2*x+1]),bottom=y(values[2*x]);
+      ctx.fillRect(x,Math.min(previous,top),1,Math.max(1,Math.max(previous,bottom)-Math.min(previous,top)));
+      previous=(top+bottom)/2;
     }
   });
 }

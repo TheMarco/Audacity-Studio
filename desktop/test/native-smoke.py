@@ -40,7 +40,10 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
             capabilities={}, clientInfo=dict(name="Studio smoke test", version="1")))
         assert "tools" in init["capabilities"]
         request("notifications/initialized", notification=True)
-        assert len(request("tools/list")["tools"]) == 6
+        tools = {t["name"] for t in request("tools/list")["tools"]}
+        assert {"studio_mix","studio_split","studio_trim","studio_redo"}.issubset(tools)
+        if "--engine" in sys.argv:
+            assert {"studio_loudness","studio_spectral","studio_process"}.issubset(tools)
         assert call("studio_state")["tracks"] == []
         demo = call("studio_demo")
         assert len(demo["tracks"]) == 4
@@ -50,7 +53,23 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
         assert cut["tracks"][0]["clips"][1]["at"] == 2.375
         assert call("studio_undo")["tracks"] == solo["tracks"]
         assert call("studio_undo")["tracks"] == demo["tracks"]
-        print("Native MCP smoke passed: demo, state, mix, split and undo")
+        copy = call("studio_duplicate", track=1, clip=1, seconds=17)
+        assert len(copy["tracks"][0]["clips"]) == 2
+        assert call("studio_trim", track=1, clip=2, left=1)["tracks"][0]["clips"][1]["at"] == 18
+        call("studio_undo")
+        call("studio_undo")
+        if "--engine" in sys.argv:
+            before = call("studio_loudness", track=1, clip=1)
+            assert before["hasSignal"]
+            call("studio_process", track=1, clip=1, id="builtin:Amplify", params={"Ratio":0.5})
+            after = call("studio_loudness", track=1, clip=1)
+            assert 5.9 < before["samplePeakMaxDbfs"] - after["samplePeakMaxDbfs"] < 6.1, (before, after)
+            call("studio_undo")
+            result = call("studio_spectral", track=1, clip=1, start=0.2, end=1, low=300, high=600)
+            assert result["seconds"] == demo["seconds"]
+            call("studio_undo")
+            print("Audacity native processing passed: loudness, -6 dB, spectral repair and undo")
+        print("Native MCP smoke passed: demo, state, mix, split, duplicate, trim and undo")
     finally:
         child.terminate()
         try:

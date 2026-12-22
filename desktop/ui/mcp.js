@@ -9,6 +9,7 @@ const fields={
 function tool(name,description,properties={},required=[]){
   return {name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}};
 }
+const target={track,clip:{type:'integer',minimum:1}};
 const tools=[
   tool('studio_state','Read the visible project, track list, clips in seconds, levels and playhead.'),
   tool('studio_demo','Open the built-in four-track demo in an empty session.'),
@@ -19,9 +20,22 @@ const tools=[
   tool('studio_split','Split a clip at an absolute time in seconds, retaining both halves.',{
     track,clip:{type:'integer',minimum:1},seconds:number(0,86400)
   },['track','clip','seconds']),
+  tool('studio_move','Move a clip to an absolute position in seconds.',{...target,seconds:number(0,86400)},['track','clip','seconds']),
+  tool('studio_trim','Trim seconds from one or both ends of a clip.',{...target,left:number(0,86400),right:number(0,86400)},['track','clip']),
+  tool('studio_duplicate','Copy a clip to an absolute position in seconds.',{...target,seconds:number(0,86400)},['track','clip','seconds']),
+  tool('studio_rename','Rename one track.',{track,name:{type:'string',minLength:1,maxLength:512}},['track','name']),
+  tool('studio_redo','Redo the last undone edit.'),
   tool('studio_undo','Undo the last edit in this window, including manual edits.')
 ];
 
+const nativeTools=[
+  tool('studio_effects','List available clip processors, including VST3 and Nyquist.'),
+  tool('studio_parameters','Read controls for an effect by its exact ID.',{id:{type:'string'}},['id']),
+  tool('studio_process','Apply one processor to the selected clip with undo.',{...target,id:{type:'string'},params:{type:'object'}},['track','clip','id']),
+  tool('studio_loudness','Measure a clip before mixer settings using the Audacity engine.',target,['track','clip']),
+  tool('studio_spectral','Edit a frequency band over a clip-relative time range. Omit gain for spectral delete, or provide Band EQ in dB.',
+    {...target,start:number(0,86400),end:number(0,86400),low:number(0,24000),high:number(0,24000),gain:number(-24,24)},['track','clip','start','end','low','high'])
+];
 function validate(tool,args){
   const {properties,required}=tool.inputSchema;
   if(!args||typeof args!=='object'||Array.isArray(args))throw Error('Expected an argument object');
@@ -31,13 +45,16 @@ function validate(tool,args){
     if(!Object.hasOwn(properties,key)||
       (spec.type==='integer'?!Number.isSafeInteger(v):typeof v!==spec.type)||
       (typeof v==='number'&&(!Number.isFinite(v)||v<spec.minimum||v>spec.maximum))||
+      (typeof v==='string'&&(!v.trim()||v.length>(spec.maxLength??4096)))||
+      (spec.type==='object'&&(!v||Array.isArray(v)))||
       (spec.enum&&!spec.enum.includes(v)))throw Error('Invalid '+key);
   }
   if(tool.name==='studio_mix'&&Object.keys(args).length===1)throw Error('Choose at least one mix control');
   if(tool.name==='studio_transport'&&args.action==='seek'&&args.seconds===undefined)throw Error('Missing seconds');
 }
 
-export async function respond(line,editor){
+export async function respond(line,editor,native=false){
+  const offered=native?[...tools,...nativeTools]:tools;
   let msg;
   const error=(code,message)=>({jsonrpc:'2.0',id:msg?.id??null,error:{code,message}});
   try{msg=JSON.parse(line)}catch{return error(-32700,'Parse error')}
@@ -48,12 +65,12 @@ export async function respond(line,editor){
     case 'initialize':{
       const protocol=msg.params?.protocolVersion;
       return ok({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(protocol)?protocol:'2025-06-18',
-        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.1.1'}});
+        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.2.0'}});
     }
     case 'ping':return ok({});
-    case 'tools/list':return ok({tools});
+    case 'tools/list':return ok({tools:offered});
     case 'tools/call':{
-      const spec=tools.find(t=>t.name===msg.params?.name);
+      const spec=offered.find(t=>t.name===msg.params?.name);
       if(!spec)return error(-32602,'Unknown Studio tool');
       const args=msg.params.arguments??{};
       try{
@@ -66,14 +83,14 @@ export async function respond(line,editor){
   }
 }
 
-export async function serve(invoke,editor,onConnection){
+export async function serve(invoke,editor,onConnection,native=false){
   if(!await invoke('mcp_enabled'))return;
   onConnection(true);
   try{
     while(true){
       const line=await invoke('next_request');
       if(line===null)return;
-      const result=await respond(line,editor);
+      const result=await respond(line,editor,native);
       if(result)await invoke('send_reply',{line:JSON.stringify(result)});
     }
   }finally{onConnection(false)}

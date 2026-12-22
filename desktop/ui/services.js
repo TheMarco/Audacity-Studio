@@ -1,0 +1,105 @@
+import {openProviders} from './providers.js';
+import {clearSplits} from './suno.js';
+import {audio} from './audio.js';
+import {makeTrack,RATE} from './session.js';
+
+const catalog=[
+  ['suno','Suno','Create a song, audition takes and import stems'],
+  ['elevenlabs','ElevenLabs','Generate voice, sound effects and music'],
+  ['scenario','Scenario','Explore audio models and workflows'],
+  ['fal','fal.ai','Generate or separate audio']
+];
+const sessions=new Map();
+const invoke=(method,data)=>window.__TAURI__.core.invoke(method,data);
+async function request(id,method,args={}){
+  try{return await invoke('provider_request',{id,method,args})}
+  catch(e){throw Error(String(e))}
+}
+async function chooser(){
+  const d=document.createElement('dialog');d.id='service-chooser';
+  d.innerHTML=`<form method="dialog"><div class="flex"><h2>AI Studio</h2><span class="spacer"></span><button aria-label="Close">✕</button></div>
+  <p class="note">Sign in through your browser. Connections last until you disconnect or quit. Generation and downloads can cost credits.</p>
+  <div id="service-list"></div>
+  <details><summary>Custom MCP server</summary><input type="url" placeholder="https://example.com/mcp" aria-label="Server address"><div class="flex"><button type="button">Connect</button><button type="button">Public server</button></div></details>
+  <output role="status"></output></form>`;
+  document.body.append(d);
+  const output=d.querySelector('output');
+  let pending=false,selected;
+  async function connect(id,name,method='connect'){
+    if(pending)return;
+    pending=true;output.textContent=method==='connect'?'Complete sign-in in your browser…':'Loading tools…';
+    try{
+      const tools=sessions.get(id)?.tools??await request(id,method);
+      sessions.set(id,{id,name,tools});selected=id;
+      if(d.open)d.close();
+    }catch(e){output.textContent=e.message}
+    finally{pending=false}
+  }
+  function paint(){
+    const list=d.querySelector('#service-list');list.replaceChildren();
+    const other=[...sessions.values()].filter(s=>!catalog.some(([id])=>id===s.id)).map(s=>[s.id,s.name,'Custom server']);
+    for(const [id,name,desc] of [...catalog,...other]){
+      const row=document.createElement('div');row.className='service';
+      const entry=document.createElement('button');entry.type='button';
+      const title=document.createElement('strong'),sub=document.createElement('small'),cta=document.createElement('span');
+      title.textContent=name;sub.textContent=desc;
+      cta.textContent=sessions.has(id)?'Open tools':'Sign in';
+      entry.append(title,sub,cta);row.append(entry);
+      entry.onclick=()=>connect(id,name);
+      if(sessions.has(id)){
+        const end=document.createElement('button');end.type='button';end.textContent='Disconnect';
+        end.onclick=async()=>{if(pending)return;await request(id,'disconnect');sessions.delete(id);if(id==='suno')clearSplits();paint()};
+        row.append(end);
+      }
+      list.append(row);
+    }
+  }
+  paint();
+  d.querySelectorAll('details button').forEach((btn,i)=>btn.onclick=()=>{
+    const raw=d.querySelector('input').value.trim();
+    try{
+      const url=new URL(raw);
+      if(url.protocol!=='https:')throw Error();
+      connect(url.href,url.hostname,i?'public':'connect');
+    }catch{output.textContent='Enter a full HTTPS address.'}
+  });
+  d.showModal();
+  await new Promise(resolve=>d.addEventListener('close',resolve,{once:true}));
+  d.remove();return selected;
+}
+
+export async function services({openAudio,append,approve}){
+  const id=await chooser();
+  if(!id)return;
+  let source,epoch=0,closed=false;
+  const get=async url=>{
+    const bytes=url.startsWith('data:audio/')?Uint8Array.from(atob(url.split(',')[1]),c=>c.charCodeAt(0)).buffer:await invoke('provider_audio',{url});
+    const path=new URL(url).pathname;
+    const name=path.endsWith('/stream')?'stream.mp3':path.slice(-80);
+    return openAudio(bytes,name);
+  };
+  const stop=()=>{epoch++;source?.stop();source?.disconnect();source=null};
+  try{
+    await openProviders({
+      servers:[sessions.get(id)],list:async id=>sessions.get(id).tools,approve,
+      call:(id,name,args)=>request(id,'tools/call',{name,arguments:args}),
+      async preview(url){
+        stop();if(!url)return;
+        const token=epoch,ctx=await audio(),channels=await get(url);
+        if(token!==epoch||closed)return;
+        const buffer=ctx.createBuffer(channels.length,channels[0].length,RATE);
+        channels.forEach((c,i)=>buffer.copyToChannel(c,i));
+        source=ctx.createBufferSource();source.buffer=buffer;source.connect(ctx.destination);source.start();
+      },
+      async importAudio(files){
+        stop();
+        const tracks=[];
+        for(const file of files){
+          if(closed)return;
+          tracks.push(makeTrack(file.name.slice(0,512),await get(file.url)));
+        }
+        if(!closed&&tracks.length)append(tracks);
+      }
+    });
+  }finally{closed=true;stop()}
+}

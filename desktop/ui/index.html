@@ -6,6 +6,9 @@
 <title>Audacity Studio Preview</title>
 <link rel="icon" href="pulse.png">
 <link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="spectrum.css" data-spx>
+<link rel="stylesheet" href="effects.css">
+<link rel="stylesheet" href="providers.css">
 <script src="studio.js" type="module"></script>
 <script src="updates.js" type="module"></script>
 </head>
@@ -28,7 +31,7 @@
 <nav>
   <button id="new" data-icon="new" title="New session">New</button>
   <button id="add" data-icon="add" title="Open a project or import audio (Ctrl/⌘ O)">Import</button>
-  <input id="files" type="file" multiple accept=".wav,.aif,.aiff,.mp3,.m4a,.ogg,.flac,.opus,.webm,.asdp,audio/*" hidden>
+  <input id="files" type="file" multiple accept=".aup3,.aup4,.wv,.mp2,.wav,.aif,.aiff,.mp3,.m4a,.ogg,.flac,.opus,.webm,.asdp,audio/*" hidden>
   <i></i>
   <button id="undo" aria-label="Undo" data-icon="undo" title="Undo"></button>
   <button id="redo" aria-label="Redo" data-icon="redo" title="Redo"></button>
@@ -36,6 +39,10 @@
   <button id="split" data-icon="split" title="Split selected clip at playhead (S)">Split</button>
   <button id="remove" data-icon="delete" title="Delete selected clip (Backspace)">Delete</button>
   <button id="grid" data-icon="grid" aria-pressed="false" title="Snap edits to 1/10 second">Snap</button>
+  <i></i>
+  <button id="spectrum" class="engine" hidden title="Select and process a frequency band in the selected clip (B)">Spectrum</button>
+  <button id="process" class="engine" hidden title="Apply an effect or measure clip loudness (E)">Effects</button>
+  <button id="services" hidden title="Create songs, voice and sound with MCP services">AI Studio</button>
   <span class="spacer"></span>
   <button id="fit" title="Fit entire session">Fit</button>
   <button id="minus" data-icon="minus" aria-label="Zoom out"></button>
@@ -46,7 +53,7 @@
 <main>
   <section id="view" aria-label="Multitrack timeline">
     <div id="world">
-      <div class="headrow"><div class="trackhead" id="trackcount">TRACKS</div><canvas id="ruler"></canvas></div>
+      <div class="headrow"><div class="trackhead" id="trackcount"><button id="multi" aria-pressed="true">Multitrack</button><button id="wave" aria-pressed="false" title="Focus the selected track and drag to select audio (W)">Waveform</button></div><canvas id="ruler"></canvas></div>
       <div id="rows"></div><div id="line"></div>
     </div>
     <div id="welcome">
@@ -62,14 +69,15 @@
     <div id="controls"></div>
   </aside>
 </main>
-<footer><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><span id="connection" hidden>● MCP connected</span><span>48 kHz · Stereo</span><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span>Desktop preview</span></footer>
+<footer><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><span>48 kHz · Stereo</span><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
 <dialog id="render">
   <form method="dialog">
     <h2>Export mix</h2>
     <p id="summary"></p>
-    <label>Wave audio <select id="bits"><option value="24">24-bit PCM</option><option value="16">16-bit PCM</option></select></label>
-    <p class="note">Exports the entire audible mix, including solo, mute, gain, pan and EQ.</p>
-    <div class="right"><button>Cancel</button><button class="primary" value="export">Export WAV</button></div>
+    <label>Format <select id="format"><option value="wav">WAV</option></select></label>
+    <label id="depth">Resolution <select id="bits"><option value="float">32-bit float</option><option value="24" selected>24-bit PCM</option><option value="16">16-bit PCM</option></select></label>
+    <p id="export-note" class="note">Exports the entire audible mix, including solo, mute, gain, pan and EQ.</p>
+    <div class="right"><button>Cancel</button><button class="primary" value="export">Export</button></div>
   </form>
 </dialog>
 <dialog id="confirm"><form method="dialog">

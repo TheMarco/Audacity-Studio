@@ -34,27 +34,34 @@ function bufferFor(ctx,channels) {
 }
 
 // The live and offline render paths deliberately share one graph.
-export function graph(ctx,tracks,frame,monitor=false) {
+export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infinity) {
   const bus=ctx.createGain();
   const sources=[];
-  let meter;
+  bus.connect(ctx.destination);
+  const meters=[];
   if(monitor){
-    meter=ctx.createAnalyser();
-    meter.fftSize=1024;
-    bus.connect(meter);
-    meter.connect(ctx.destination);
-  } else bus.connect(ctx.destination);
+    const splitter=ctx.createChannelSplitter(2);
+    bus.connect(splitter);
+    for(let i=0;i<2;i++){
+      const meter=ctx.createAnalyser();
+      meter.fftSize=1024;
+      splitter.connect(meter,i);
+      meters.push(meter);
+    }
+  }
   const strips=tracks.map((t)=>{
     const low=ctx.createBiquadFilter(),high=ctx.createBiquadFilter();
     low.type='lowshelf'; low.frequency.value=160; low.gain.value=t.low;
     high.type='highshelf'; high.frequency.value=4500; high.gain.value=t.high;
     const gain=ctx.createGain(),pan=ctx.createStereoPanner();
-    low.connect(high).connect(gain).connect(pan).connect(bus);
+    low.connect(high).connect(gain);
+    if(bypassPan)gain.connect(bus);else gain.connect(pan).connect(bus);
     gain.gain.value=db(t.gain);
     pan.pan.value=t.pan;
     return {input:low,low:low.gain,high:high.gain,gain:gain.gain,pan:pan.pan};
   });
-  const cues=schedule(tracks,frame);
+  const cues=schedule(tracks,frame).filter(c=>frame+c.delay<until);
+  for(const cue of cues)cue.frames=Math.min(cue.frames,until-frame-cue.delay);
   for(const cue of cues){
     const src=ctx.createBufferSource();
     src.buffer=bufferFor(ctx,tracks[cue.index].channels);
@@ -63,8 +70,8 @@ export function graph(ctx,tracks,frame,monitor=false) {
   }
   const start=ctx.currentTime+(monitor ? .021:0);
   cues.forEach(({delay,offset,frames},i)=>sources[i].start(start+delay/RATE,offset/RATE,frames/RATE));
-  return {meter,ctx,start,frame,strips,
-    stop(){for(const src of sources){src.stop();src.disconnect()} bus.disconnect();meter?.disconnect()},
+  return {meters,ctx,start,frame,strips,
+    stop(){for(const src of sources){src.stop();src.disconnect()} bus.disconnect()},
     update(i,k,value){strips[i][k].setTargetAtTime(k==='gain'?db(value):value,ctx.currentTime,.012)}
   };
 }

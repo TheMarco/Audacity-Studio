@@ -1,0 +1,245 @@
+/* Spectral repair modal. Every rule is scoped under dialog.spx so the
+   Studio editor layout and global styles are never affected. Palette and
+   control metrics mirror desktop/ui/studio.css. */
+
+dialog.spx {
+  background: #24262b;
+  color: #f5f6fa;
+  border: 1px solid #43464e;
+  border-radius: 13px;
+  box-shadow: 0 22px 55px #0009;
+  padding: 0;
+  width: min(880px, 94vw);
+  max-height: 92vh;
+  font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  user-select: none;
+}
+
+dialog.spx::backdrop {
+  background: #0008;
+}
+
+dialog.spx .spx-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 22px;
+  max-height: 92vh;
+  overflow: auto;
+}
+
+dialog.spx .spx-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+dialog.spx .spx-id {
+  flex: 1;
+  min-width: 0;
+}
+
+dialog.spx .spx-head h2 {
+  font-size: 21px;
+  letter-spacing: -0.6px;
+  margin: 0;
+}
+
+dialog.spx .spx-sub {
+  margin: 4px 0 0;
+  color: #afb3bd;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+dialog.spx .spx-x {
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: #d2d4db;
+  cursor: pointer;
+  font-size: 20px;
+  line-height: 1;
+  padding: 6px 10px;
+}
+
+dialog.spx .spx-x:hover {
+  background: #ffffff16;
+  color: #fff;
+}
+
+dialog.spx .spx-x:focus-visible,
+dialog.spx button:focus-visible,
+dialog.spx input:focus-visible,
+dialog.spx canvas:focus-visible {
+  outline: 2px solid #54abff;
+  outline-offset: -1px;
+}
+
+dialog.spx .spx-hint {
+  margin: 0;
+  color: #afb3bd;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+dialog.spx .spx-stage {
+  border: 1px solid #101115;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #0c0e12;
+}
+
+dialog.spx canvas.spx-view {
+  display: block;
+  width: 100%;
+  height: 300px;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+dialog.spx .spx-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 18px;
+}
+
+dialog.spx .spx-progress {
+  width: 160px;
+  height: 8px;
+  accent-color: #187cf3;
+}
+
+dialog.spx .spx-status {
+  color: #b2b6bf;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+dialog.spx .spx-error {
+  margin: 0;
+  color: #ff9d9a;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+dialog.spx .spx-error[hidden] {
+  display: none;
+}
+
+dialog.spx .spx-fields {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  border: 1px solid #373a41;
+  border-radius: 9px;
+  padding: 12px;
+  margin: 0;
+}
+
+dialog.spx .spx-fields legend {
+  color: #afb3bd;
+  font-size: 11px;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  padding: 0 6px;
+}
+
+dialog.spx .spx-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: #d2d4db;
+}
+
+dialog.spx .spx-fields input {
+  width: 100%;
+  padding: 8px;
+  background: #16171b;
+  border: 1px solid #373a41;
+  border-radius: 6px;
+  color: #fff;
+  font: 12px ui-monospace, monospace;
+}
+
+dialog.spx .spx-gainrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+dialog.spx .spx-slider {
+  flex: 1;
+  accent-color: #62b1fd;
+  cursor: pointer;
+}
+
+dialog.spx .spx-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+dialog.spx button {
+  background: #393c43;
+  border: 0;
+  border-radius: 6px;
+  color: #fff;
+  cursor: pointer;
+  font-weight: 560;
+  padding: 8px 13px;
+  box-shadow: inset 0 1px #ffffff20, 0 1px 2px #0003;
+  white-space: nowrap;
+}
+
+dialog.spx button:hover:not(:disabled) {
+  filter: brightness(1.13);
+}
+
+dialog.spx button:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+dialog.spx button.primary {
+  background: #187cf3;
+}
+
+dialog.spx button.spx-delete[aria-pressed="true"] {
+  background: #b32b32;
+}
+
+dialog.spx .spx-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+dialog.spx .spx-note {
+  color: #b2b6bf;
+  font: 12px ui-monospace, monospace;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+dialog.spx .spx-spacer {
+  flex: 1;
+}
+
+@media (max-width: 640px) {
+  dialog.spx .spx-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  dialog.spx canvas.spx-view {
+    height: 220px;
+  }
+}

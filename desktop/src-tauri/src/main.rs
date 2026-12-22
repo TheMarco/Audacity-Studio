@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod engine;
+mod providers;
 mod updates;
 use std::io::Write;
 use tauri::ipc::{InvokeBody, Request};
@@ -15,6 +17,16 @@ async fn save_document(app: tauri::AppHandle, request: Request<'_>) -> Result<bo
     };
     let (extension, label) = match bytes.get(..4) {
         Some(b"RIFF") => ("wav", "Wave audio"),
+        Some(b"fLaC") => ("flac", "FLAC audio"),
+        Some(b"OggS") => ("ogg", "Ogg audio"),
+        Some(b"FORM") => ("aiff", "AIFF audio"),
+        Some(b"SQLi") if bytes.starts_with(b"SQLite format 3\0") => ("aup3", "Audacity project"),
+        _ if bytes.starts_with(b"ID3")
+            || bytes.starts_with(&[255, 251])
+            || bytes.starts_with(&[255, 250]) =>
+        {
+            ("mp3", "MP3 audio")
+        }
         Some(b"ASDP") => ("asdp", "Studio Preview project"),
         _ => return Err("Unknown file format".into()),
     };
@@ -72,6 +84,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(updates::Updater::default())
+        .manage(providers::Providers::default())
         .invoke_handler(tauri::generate_handler![
             updates::get_update_preferences,
             updates::set_update_preferences,
@@ -79,6 +92,10 @@ fn main() {
             updates::prepare_update,
             updates::cancel_update,
             updates::open_update_releases,
+            providers::provider_request,
+            providers::provider_audio,
+            engine::engine_available,
+            engine::engine_job,
             save_document,
             mcp_enabled,
             next_request,

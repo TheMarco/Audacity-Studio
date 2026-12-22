@@ -1,14 +1,30 @@
 # Audacity Studio Desktop Preview
 
-A lightweight, offline multitrack editor for Apple Silicon Macs, Windows x64 and Linux x64. This is a preview of a shared desktop implementation, separate from the full [SwiftUI Studio](../swiftui/) for macOS. It can be installed alongside the Mac app.
+The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
 ## Try it
 
 Choose **Try the demo** for an original four-track session. Press Space to play. Use S on the selected clip to split at the playhead. Drag a clip to move it or its edges inward to trim. Click **FX** for volume, pan and two shelving EQ bands. M and S on track headers control mute and solo. Use Ctrl/⌘ Z to undo and Ctrl/⌘ Shift Z to redo.
 
-Drop a set of WAV stems together to open each on a separate track, aligned at zero. **Record** captures a new take starting at the cursor when the system webview supports microphone access. Stop to add it. **Save** writes a self-contained `.asdp` project with the source samples, mix and edit decisions. Open it with **Import**. **Export** renders the audible mix as a 16- or 24-bit stereo WAV at 48 kHz. Solo and mute affect export.
+Switch to **Waveform** (W) to focus a single track. Drag across audio to select a range, then play it, process it or delete it. Drag the clip title to move it. Press Escape to clear the selection. Horizontal zoom automatically enlarges quiet passages. Choose a fixed vertical scale in the footer to compare levels. This only affects the display.
 
-The preview keeps its audio in memory and is intended for small and medium sessions. Other audio codecs and recording depend on the OS and webview. There is no background playback while recording. Session files are specific to the preview. For interchange use WAV stems. Direct Suno and ElevenLabs connections, the Studio MCP server, spectral editing, AU/VST hosting and native Audacity project support remain outside this preview.
+Drop a set of WAV stems together to open each on a separate track, aligned at zero. **Record** captures a new take starting at the cursor when the system webview supports microphone access. Stop to add it. **Save** writes a self-contained `.asdp` project with the source samples, mix and edit decisions. Open it with **Import**. **Export** renders the audible mix as stereo WAV at 48 kHz in 16-bit, 24-bit or floating point. Solo and mute affect export.
+
+### Work with the Audacity engine
+
+Select a clip and open **Effects** (E) to measure loudness, preview a processor or apply it. In **Spectrum** (B), drag across time and frequency, then apply spectral delete or band EQ. Undo restores the original samples. The engine runs in a separate process for each operation. The live mixer, playback, mic capture and initial mixdown use the system webview and Web Audio.
+
+**Import** can read Audacity projects as separate rendered tracks. For interchange, choose **Export → Audacity project** to write an .aup3 file. Each track becomes a continuous stem with EQ rendered in. The mixer settings remain editable. Save the original .asdp file as well to preserve individual clip edits. The native engine also supplies FLAC, MP3 and Ogg export.
+
+### Create and import audio
+
+Open **AI Studio** and select Suno, ElevenLabs, Scenario, fal.ai or a custom HTTPS MCP server. Complete sign-in in your browser if prompted. Connections live until disconnect or quit. Available tools and costs depend on your provider and plan. Check the selected tool before running it. Generation, separation and downloads may use credits.
+
+With Suno, open **Create a song** and fill in your idea. When a song is ready, use **Listen**, **Import song**, **Vocals + music** or **12 stems** if the server offers these actions. Confirm the separation request, then import a take. The parts are placed on separate tracks at zero once every file has loaded. Other services can return playable audio files or inline audio.
+
+### Preview limits
+
+Use small and medium sessions. This editor holds audio in memory and renders at 48 kHz. Capture depends on webview microphone support and pauses playback. The desktop edition does not preserve arbitrary Audacity project structure, plug-in windows or Mac Audio Units. A service that requires a proprietary login, a local command or custom media delivery may need additional integration. Provider tests use simulated replies and do not certify live account access.
 
 ## Software updates
 
@@ -29,7 +45,7 @@ Configure a local stdio MCP server in your assistant. Use the installed executab
 }
 ```
 
-On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split clips and undo edits. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
+On Windows use the installed `audacity-studio-desktop.exe`. On Linux use the executable or the AppImage. A new editor window opens with **MCP connected** in the footer. Import stems into that window, then ask the assistant to list the tracks, solo the drums or bring a vocal down 3 dB. For an empty window you can ask it to open the built-in demo. It can see track names, clip positions and levels, adjust the mix, control playback, split, move, duplicate and trim clips, rename tracks and undo or redo edits. When the engine is present it can also list processors and controls, measure loudness and apply effects or spectral edits. Changes share the manual undo history. File selection, saving and export remain in your hands. Opening Studio normally leaves the connection off.
 
 ## Build and test
 
@@ -41,12 +57,20 @@ npm test
 npm run tauri -- dev
 ```
 
-The UI uses local ES modules. Tauri hosts the editor and handles native file saving. The same Web Audio graph handles playback and offline export. Node's built-in runner tests the timeline, sample conversion and project format.
+For a native build, initialize the repository submodules and use the Qt, compiler and OS dependencies in the [engine workflow](../.github/workflows/studio-engine.yml). Set QT_ROOT_DIR to the Qt kit directory and make Qt available to CMake. From the repository root on Linux or in an MSVC developer shell on Windows, run
+
+```sh
+cmake -S swiftui/engine -B build-engine -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-engine --target studio-engine --parallel 4
+python swiftui/engine/stage_desktop.py build-engine desktop/src-tauri/studio-runtime
+```
+
+For development, set STUDIO_DEV_ENGINE to the absolute path of the staged studio-engine executable (.exe on Windows). With the engine staged, build the installers from this directory.
 
 | System | Packaging command | Output |
 | --- | --- | --- |
 | macOS 14+, arm64 | `npm run tauri -- build --bundles app,dmg --ci` | .app, .dmg |
-| Windows x64 with WebView2 | `npm run tauri -- build --bundles nsis,msi --ci` | setup.exe, .msi |
-| Ubuntu 24.04 x64 with WebKitGTK 4.1 | `npm run tauri -- build --bundles deb,appimage --ci` | .deb, .AppImage |
+| Windows x64 with WebView2 | `npm run tauri -- build --bundles nsis,msi --ci --config src-tauri/engine.conf.json` | setup.exe, .msi |
+| Ubuntu 24.04 x64 with WebKitGTK 4.1 | `npm run tauri -- build --bundles deb,appimage --ci --config src-tauri/engine.conf.json` | .deb, .AppImage |
 
 The [desktop workflow](../.github/workflows/studio-desktop.yml) produces development artifacts under GitHub Actions. Local bundles land in `src-tauri/target/release/bundle/`. These builds have no distribution signing or notarization. The workflow does not publish releases or change the full macOS app.

@@ -1,8 +1,8 @@
 *{box-sizing:border-box}
 :root{color-scheme:dark;--left:205px;--hair:#101115;--line:#373a41;--blue:#187cf3;--soft:#afb3bd;--mono:ui-monospace,'Cascadia Mono',monospace;font:13px -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;color:#f5f6fa;background:#151619;user-select:none}
 body{margin:0;display:flex;flex-direction:column;height:100vh;overflow:hidden}
-header,nav,footer,.transport,.left,.right,.headrow,.row,.flex{display:flex;align-items:center}
-header{height:72px;padding:0 19px;justify-content:space-between;background:linear-gradient(#292b30,#202125);border-bottom:1px solid #0c0d10}
+body>header,body>nav,body>footer,.transport,.left,.right,.headrow,.row,.flex{display:flex;align-items:center}
+body>header{height:72px;padding:0 19px;justify-content:space-between;background:linear-gradient(#292b30,#202125);border-bottom:1px solid #0c0d10}
 .left,.right,.transport,.flex{gap:8px}.right{justify-content:flex-end}
 header>.left,header>.right{flex:1;min-width:0}.identity{min-width:0}.identity strong{font-size:14px;letter-spacing:-.3px}.identity small{display:block;max-width:180px;color:var(--soft);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button,select,input{font:inherit;color:inherit}
@@ -59,7 +59,7 @@ aside .trackhead{border-bottom:1px solid #101115}#controls{padding:14px}#control
 h1{margin:20px 0 0;letter-spacing:-1px;font-size:28px;font-weight:650}
 p{color:var(--soft);line-height:1.55;margin:9px 0 21px}
 #welcome button{margin:3px;padding:10px 17px}.note{font-size:12px;color:#9b9fa9;margin:18px 0}
-footer{gap:10px;min-height:33px;background:#232429;border-top:1px solid #101115;padding:0 14px;color:#b2b6bf;font-size:12px}
+body>footer{gap:10px;min-height:33px;background:#232429;border-top:1px solid #101115;padding:0 14px;color:#b2b6bf;font-size:12px}
 #selection{font:12px var(--mono);color:#d4dae6}#message{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 dialog{background:#24262b;color:white;border:1px solid #43464e;border-radius:13px;box-shadow:0 22px 55px #0009;padding:22px 24px;width:397px}
 dialog::backdrop{background:#0008}h2{font-size:21px;letter-spacing:-.6px;margin:0}
@@ -77,3 +77,23 @@ dialog label{display:flex;align-items:center;justify-content:space-between}
 #updates-dialog .error{color:#ff9d9a;min-height:18px}
 .updates-actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin-top:4px}
 @media(max-width:1100px){:root{--left:177px}.display{margin-left:4px}header{padding:0 11px}#clock{width:195px;height:35px}aside{width:186px}.channel{padding-right:8px}}
+
+body > nav [hidden],#depth[hidden]{display:none}
+#services{color:#c8baff;background:#40364f}
+#services:hover{background:#53446a}
+#render form label{gap:12px}
+@media(max-width:1120px){body > nav button{padding-inline:6px}#zoom{width:78px}body > nav i{margin:0 2px}}
+@media(max-width:1010px){body > nav button:is(#split,#remove,#grid,#add,#new) svg {display:none}}
+
+#trackcount{display:flex;align-items:center;padding:0 6px;height:36px;gap:2px}
+#trackcount button{font-size:11px;flex:1;padding:3px 4px;letter-spacing:-.2px}
+#trackcount [aria-pressed=true]{background:#42454c}
+#world.single .row:not(.featured){display:none}
+#world.single .row.featured{height:var(--editor-height)}
+#world.single .clip{cursor:text}
+#world.single .clip b{cursor:grab;pointer-events:auto}
+#world.single .lane{background-color:#101215}
+#world.single .clip:not(.dim){background:#121519}
+.range-overlay{position:absolute;top:22px;bottom:0;pointer-events:none;background:#429cfa45;box-shadow:inset 1px 0 #89bcff,inset -1px 0 #89bcff}
+#amplitude{white-space:nowrap}
+#vertical{background:#303238;padding:2px 6px;font-size:12px}
