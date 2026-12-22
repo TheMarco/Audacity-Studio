@@ -1,4 +1,4 @@
-# Audacity Studio 4.0.3 for macOS
+# Audacity Studio 4.0.4 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
@@ -36,6 +36,72 @@ open "swiftui/dist/Audacity Studio.app"
 ```
 
 Set `STUDIO_DIST_DIR` to an absolute output directory to keep an existing app in `swiftui/dist`. The build and signing scripts use the same directory.
+
+### Editing workspace
+
+The LCD shows project settings even before you add audio. A new session starts at 120 BPM, 4/4 and 48 kHz. Click the tempo area to set the grid tempo and time signature. The LCD does not analyze imported songs for their tempo.
+
+Use **Workspace** to switch between Multitrack, Spectral Edit, Mastering, and Voice / Podcast. The three buttons next to Workspace toggle the sidebar, bottom panel, and Inspector. Drag their dividers to resize, or double-click a divider to restore its default. Focus Editor hides the panels temporarily. The **More tools** (…) menu holds the demo session, Nyquist, macros, audio preferences, AI & MCP Studio, and Agent Hub.
+
+**Save Workspace As…** creates a named layout on this Mac. **Update** saves changes to the current layout. **Save … as Startup** also selects the layout for launch. Layouts remember panel sizes and tabs, editor, rack target, track height, follow mode, grid, time format, spectral settings, and Inspector solo mode. Reset a built-in layout or rename and delete a custom layout from Workspace. Deleting a layout leaves the project open.
+
+Use the magnifying glass in **Media** to filter files and tracks together. Open the **Inspector** on the right to keep Media or the FX Rack visible on the left. Use its (…) menu to move it to the sidebar or switch on **Solo Sections**. Option-click a section header to toggle solo mode for that section. Clip and Selection controls appear when applicable.
+
+| Action | Shortcut |
+| --- | --- |
+| Waveform or Multitrack | ⌘1 or ⌘2 |
+| Toggle Mixer or Meters & Scope | ⌘3 or ⌘4 |
+| Focus editor or restore panels | ⌥⌘0 |
+| Toggle sidebar | ⌥⌘S |
+| Toggle Inspector or show FX Rack | ⌥⌘I or ⌥⌘F |
+| Previous or next audio track, keeping the time selection | ⌥⌘↑ or ⌥⌘↓ |
+| Go to the previous or next clip on this track | ⌥⌘← or ⌥⌘→ |
+| Fit session or zoom to selection | ⌘0 or ⌘E |
+| Toggle snapping | G |
+
+The grid menu sets the note division. Drag a clip header to move it, its edges to trim, or the diamonds on a hovered or selected clip to fade. A ruler guide shows the proposed edit position or fade duration. Hold Option to bypass the grid while moving, trimming, or selecting time in Multitrack.
+
+In the Inspector, type gain in dB, pan in percent, or selection endpoints in seconds. Press Return to apply or Escape to cancel. Negative pan values move left. When a slider, knob or fader has keyboard focus, use the arrow keys to adjust it, Return to reset it and Escape to release focus.
+
+### Connect Suno
+
+Open **More tools (…) → AI & MCP Studio → Connect → Music & SFX** and choose **Sign in with Suno**. Approve the connection in your browser. Studio opens **Create**. Choose **Song**, type a description or try one of the example prompts, then click **Create song**. Use **My lyrics** for your own words and a separate music style. Instrumentals, sound effects, and loops each have their own settings.
+
+Creating music uses Suno credits. In **Results**, click **Listen** to open Suno’s player inside Studio, then press Play. For clips without a song link, **Play** requests a stream if your connection allows it. Previewing never requests a paid download. **Recent songs** opens the latest songs from your Suno library, including songs from earlier sessions. Use **Get MP3** to bring the full mix into Studio.
+
+For separate tracks, choose **Get stems**, select **Vocals + instrumental** or **12 individual parts**, then approve the song credit charge. Suno returns alternative takes. Pick one take and an available format, then choose **Open in Multitrack**. Studio asks before using a download credit and adds the parts as new tracks at 0:00 in your current session. One Undo removes the entire import. If you stop waiting, Suno may still finish the split. Reopen the same result and check progress to resume it during this Studio session.
+
+The built-in provider uses the [official Suno MCP setup](https://suno.com/mcp) with Streamable HTTP at `https://api.suno.com/mcp` and browser authorization. No API key is required.
+
+### Try a voiceover without an account
+
+In **AI & MCP Studio → Connect → Free / Local**, choose **Open Mac Voices**. Select **Try an example** or type a script. Choose an installed voice or keep the system default, adjust **Words per minute**, then click **Generate speech**. In **Results**, play the take, add it at the playhead or start a new track at 0:00. A normal single-track import and its title undo together.
+
+This built-in MCP runs on your Mac and uses macOS speech synthesis. The separate **Local TTS MCP** connector uses the [mcp-tts executable](https://github.com/blacktop/mcp-tts). Install it before connecting that provider. Its optional cloud voices may use paid services.
+
+### Guided provider screens
+
+Open a connected provider to see the tasks Studio recognizes from its current tool list. **All tools** opens the full browser, including actions without a guided screen. Use **Back to Studio** to return.
+
+- **ElevenLabs** uses **Sign in with ElevenLabs**. Choose your workspace in the browser. For a voiceover, write a script, choose a voice and review the suggested model. **Music & effects** switches between music and sound effects when both are available. Studio uses [hosted client metadata](oauth/client.json) for sign-in. The loopback callback in the app must match the published document.
+- **Scenario** users who signed in through the browser can choose a team and project with **Choose project…**. Use **Public models** to search the catalog or **Project models** to search your team's private models. Studio carries this selection into model setup and progress checks.
+- **fal.ai, Scenario and Replicate** can show **Find a model**. Search or choose an audio task, then select **Set up**. Studio uses the model ID or version supplied by the provider and loads the model’s input controls where available. If a version is missing, copy the model ID and check the provider’s model details before running.
+- **Check price** appears when the provider lists a compatible pricing tool. Scenario can also expose **Run a workflow** for saved workflows. For models with no input description, add the required parameter names, choose their types and click **Add** for each. Use **All tools → JSON** for more complex requests.
+- For queued requests, **Check progress** in **Results** fills in the relevant job identifiers. Review the lookup and run it. **Get job output** appears for completed requests when the provider exposes a separate download action.
+
+Provider plans and tool names vary. Only connect services you want to use. Running remote generation, transcription and processing tools may incur charges.
+
+### Browse connected providers
+
+Open **AI & MCP Studio → Browse**. From Suno’s **Create** screen, choose **All Suno tools**. If you connected a provider in an earlier build, use **Connect → Refresh** once to load its current actions.
+
+Search by task or provider across your connections. Select a provider to browse its **Tools**, reusable **Prompts** and **Resources**. Only available categories appear. You can preview a prompt, open a resource directly, or fill in a resource’s fields to find a specific item. When available, **Suggestions…** asks that provider for possible values using the fields you’ve filled in.
+
+For tools, open **More options** for optional settings, use **From results** for recent IDs from the same provider, and expand **Tool details** for its instructions. **JSON** is available for custom arguments. Sign out in **Connect**.
+
+In **Results**, choose **Use in…** next to text or audio to fill in a compatible tool, including one from another provider. For example, send a transcript to a voice tool by choosing it, reviewing the script and running the tool. Choosing the destination alone doesn’t send the result. You can also open linked resources, preview images and save files.
+
+When a result contains 2–24 audio files, **Open in Multitrack** puts them on separate tracks at 0:00 in the current session. One Undo removes the whole import.
 
 ### Build for distribution
 

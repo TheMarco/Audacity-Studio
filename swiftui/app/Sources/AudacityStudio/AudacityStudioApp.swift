@@ -11,10 +11,14 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.appearance = NSAppearance(named: .darkAqua)
+        if Bundle.main.bundleURL.pathExtension != "app" {
+            // A bare SwiftPM executable has no Info.plist to supply its Dock icon.
+            NSApp.applicationIconImage = StudioArtwork.pulse
+        }
         DispatchQueue.main.async { [weak self] in
             for win in NSApp.windows {
                 win.titlebarAppearsTransparent = true
-                win.titleVisibility = .hidden
+                win.titleVisibility = .visible
                 win.styleMask.insert(.fullSizeContentView)
                 win.backgroundColor = NSColor(red: 0.082, green: 0.086, blue: 0.098, alpha: 1.0)
                 if win.delegate == nil {
@@ -61,8 +65,8 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
 }
 
 @MainActor
-private func isEditingTextInKeyWindow() -> Bool {
-    guard let fr = NSApp.keyWindow?.firstResponder else { return false }
+private func isEditingText(in window: NSWindow? = nil) -> Bool {
+    guard let fr = (window ?? NSApp.keyWindow)?.firstResponder else { return false }
     if fr is NSTextView || fr is NSTextField { return true }
     if let view = fr as? NSView, view.superview is NSTextField { return true }
     return false
@@ -73,6 +77,7 @@ private func isModalOrSheetActive(_ store: StudioStore) -> Bool {
     if store.hasOpenSheet { return true }
     if NSApp.modalWindow != nil { return true }
     if let kw = NSApp.keyWindow {
+        if kw is StudioAboutPanel { return true }
         if kw.sheetParent != nil { return true }
         let cls = String(describing: type(of: kw))
         if cls.contains("Popover") || cls.contains("Panel") { return true }
@@ -81,6 +86,16 @@ private func isModalOrSheetActive(_ store: StudioStore) -> Bool {
 }
 
 @main
+enum StudioEntryPoint {
+    @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().first == StudioMacVoices.argument {
+            StudioMacVoices.serve()
+        } else {
+            AudacityStudioApp.main()
+        }
+    }
+}
+
 struct AudacityStudioApp: App {
     @NSApplicationDelegateAdaptor(StudioAppDelegate.self) private var appDelegate
     @State private var store = StudioStore()
@@ -88,6 +103,7 @@ struct AudacityStudioApp: App {
     var body: some Scene {
         WindowGroup("Audacity Studio") {
             StudioRootWorkspaceView(store: store)
+                .navigationTitle(store.snapshot.projectName + (store.snapshot.dirty ? " — Edited" : ""))
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 740)
                 .onAppear {
@@ -105,7 +121,7 @@ struct AudacityStudioApp: App {
                         appDelegate.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [store] ev in
                             // Never steal DAW shortcuts while a modal sheet is open or typing in text fields!
                             let blocked: Bool = MainActor.assumeIsolated {
-                                isModalOrSheetActive(store) || isEditingTextInKeyWindow()
+                                isModalOrSheetActive(store) || isEditingText(in: ev.window)
                             }
                             if blocked { return ev }
 
@@ -129,6 +145,11 @@ struct AudacityStudioApp: App {
                             }
 
                             guard mods.isEmpty else { return ev }
+
+                            if [53, 123, 124].contains(keyCode),
+                               MainActor.assumeIsolated({ StudioAdjustmentFocus.current != nil }) {
+                                return ev
+                            }
 
                             // Non-character special keys (Space, Delete/Backspace, Esc, Home/End, Left/Right)
                             switch keyCode {
@@ -194,6 +215,8 @@ struct AudacityStudioApp: App {
                             }
                             guard !hasShift else { return ev }
                             switch chars {
+                            case "g":
+                                MainActor.assumeIsolated { store.snapEnabled.toggle() }; return nil
                             case "v":
                                 MainActor.assumeIsolated { store.activeTool = .move }; return nil
                             case "t":
@@ -277,9 +300,13 @@ struct AudacityStudioApp: App {
                     store.bootEngine()
                 }
         }
-        .windowStyle(.hiddenTitleBar)
+        .windowStyle(.titleBar)
         .defaultSize(width: 1460, height: 900)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Audacity Studio") { StudioAboutPanel.shared.showAbout() }
+            }
+
             // ================================================================
             // FILE MENU (Full Audacity Project, Import, Export, Raw, Labels, Macros)
             // ================================================================
@@ -316,7 +343,7 @@ struct AudacityStudioApp: App {
             // ================================================================
             CommandGroup(replacing: .undoRedo) {
                 Button("Undo") {
-                    if isEditingTextInKeyWindow() {
+                    if isEditingText() {
                         NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
                     } else if !isModalOrSheetActive(store) && store.snapshot.canUndo {
                         store.undo()
@@ -325,7 +352,7 @@ struct AudacityStudioApp: App {
                 .keyboardShortcut("z", modifiers: .command)
 
                 Button("Redo") {
-                    if isEditingTextInKeyWindow() {
+                    if isEditingText() {
                         NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
                     } else if !isModalOrSheetActive(store) && store.snapshot.canRedo {
                         store.redo()
@@ -335,7 +362,7 @@ struct AudacityStudioApp: App {
             }
             CommandGroup(replacing: .pasteboard) {
                 Button("Cut") {
-                    if isEditingTextInKeyWindow() {
+                    if isEditingText() {
                         NSApp.sendAction(#selector(NSText.cut(_:)), to: nil, from: nil)
                     } else if !isModalOrSheetActive(store) {
                         store.cutSelection(splitCut: false)
@@ -345,7 +372,7 @@ struct AudacityStudioApp: App {
                 Button("Split Cut Selection") { store.cutSelection(splitCut: true) }
                     .keyboardShortcut("x", modifiers: [.command, .option])
                 Button("Copy") {
-                    if isEditingTextInKeyWindow() {
+                    if isEditingText() {
                         NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
                     } else if !isModalOrSheetActive(store) {
                         store.copySelection()
@@ -353,7 +380,7 @@ struct AudacityStudioApp: App {
                 }
                 .keyboardShortcut("c", modifiers: .command)
                 Button("Paste") {
-                    if isEditingTextInKeyWindow() {
+                    if isEditingText() {
                         NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil)
                     } else if !isModalOrSheetActive(store) {
                         store.pasteAtPlayhead()
@@ -362,7 +389,7 @@ struct AudacityStudioApp: App {
                 .keyboardShortcut("v", modifiers: .command)
                 Divider()
                 Button("Select All") {
-                    if isEditingTextInKeyWindow() {
+                    if isEditingText() {
                         NSApp.sendAction(#selector(NSText.selectAll(_:)), to: nil, from: nil)
                     } else if !isModalOrSheetActive(store) {
                         store.selectAll()
@@ -382,7 +409,7 @@ struct AudacityStudioApp: App {
                 .disabled(store.hasOpenSheet)
                 Divider()
                 Button("Delete (Ripple)") {
-                    guard !isModalOrSheetActive(store) && !isEditingTextInKeyWindow() else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.deleteSelectionOrSelectedClip(ripple: true)
                 }
                 .keyboardShortcut(.delete, modifiers: .command)
@@ -470,6 +497,9 @@ struct AudacityStudioApp: App {
             }
 
             // ================================================================
+            // WORKSPACE
+            WorkspaceCommands(store: store)
+
             // EFFECTS MENU (EVERY SINGLE Built-in, Nyquist, AudioUnit & VST3!)
             // ================================================================
             CommandMenu("Effects") {
@@ -596,6 +626,10 @@ struct AudacityStudioApp: App {
 
 struct StudioRootWorkspaceView: View {
     @Bindable var store: StudioStore
+    @State private var availableHeight: CGFloat = 872
+    @State private var sidebarStartWidth: CGFloat?
+    @State private var inspectorStartWidth: CGFloat?
+    @FocusState private var timelineFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -608,7 +642,7 @@ struct StudioRootWorkspaceView: View {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(StudioTheme.soloYellow)
                     Text(err)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(StudioTheme.captionFont)
                         .foregroundStyle(StudioTheme.textPrimary)
                         .lineLimit(2)
                     Spacer()
@@ -617,8 +651,11 @@ struct StudioRootWorkspaceView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss message")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -632,7 +669,7 @@ struct StudioRootWorkspaceView: View {
                     Image(systemName: "info.circle.fill")
                         .foregroundStyle(StudioTheme.auditionBlue)
                     Text(info)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(StudioTheme.captionFont)
                         .foregroundStyle(StudioTheme.textPrimary)
                         .lineLimit(3)
                         .textSelection(.enabled)
@@ -642,8 +679,11 @@ struct StudioRootWorkspaceView: View {
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 10, weight: .bold))
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss message")
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -651,28 +691,82 @@ struct StudioRootWorkspaceView: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.auditionBlue.opacity(0.5)).frame(height: 1) }
             }
 
-            // Middle Split: Dockable Left Sidebar + Center Main Stage (Multitrack OR Waveform+Spectral)
-            HSplitView {
-                if store.showSidebar {
-                    SidebarPanelsView(store: store)
-                        .frame(minWidth: 245, idealWidth: 278, maxWidth: 360)
-                }
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    // Middle Split: Dockable Left Sidebar + Center Main Stage (Multitrack OR Waveform+Spectral)
+                    HStack(spacing: 0) {
+                        if store.sidebarVisible {
+                            SidebarPanelsView(store: store)
+                                .frame(width: store.sidebarWidth)
+                                .overlay(alignment: .trailing) {
+                                    Color.clear.frame(width: 7)
+                                        .contentShape(Rectangle())
+                                        .studioCursor(.resizeLeftRight)
+                                        .onTapGesture(count: 2) { store.sidebarWidth = 290 }
+                                        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                            .onChanged { drag in
+                                                if sidebarStartWidth == nil { sidebarStartWidth = store.sidebarWidth }
+                                                store.sidebarWidth = min(360, max(245, (sidebarStartWidth ?? store.sidebarWidth) + drag.translation.width))
+                                            }
+                                            .onEnded { _ in sidebarStartWidth = nil })
+                                        .modifier(StudioAdjustment(
+                                            name: "Sidebar width", display: "\(Int(store.sidebarWidth)) points",
+                                            value: store.sidebarWidth, range: 245...360, step: 10, reset: 290,
+                                            set: { store.sidebarWidth = $0 }
+                                        ))
+                                        .help("Resize sidebar · Double-click to reset")
+                                }
+                        }
 
-                Group {
-                    switch store.editorMode {
-                    case .multitrack:
-                        MultitrackEditorView(store: store)
-                    case .waveform:
-                        WaveformEditorView(store: store)
+                        Group {
+                            switch store.editorMode {
+                            case .multitrack:
+                                MultitrackEditorView(store: store)
+                            case .waveform:
+                                WaveformEditorView(store: store)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .focusable()
+                        .focusEffectDisabled()
+                        .focused($timelineFocused)
                     }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onAppear { timelineFocused = true }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Bottom: Audition Digital Timecode Transport + Real-Time Multitrack Mixer / Meters & Scope
-            BottomDockView(store: store)
+                    // Bottom: Audition Digital Timecode Transport + Real-Time Multitrack Mixer / Meters & Scope
+                    BottomDockView(store: store, dockHeight: WorkspaceLayout.dockHeight(
+                        for: availableHeight, preferred: store.preferredDockHeight
+                    ))
+                }
+                if store.inspectorVisible {
+                    StudioInspector(store: store, docked: true)
+                        .frame(width: store.inspectorWidth)
+                        .background(StudioTheme.bgPanel)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(StudioTheme.border).frame(width: 1)
+                                .frame(width: 7, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .studioCursor(.resizeLeftRight)
+                                .onTapGesture(count: 2) { store.inspectorWidth = 288 }
+                                .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                    .onChanged { drag in
+                                        if inspectorStartWidth == nil { inspectorStartWidth = store.inspectorWidth }
+                                        let start = inspectorStartWidth ?? store.inspectorWidth
+                                        store.inspectorWidth = min(360, max(258, start - drag.translation.width))
+                                    }
+                                    .onEnded { _ in inspectorStartWidth = nil })
+                                .modifier(StudioAdjustment(
+                                    name: "Inspector width", display: "\(Int(store.inspectorWidth)) points",
+                                    value: store.inspectorWidth, range: 258...360, step: 10, reset: 288,
+                                    set: { store.inspectorWidth = $0 }
+                                ))
+                                .help("Resize inspector · Double-click to reset")
+                        }
+                }
+            }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
         .background(StudioTheme.bgVoid)
         .sheet(item: $store.activeSheet) { sheet in
             switch sheet {
@@ -700,6 +794,8 @@ struct StudioRootWorkspaceView: View {
                 MacrosBatchSheetView(store: store)
             case .preferences:
                 PreferencesSheetView(store: store)
+            case .workspace(let action):
+                WorkspaceDialog(store: store, action: action)
             }
         }
     }

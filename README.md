@@ -1,6 +1,6 @@
 # Audacity-SwiftUI (Audacity Studio for macOS)
 
-> [**Download Audacity Studio 4.0.3 for Apple silicon**](https://github.com/TheMarco/Audacity-SwiftUI/releases/tag/v4.0.3) · macOS 14 or later
+> [**Download Audacity Studio 4.0.4 for Apple silicon**](https://github.com/TheMarco/Audacity-SwiftUI/releases/tag/v4.0.4) · macOS 14 or later
 >
 > Audacity Studio is a native macOS SwiftUI and Metal fork of [Audacity 4.0.2](https://github.com/audacity/audacity/releases/tag/Audacity-4.0.2), built on Audacity's C++ AU3 audio engine. The Studio version is specific to this fork.
 >

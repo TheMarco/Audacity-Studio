@@ -59,124 +59,128 @@ enum MCPKeychainVault {
         return .found(str)
     }
 
-    static func read(account: String) -> String? {
-        if case .found(let s) = readStatus(account: account) { return s }
-        return nil
-    }
-
-    static func delete(account: String) {
+    static func delete(account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: serviceName,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+}
+
+/// A single Studio client owns the cache. Never put hydrated credentials in
+/// observable server state, on disk, or in job results.
+@MainActor
+final class MCPServerVault {
+    enum Failure: LocalizedError {
+        case unavailable, missing, save
+        var errorDescription: String? {
+            switch self {
+            case .unavailable: "Couldn’t access the saved sign-in. Try again when Keychain access is available."
+            case .missing: "The saved sign-in is missing. Reconnect the provider in Connect."
+            case .save: "Couldn’t update Keychain. Your connection changes weren’t saved."
+            }
+        }
     }
 
-    private struct StoredServerSecrets: Codable {
+    private struct StoredServerSecrets: Codable, Equatable {
         var headers: [String: String] = [:]
         var env: [String: String] = [:]
-        var oauth: MCPOAuthState? = nil
+        var oauth: MCPOAuthState?
+
+        init(_ config: MCPServerConfig) {
+            headers = config.headers.filter { MCPAudioIntelligence.isSensitiveKey($0.key) && !$0.value.isEmpty }
+            env = config.env.filter { MCPAudioIntelligence.isSensitiveKey($0.key) && !$0.value.isEmpty }
+            if [config.oauth?.accessToken, config.oauth?.refreshToken, config.oauth?.clientSecret]
+                .contains(where: { $0?.isEmpty == false }) { oauth = config.oauth }
+        }
+
+        var hasReferences: Bool {
+            headers.values.contains(kMCPKeychainSentinel) || env.values.contains(kMCPKeychainSentinel)
+                || oauth?.accessToken == kMCPKeychainSentinel || oauth?.refreshToken == kMCPKeychainSentinel
+                || oauth?.clientSecret == kMCPKeychainSentinel
+        }
     }
 
-    /// Strips sensitive headers, env vars, and OAuth tokens into macOS Keychain,
-    /// returning a redacted copy safe to persist in `mcp-servers.json`.
-    static func stripSecretsIntoKeychain(for config: MCPServerConfig) -> MCPServerConfig {
-        var redacted = config
-        var secrets = StoredServerSecrets()
-        var hasPlaintextSecret = false
+    private let read: (String) -> MCPKeychainVault.ReadResult
+    private let write: (String, String) -> Bool
+    private let delete: (String) -> Bool
+    private var session: [String: StoredServerSecrets] = [:]
 
-        let readRes = readStatus(account: "server:\(config.id)")
-        let existing: StoredServerSecrets = {
-            if case .found(let raw) = readRes,
-               let data = raw.data(using: .utf8),
-               let decoded = try? JSONDecoder().decode(StoredServerSecrets.self, from: data) {
-                return decoded
-            }
-            return StoredServerSecrets()
-        }()
-
-        for (k, v) in config.headers where MCPAudioIntelligence.isSensitiveKey(k) {
-            if v == kMCPKeychainSentinel {
-                if let prev = existing.headers[k] { secrets.headers[k] = prev }
-            } else if !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                secrets.headers[k] = v
-                redacted.headers[k] = kMCPKeychainSentinel
-                hasPlaintextSecret = true
-            }
-        }
-        for (k, v) in config.env where MCPAudioIntelligence.isSensitiveKey(k) {
-            if v == kMCPKeychainSentinel {
-                if let prev = existing.env[k] { secrets.env[k] = prev }
-            } else if !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                secrets.env[k] = v
-                redacted.env[k] = kMCPKeychainSentinel
-                hasPlaintextSecret = true
-            }
-        }
-        if var oa = config.oauth {
-            var secretOa = oa
-            if oa.accessToken == kMCPKeychainSentinel { secretOa.accessToken = existing.oauth?.accessToken }
-            else if oa.accessToken?.isEmpty == false { hasPlaintextSecret = true }
-
-            if oa.refreshToken == kMCPKeychainSentinel { secretOa.refreshToken = existing.oauth?.refreshToken }
-            else if oa.refreshToken?.isEmpty == false { hasPlaintextSecret = true }
-
-            if oa.clientSecret == kMCPKeychainSentinel { secretOa.clientSecret = existing.oauth?.clientSecret }
-            else if oa.clientSecret?.isEmpty == false { hasPlaintextSecret = true }
-
-            secrets.oauth = secretOa
-
-            if oa.accessToken?.isEmpty == false { oa.accessToken = kMCPKeychainSentinel }
-            if oa.refreshToken?.isEmpty == false { oa.refreshToken = kMCPKeychainSentinel }
-            if oa.clientSecret?.isEmpty == false { oa.clientSecret = kMCPKeychainSentinel }
-            redacted.oauth = oa
-        }
-
-        // If Keychain read errored transiently and we aren't writing new plaintext, DO NOT wipe existing vault!
-        if case .error = readRes, !hasPlaintextSecret {
-            return redacted
-        }
-
-        // Only write to Keychain when there is new plaintext OR when keys were removed/updated
-        let hasAnySecrets = !secrets.headers.isEmpty || !secrets.env.isEmpty || secrets.oauth != nil
-        if hasPlaintextSecret || (hasAnySecrets && existing.headers != secrets.headers) || (existing.env != secrets.env) || (existing.oauth != secrets.oauth) {
-            if let data = try? JSONEncoder().encode(secrets),
-               let json = String(data: data, encoding: .utf8) {
-                let wrote = write(account: "server:\(config.id)", secret: json)
-                if !wrote && hasPlaintextSecret {
-                    // Never destroy plaintext secrets into unrecoverable sentinels if Keychain write failed
-                    return config
-                }
-            }
-        }
-        return redacted
+    init(read: @escaping (String) -> MCPKeychainVault.ReadResult = MCPKeychainVault.readStatus,
+         write: @escaping (String, String) -> Bool = MCPKeychainVault.write,
+         delete: @escaping (String) -> Bool = MCPKeychainVault.delete) {
+        self.read = read
+        self.write = write
+        self.delete = delete
     }
 
-    static func hydrateSecretsFromKeychain(for config: MCPServerConfig) -> MCPServerConfig {
-        guard let raw = read(account: "server:\(config.id)"),
-              let data = raw.data(using: .utf8),
-              let secrets = try? JSONDecoder().decode(StoredServerSecrets.self, from: data) else {
+    func clear() { session.removeAll() }
+
+    func remove(_ id: String) throws {
+        guard delete("server:\(id)") else { throw Failure.save }
+        session[id] = nil
+    }
+
+    func hydrated(_ config: MCPServerConfig) throws -> MCPServerConfig {
+        let refs = StoredServerSecrets(config)
+        guard refs.hasReferences else { return config }
+        let saved: StoredServerSecrets
+        if let cached = session[config.id] {
+            saved = cached
+        } else {
+            switch read("server:\(config.id)") {
+            case .found(let raw):
+                guard let decoded = try? JSONDecoder().decode(StoredServerSecrets.self, from: Data(raw.utf8))
+                else { throw Failure.missing }
+                saved = decoded
+            case .notFound: throw Failure.missing
+            case .error: throw Failure.unavailable
+            }
+        }
+
+        func resolve(_ value: String?) throws -> String {
+            guard let value, !value.isEmpty, value != kMCPKeychainSentinel else { throw Failure.missing }
+            return value
+        }
+        var result = config
+        for (k, v) in refs.headers where v == kMCPKeychainSentinel { result.headers[k] = try resolve(saved.headers[k]) }
+        for (k, v) in refs.env where v == kMCPKeychainSentinel { result.env[k] = try resolve(saved.env[k]) }
+        if var oa = result.oauth {
+            if oa.accessToken == kMCPKeychainSentinel { oa.accessToken = try resolve(saved.oauth?.accessToken) }
+            if oa.refreshToken == kMCPKeychainSentinel { oa.refreshToken = try resolve(saved.oauth?.refreshToken) }
+            if oa.clientSecret == kMCPKeychainSentinel { oa.clientSecret = try resolve(saved.oauth?.clientSecret) }
+            result.oauth = oa
+        }
+        session[config.id] = saved
+        return result
+    }
+
+    func redacted(_ config: MCPServerConfig, replacing previous: MCPServerConfig?) throws -> MCPServerConfig {
+        let refs = StoredServerSecrets(config)
+        let old = previous.map(StoredServerSecrets.init)
+        if refs.headers.isEmpty && refs.env.isEmpty && refs.oauth == nil {
+            if old?.hasReferences == true || session[config.id] != nil { try remove(config.id) }
             return config
         }
-        var hydrated = config
-        for (k, v) in hydrated.headers where v == kMCPKeychainSentinel {
-            if let real = secrets.headers[k] { hydrated.headers[k] = real }
-        }
-        for (k, v) in hydrated.env where v == kMCPKeychainSentinel {
-            if let real = secrets.env[k] { hydrated.env[k] = real }
-        }
-        if var oa = hydrated.oauth, let sOa = secrets.oauth {
-            if oa.accessToken == kMCPKeychainSentinel { oa.accessToken = sOa.accessToken }
-            if oa.refreshToken == kMCPKeychainSentinel { oa.refreshToken = sOa.refreshToken }
-            if oa.clientSecret == kMCPKeychainSentinel { oa.clientSecret = sOa.clientSecret }
-            hydrated.oauth = oa
-        }
-        return hydrated
-    }
+        var result = config
+        for k in refs.headers.keys { result.headers[k] = kMCPKeychainSentinel }
+        for k in refs.env.keys { result.env[k] = kMCPKeychainSentinel }
+        if result.oauth?.accessToken?.isEmpty == false { result.oauth?.accessToken = kMCPKeychainSentinel }
+        if result.oauth?.refreshToken?.isEmpty == false { result.oauth?.refreshToken = kMCPKeychainSentinel }
+        if result.oauth?.clientSecret?.isEmpty == false { result.oauth?.clientSecret = kMCPKeychainSentinel }
 
-    static func deleteSecrets(for serverId: String) {
-        delete(account: "server:\(serverId)")
+        // Renames, connection status and tool discovery leave credentials alone.
+        if refs == old && refs == StoredServerSecrets(result) { return result }
+        let secrets = try StoredServerSecrets(hydrated(config))
+        if session[config.id] != secrets {
+            let data = try JSONEncoder().encode(secrets)
+            guard write("server:\(config.id)", String(decoding: data, as: UTF8.self)) else { throw Failure.save }
+            session[config.id] = secrets
+        }
+        return result
     }
 }
 
@@ -205,9 +209,32 @@ enum MCPOAuthEngine {
         let authorizationEndpoint: String
         let tokenEndpoint: String
         let registrationEndpoint: String?
+        let supportsClientMetadata: Bool
+        let resource: String?
         let resourceScopes: [String]
         let scopesSupported: [String]
+
+        // Prefer each server's existing registration flow. CIMD-only servers
+        // fetch Studio's public client identity and require its exact redirect.
+        var usesHostedClient: Bool { registrationEndpoint == nil && supportsClientMetadata }
+
+        func requestedScopes(for server: String) -> [String] {
+            guard URL(string: server)?.host?.lowercased().hasSuffix(".elevenlabs.io") == true else {
+                return resourceScopes
+            }
+            // The combined ElevenLabs endpoint also advertises permissions
+            // for managing workspace members, webhooks and agents.
+            let creative: Set<String> = ["text_to_speech", "speech_history_read", "flows",
+                                         "voice_generation", "image_video_generation", "user_read",
+                                         "pronunciation_dictionaries_read"]
+            return resourceScopes.filter(creative.contains)
+        }
     }
+
+    static let clientDocument = "https://cdn.jsdelivr.net/gh/TheMarco/Audacity-SwiftUI@main/swiftui/oauth/client.json"
+    static let clientPort: UInt16 = 49627
+
+    static func redirectURL(port: UInt16) -> String { "http://127.0.0.1:\(port)/callback" }
 
     private static func base64Url(_ data: Data) -> String {
         data.base64EncodedString()
@@ -234,6 +261,7 @@ enum MCPOAuthEngine {
         let pathSuffix = url.path.isEmpty || url.path == "/" ? "" : url.path
 
         var authServerOrigins: [String] = []
+        var resource: String?
         var prmScopes: [String] = []
 
         // 1. Try RFC 9728 Protected Resource Metadata (path-qualified and root)
@@ -248,6 +276,11 @@ enum MCPOAuthEngine {
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let servers = obj["authorization_servers"] as? [String] {
                 authServerOrigins.append(contentsOf: servers)
+                // Bind sign-in and token requests to the advertised MCP resource.
+                if let advertised = obj["resource"] as? String,
+                   advertised == mcpUrlString || advertised + "/" == mcpUrlString {
+                    resource = advertised
+                }
                 if let rs = obj["scopes_supported"] as? [String] {
                     prmScopes = rs
                 }
@@ -291,7 +324,9 @@ enum MCPOAuthEngine {
                     return AuthMetadata(
                         authorizationEndpoint: authEp,
                         tokenEndpoint: tokEp,
-                        registrationEndpoint: regEp,
+                        registrationEndpoint: regEp?.isEmpty == false ? regEp : nil,
+                        supportsClientMetadata: obj["client_id_metadata_document_supported"] as? Bool == true,
+                        resource: resource,
                         resourceScopes: prmScopes,
                         scopesSupported: scopes
                     )
@@ -299,24 +334,33 @@ enum MCPOAuthEngine {
             }
         }
 
-        throw MCPOAuthError.discoveryFailed("Server does not advertise OAuth 2.1 metadata. Paste an API key in Headers instead.")
+        throw MCPOAuthError.discoveryFailed("Couldn’t load sign-in details. Check the server URL and try again.")
     }
 
-    /// Runs interactive browser OAuth 2.1 + PKCE sign-in with an ephemeral `127.0.0.1` callback listener.
+    /// Uses a registered loopback callback for CIMD and a fresh port for dynamic registration.
     static func performBrowserSignIn(serverName: String, mcpUrlString: String) async throws -> MCPOAuthState {
         let meta = try await discoverMetadata(mcpUrlString: mcpUrlString)
         let verifier = randomBase64Url(byteCount: 32)
         let challenge = base64Url(Data(SHA256.hash(data: Data(verifier.utf8))))
         let state = randomBase64Url(byteCount: 16)
 
-        let callback = try await LoopbackOAuthCallbackServer.start(expectedState: state)
+        guard meta.usesHostedClient || meta.registrationEndpoint != nil else {
+            throw MCPOAuthError.discoveryFailed("\(serverName) requires a registered client. Check its setup guide for other ways to connect.")
+        }
+        let callback = try await LoopbackOAuthCallbackServer.start(
+            expectedState: state, port: meta.usesHostedClient ? clientPort : nil)
         defer { callback.stop() }
-        let redirectUri = "http://127.0.0.1:\(callback.port)/callback"
+        let redirectUri = redirectURL(port: callback.port)
 
         // Dynamic Client Registration (RFC 7591) if advertised
-        var clientId = "audacity-studio-macos"
+        let clientId: String
         var clientSecret: String? = nil
-        if let regEp = meta.registrationEndpoint, let regUrl = URL(string: regEp) {
+        if meta.usesHostedClient {
+            clientId = clientDocument
+        } else {
+            guard let regEp = meta.registrationEndpoint, let regUrl = URL(string: regEp) else {
+                throw MCPOAuthError.discoveryFailed("Invalid registration URL for \(serverName).")
+            }
             var req = URLRequest(url: regUrl)
             req.httpMethod = "POST"
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -335,7 +379,7 @@ enum MCPOAuthEngine {
                 clientId = cid
                 clientSecret = obj["client_secret"] as? String
             } else {
-                throw MCPOAuthError.discoveryFailed("Dynamic client registration failed for \(serverName). Use an API key instead.")
+                throw MCPOAuthError.discoveryFailed("Dynamic client registration failed for \(serverName). Check the provider’s connection instructions.")
             }
         }
 
@@ -351,8 +395,12 @@ enum MCPOAuthEngine {
             URLQueryItem(name: "code_challenge_method", value: "S256"),
             URLQueryItem(name: "state", value: state)
         ])
-        if !meta.resourceScopes.isEmpty {
-            items.append(URLQueryItem(name: "scope", value: meta.resourceScopes.joined(separator: " ")))
+        if let resource = meta.resource {
+            items.append(URLQueryItem(name: "resource", value: resource))
+        }
+        let scopes = meta.requestedScopes(for: mcpUrlString)
+        if !scopes.isEmpty {
+            items.append(URLQueryItem(name: "scope", value: scopes.joined(separator: " ")))
         }
         comps.queryItems = items
 
@@ -361,9 +409,8 @@ enum MCPOAuthEngine {
         }
 
         // Open default system browser on MainActor
-        _ = await MainActor.run {
-            NSWorkspace.shared.open(authUrl)
-        }
+        let opened = await MainActor.run { NSWorkspace.shared.open(authUrl) }
+        guard opened else { throw MCPOAuthError.callbackFailed("Couldn’t open the browser.") }
 
         // Wait up to 3 minutes for the loopback OAuth callback (cancellable!)
         let result = try await withTaskCancellationHandler {
@@ -385,7 +432,8 @@ enum MCPOAuthEngine {
             redirectUri: redirectUri,
             clientId: clientId,
             clientSecret: clientSecret,
-            codeVerifier: verifier
+            codeVerifier: verifier,
+            resource: meta.resource
         )
     }
 
@@ -403,6 +451,9 @@ enum MCPOAuthEngine {
             "grant_type=refresh_token",
             "refresh_token=\(formEncode(refresh))"
         ]
+        if let resource = oauth.resource {
+            params.append("resource=\(formEncode(resource))")
+        }
         if let cid = oauth.clientId, !cid.isEmpty {
             params.append("client_id=\(formEncode(cid))")
         }
@@ -432,7 +483,8 @@ enum MCPOAuthEngine {
         redirectUri: String,
         clientId: String,
         clientSecret: String?,
-        codeVerifier: String
+        codeVerifier: String,
+        resource: String?
     ) async throws -> MCPOAuthState {
         guard let url = URL(string: tokenEndpoint) else {
             throw MCPOAuthError.tokenExchangeFailed("Invalid token endpoint URL")
@@ -449,6 +501,9 @@ enum MCPOAuthEngine {
             "client_id=\(formEncode(clientId))",
             "code_verifier=\(formEncode(codeVerifier))"
         ]
+        if let resource {
+            params.append("resource=\(formEncode(resource))")
+        }
         if let cs = clientSecret, !cs.isEmpty {
             params.append("client_secret=\(formEncode(cs))")
         }
@@ -471,7 +526,8 @@ enum MCPOAuthEngine {
             tokenEndpoint: tokenEndpoint,
             clientId: clientId,
             clientSecret: clientSecret,
-            scope: obj["scope"] as? String
+            scope: obj["scope"] as? String,
+            resource: resource
         )
     }
 
@@ -482,7 +538,7 @@ enum MCPOAuthEngine {
     }
 }
 
-/// Ephemeral loopback HTTP server on `127.0.0.1` capturing a single OAuth 2.1 redirect callback.
+/// Loopback HTTP server on `127.0.0.1` capturing a single OAuth 2.1 redirect callback.
 private final class LoopbackOAuthCallbackServer: @unchecked Sendable {
     struct CallbackResult {
         var code: String?
@@ -501,9 +557,10 @@ private final class LoopbackOAuthCallbackServer: @unchecked Sendable {
         self.expectedState = expectedState
     }
 
-    static func start(expectedState: String) async throws -> LoopbackOAuthCallbackServer {
+    static func start(expectedState: String, port: UInt16?) async throws -> LoopbackOAuthCallbackServer {
         let params = NWParameters.tcp
-        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+        let localPort = port.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any
+        params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: localPort)
         let listener = try NWListener(using: params)
         let server = LoopbackOAuthCallbackServer(listener: listener, expectedState: expectedState)
 

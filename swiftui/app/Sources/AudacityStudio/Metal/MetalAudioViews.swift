@@ -412,6 +412,7 @@ struct StudioRotaryKnob: View {
     var accent: Color = StudioTheme.auditionBlue
     var size: CGFloat = 28
     var label: String? = nil
+    let adjustmentName: String
     var onEditingEnd: (() -> Void)? = nil
 
     @State private var dragStartVal: Double? = nil
@@ -501,6 +502,14 @@ struct StudioRotaryKnob: View {
                     .lineLimit(1)
             }
         }
+        .modifier(StudioAdjustment(
+            name: adjustmentName,
+            display: range == -1...1 ? studioPanDescription(value) : String(format: "%+.1f dB", value),
+            value: value, range: range, step: range == -1...1 ? 0.01 : 0.5, reset: defaultValue
+        ) { next in
+            value = next
+            onEditingEnd?()
+        })
     }
 }
 

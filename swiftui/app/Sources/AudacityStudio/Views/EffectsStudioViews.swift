@@ -334,7 +334,8 @@ struct EffectStudioSheetView: View {
                                     range: 0.05...60.0,
                                     defaultValue: 5.0,
                                     accent: StudioTheme.auditionCyan,
-                                    valueFormatter: { String(format: "%.2f s", $0) }
+                                    valueFormatter: { String(format: "%.2f s", $0) },
+                                    adjustmentName: "Duration", step: 0.1
                                 )
                             }
                             .padding(.horizontal, 12)
@@ -602,7 +603,7 @@ struct EffectStudioSheetView: View {
                     defaultValue: Double(p.default?.intValue ?? Int(lo)),
                     accent: StudioTheme.auditionBlue,
                     valueFormatter: { "\(Int($0.rounded())) \(p.unit ?? "")".trimmingCharacters(in: .whitespaces) },
-                    onEditingEnd: {
+                    step: 1, onEditingEnd: {
                         if let tid = sheet.trackId, let si = sheet.slotIndex {
                             store.flushRealtimeParams(trackId: tid, slotIndex: si)
                         }

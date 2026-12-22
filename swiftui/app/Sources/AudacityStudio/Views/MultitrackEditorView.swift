@@ -103,6 +103,61 @@ private struct HorizontalScrollBridge: NSViewRepresentable {
 // Multitrack Timeline Workspace (Apple Pro / Logic Pro + Adobe Audition)
 // ============================================================================
 
+private struct TimelineGuide: Equatable {
+    let time: Double
+    let title: String
+    let value: String
+    var grid: String?
+    var blocked = false
+}
+
+private struct TimelineGuideKey: PreferenceKey {
+    static let defaultValue: TimelineGuide? = nil
+    static func reduce(value: inout TimelineGuide?, nextValue: () -> TimelineGuide?) {
+        if value == nil { value = nextValue() }
+    }
+}
+
+/// Pinned to the visible ruler so the time never scrolls away with the clip.
+private struct TimelineGuideView: View {
+    let guide: TimelineGuide
+    let x: CGFloat
+    let rulerHeight: CGFloat
+
+    var body: some View {
+        GeometryReader { geo in
+            let available = geo.size.width
+            let anchor = min(available, max(0, x))
+            let width = min(available - 4, guide.grid == nil ? 154 : 196)
+            let accent = guide.blocked ? StudioTheme.recordRed :
+                (guide.grid == nil ? StudioTheme.timecodeGreen : StudioTheme.soloYellow)
+            if x >= 0 && x <= available {
+                Rectangle().fill(accent.opacity(0.9))
+                    .frame(width: 1)
+                    .offset(x: x)
+                Circle().fill(accent)
+                    .frame(width: 6, height: 6)
+                    .offset(x: x - 3, y: rulerHeight - 3)
+            }
+            HStack(spacing: 6) {
+                Text(guide.title).font(StudioTheme.labelFont)
+                if let grid = guide.grid {
+                    Label(grid, systemImage: "grid").font(StudioTheme.badgeFont)
+                }
+                Text(guide.value).font(StudioTheme.valueFont)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .foregroundStyle(accent)
+            .padding(.horizontal, 6)
+            .frame(width: max(1, width), height: 23)
+            .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(accent.opacity(0.55)))
+            .offset(x: max(2, min(available - width - 2, anchor - width / 2)), y: 2)
+        }
+    }
+}
+
 struct MultitrackEditorView: View {
     @Bindable var store: StudioStore
     @State private var hoverTimeSec: Double? = nil
@@ -121,15 +176,28 @@ struct MultitrackEditorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        if store.showingStartPage {
+            emptySessionStage
+        } else {
+            timeline
+        }
+    }
+
+    private var timeline: some View {
+        let lanes = trackLanes
+        let totalLanesHeight = max(340, (lanes.last?.bottom ?? 0) + 68)
+        return VStack(spacing: 0) {
             // 1. Contextual 32pt Multitrack Tool Strip (Tools, Snap, Follow Playhead, Crossfade, Track Controls)
-            multitrackContextualStrip
+            GeometryReader { bar in
+                multitrackContextualStrip(width: bar.size.width)
+            }
+            .frame(height: 36)
 
             // 2. Track Header Index Corner + Pixel-Locked Time Ruler
             HStack(spacing: 0) {
                 HStack(spacing: 6) {
                     Text("TRACKS")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(StudioTheme.badgeFont)
                         .foregroundStyle(StudioTheme.textMuted)
                         .tracking(0.6)
                     Spacer()
@@ -180,170 +248,180 @@ struct MultitrackEditorView: View {
             if store.snapshot.tracks.isEmpty {
                 emptySessionStage
             } else {
-                ScrollView(.vertical, showsIndicators: true) {
-                    HStack(alignment: .top, spacing: 0) {
-                        // Left Track Headers Column
-                        VStack(spacing: 0) {
-                            ForEach(store.snapshot.tracks) { track in
-                                TrackHeaderView(
-                                    store: store,
-                                    track: track,
-                                    height: laneHeight(for: track),
-                                    isDragHighlighted: dragTargetTrackId == track.id
-                                )
-                                Rectangle().fill(StudioTheme.border).frame(height: 1)
-                            }
-
-                            Button { store.addWaveTrack(channels: 2) } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "plus.circle")
-                                        .font(.system(size: 12))
-                                    Text("Add Audio Track")
-                                        .font(.system(size: 11.5, weight: .medium))
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: true) {
+                        HStack(alignment: .top, spacing: 0) {
+                            // Left Track Headers Column
+                            VStack(spacing: 0) {
+                                ForEach(lanes) { lane in
+                                    let track = lane.track
+                                    TrackHeaderView(
+                                        store: store,
+                                        track: track,
+                                        height: lane.height,
+                                        isDragHighlighted: dragTargetTrackId == track.id
+                                    )
+                                    .id(track.id)
+                                    Rectangle().fill(StudioTheme.border).frame(height: 1)
                                 }
-                                .foregroundStyle(StudioTheme.textMuted)
-                                .frame(width: headerWidth, height: 68)
+
+                                Button { store.addWaveTrack(channels: 2) } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "plus.circle")
+                                            .font(.system(size: 12))
+                                        Text("Add Audio Track")
+                                            .font(StudioTheme.controlFont)
+                                    }
+                                    .foregroundStyle(StudioTheme.textMuted)
+                                    .frame(width: headerWidth, height: 68)
+                                }
+                                .buttonStyle(.plain)
+                                .background(StudioTheme.bgPanel.opacity(0.45))
                             }
-                            .buttonStyle(.plain)
-                            .background(StudioTheme.bgPanel.opacity(0.45))
-                        }
-                        .frame(width: headerWidth)
-                        .overlay(alignment: .trailing) { Rectangle().fill(StudioTheme.border).frame(width: 1) }
+                            .frame(width: headerWidth)
+                            .overlay(alignment: .trailing) { Rectangle().fill(StudioTheme.border).frame(width: 1) }
 
-                        // Right Multitrack Timeline Lanes (Fixed Tile-Cached Metal Rendering!)
-                        GeometryReader { vpGeo in
-                            let vpW = max(400, vpGeo.size.width)
-                            let visX0 = max(0, hScrollOffset - 200)
-                            let visX1 = hScrollOffset + vpW + 200
+                            // Right Multitrack Timeline Lanes (Fixed Tile-Cached Metal Rendering!)
+                            GeometryReader { vpGeo in
+                                let vpW = max(1, vpGeo.size.width)
+                                let visX0 = max(0, hScrollOffset - 200)
+                                let visX1 = hScrollOffset + vpW + 200
 
-                            ScrollView(.horizontal, showsIndicators: true) {
-                                ZStack(alignment: .topLeading) {
-                                    // Scroll offset tracker + NSScrollView playback-follow bridge
-                                    GeometryReader { g in
-                                        let offset = max(0, -g.frame(in: .named("mtHScroll")).minX)
-                                        HorizontalScrollBridge(controller: scrollController)
-                                            .onAppear {
-                                                scrollController.onScrollOffsetChanged = { actualX in
-                                                    if abs(actualX - hScrollOffset) > 0.25 {
-                                                        hScrollOffset = actualX
-                                                        store.multitrackScrollOffset = actualX
+                                ScrollView(.horizontal, showsIndicators: true) {
+                                    ZStack(alignment: .topLeading) {
+                                        // Scroll offset tracker + NSScrollView playback-follow bridge
+                                        GeometryReader { g in
+                                            let offset = max(0, -g.frame(in: .named("mtHScroll")).minX)
+                                            HorizontalScrollBridge(controller: scrollController)
+                                                .onAppear {
+                                                    scrollController.onScrollOffsetChanged = { actualX in
+                                                        if abs(actualX - hScrollOffset) > 0.25 {
+                                                            hScrollOffset = actualX
+                                                            store.multitrackScrollOffset = actualX
+                                                        }
                                                     }
                                                 }
-                                            }
-                                            .onChange(of: offset, initial: true) { _, next in
-                                                if abs(next - hScrollOffset) > 0.25 {
-                                                    hScrollOffset = next
-                                                    store.multitrackScrollOffset = next
+                                                .onChange(of: offset, initial: true) { _, next in
+                                                    if abs(next - hScrollOffset) > 0.25 {
+                                                        hScrollOffset = next
+                                                        store.multitrackScrollOffset = next
+                                                    }
                                                 }
-                                            }
-                                            .onChange(of: store.scrollRequestToken) { _, _ in
-                                                let target = store.requestedScrollX
-                                                DispatchQueue.main.async {
-                                                    let clamped = scrollController.scrollHorizontally(to: target, animated: false)
-                                                    hScrollOffset = clamped
-                                                    store.multitrackScrollOffset = clamped
+                                                .onChange(of: store.scrollRequestToken) { _, _ in
+                                                    let target = store.requestedScrollX
+                                                    DispatchQueue.main.async {
+                                                        let clamped = scrollController.scrollHorizontally(to: target, animated: false)
+                                                        hScrollOffset = clamped
+                                                        store.multitrackScrollOffset = clamped
+                                                    }
                                                 }
-                                            }
-                                    }
-                                    .frame(width: 1, height: 1)
-
-                                    // Viewport-sized grid canvas (never exceeds Metal's 16,384px limit at extreme zoom!)
-                                    TimelineGridBackground(
-                                        store: store,
-                                        duration: store.totalTimelineDuration,
-                                        pps: store.pixelsPerSecond,
-                                        viewportWidth: vpW,
-                                        hScrollOffset: hScrollOffset,
-                                        totalHeight: totalLanesHeight
-                                    )
-                                    .frame(width: vpW, height: totalLanesHeight)
-                                    .offset(x: hScrollOffset)
-
-                                    // Track Lanes Stack
-                                    VStack(spacing: 0) {
-                                        let anySolo = store.snapshot.tracks.contains { $0.isWave && ($0.solo ?? false) }
-                                        ForEach(Array(store.snapshot.tracks.enumerated()), id: \.element.id) { idx, track in
-                                            if track.isWave {
-                                                let isAudiblyMuted = (track.mute ?? false) || (anySolo && !(track.solo ?? false))
-                                                WaveTrackLaneView(
-                                                    store: store,
-                                                    track: track,
-                                                    allTracks: store.snapshot.tracks,
-                                                    laneYOrigin: laneYOrigin(at: idx),
-                                                    isAlternate: idx % 2 == 1,
-                                                    isAudiblyMuted: isAudiblyMuted,
-                                                    isDragTarget: dragTargetTrackId == track.id,
-                                                    timelineWidth: timelineWidth,
-                                                    visibleX0: visX0,
-                                                    visibleX1: visX1,
-                                                    height: laneHeight(for: track),
-                                                    hoverTimeSec: $hoverTimeSec,
-                                                    dragTargetTrackId: $dragTargetTrackId,
-                                                    draggingSourceTrackId: $draggingSourceTrackId,
-                                                    resolveTrackAtY: { y in waveTrackId(atY: y) }
-                                                )
-                                                .zIndex(draggingSourceTrackId == track.id ? 25 : 0)
-                                            } else if track.isLabel {
-                                                LabelTrackLaneView(
-                                                    store: store,
-                                                    track: track,
-                                                    timelineWidth: timelineWidth,
-                                                    height: laneHeight(for: track)
-                                                )
-                                            }
-                                            Rectangle().fill(StudioTheme.border).frame(height: 1)
                                         }
-                                        Color.clear.frame(width: timelineWidth, height: 68)
-                                    }
+                                        .frame(width: 1, height: 1)
 
-                                    // Time Selection Overlay with Draggable Left/Right Boundary Handles
-                                    if store.snapshot.selection.hasTimeRange {
-                                        MultitrackSelectionOverlay(
+                                        // Viewport-sized grid canvas (never exceeds Metal's 16,384px limit at extreme zoom!)
+                                        TimelineGridBackground(
                                             store: store,
+                                            duration: store.totalTimelineDuration,
                                             pps: store.pixelsPerSecond,
+                                            viewportWidth: vpW,
+                                            hScrollOffset: hScrollOffset,
                                             totalHeight: totalLanesHeight
                                         )
-                                    }
+                                        .frame(width: vpW, height: totalLanesHeight)
+                                        .offset(x: hScrollOffset)
 
-                                    // Razor Skimmer Guide
-                                    if (store.activeTool == .razor || store.activeTool == .razorAll),
-                                       let ht = hoverTimeSec {
-                                        let rx = CGFloat(ht) * store.pixelsPerSecond
-                                        Rectangle()
-                                            .fill(StudioTheme.recordRed.opacity(0.88))
-                                            .frame(width: 1, height: totalLanesHeight)
-                                            .offset(x: rx)
-                                            .allowsHitTesting(false)
-                                    }
+                                        // Track Lanes Stack
+                                        VStack(spacing: 0) {
+                                            let anySolo = store.snapshot.tracks.contains { $0.isWave && ($0.solo ?? false) }
+                                            ForEach(lanes) { lane in
+                                                let track = lane.track
+                                                if track.isWave {
+                                                    let isAudiblyMuted = (track.mute ?? false) || (anySolo && !(track.solo ?? false))
+                                                    WaveTrackLaneView(
+                                                        store: store,
+                                                        track: track,
+                                                        laneYOrigin: lane.top,
+                                                        isAlternate: lane.alternate,
+                                                        isAudiblyMuted: isAudiblyMuted,
+                                                        isDragTarget: dragTargetTrackId == track.id,
+                                                        timelineWidth: timelineWidth,
+                                                        visibleX0: visX0,
+                                                        visibleX1: visX1,
+                                                        height: lane.height,
+                                                        hoverTimeSec: $hoverTimeSec,
+                                                        dragTargetTrackId: $dragTargetTrackId,
+                                                        draggingSourceTrackId: $draggingSourceTrackId,
+                                                        resolveTrackAtY: { y in
+                                                            lanes.first { $0.track.isWave && y >= $0.top && y < $0.bottom }?.id
+                                                        }
+                                                    )
+                                                    .zIndex(draggingSourceTrackId == track.id ? 25 : 0)
+                                                } else if track.isLabel {
+                                                    LabelTrackLaneView(
+                                                        store: store,
+                                                        track: track,
+                                                        timelineWidth: timelineWidth,
+                                                        height: lane.height
+                                                    )
+                                                }
+                                                Rectangle().fill(StudioTheme.border).frame(height: 1)
+                                            }
+                                            Color.clear.frame(width: timelineWidth, height: 68)
+                                        }
 
-                                    // Isolated 60Hz Playhead Overlay + Playback-Follow Trigger!
-                                    MultitrackPlayheadOverlay(
-                                        telemetry: store.telemetry,
-                                        pps: store.pixelsPerSecond,
-                                        totalHeight: totalLanesHeight,
-                                        followMode: store.followMode,
-                                        hScrollOffset: hScrollOffset,
-                                        viewportWidth: vpW,
-                                        scrollController: scrollController
-                                    )
+                                        // Time Selection Overlay with Draggable Left/Right Boundary Handles
+                                        if store.snapshot.selection.hasTimeRange {
+                                            MultitrackSelectionOverlay(
+                                                store: store,
+                                                pps: store.pixelsPerSecond,
+                                                totalHeight: totalLanesHeight,
+                                                visibleX: visX0...visX1
+                                            )
+                                        }
+
+                                        // Razor Skimmer Guide
+                                        if (store.activeTool == .razor || store.activeTool == .razorAll),
+                                           let ht = hoverTimeSec {
+                                            let rx = CGFloat(store.snappedTime(ht, bypass: NSEvent.modifierFlags.contains(.option))) * store.pixelsPerSecond
+                                            Rectangle()
+                                                .fill(StudioTheme.recordRed.opacity(0.88))
+                                                .frame(width: 1, height: totalLanesHeight)
+                                                .offset(x: rx)
+                                                .allowsHitTesting(false)
+                                        }
+
+                                        // Isolated 60Hz Playhead Overlay + Playback-Follow Trigger!
+                                        MultitrackPlayheadOverlay(
+                                            telemetry: store.telemetry,
+                                            pps: store.pixelsPerSecond,
+                                            totalHeight: totalLanesHeight,
+                                            followMode: store.followMode,
+                                            hScrollOffset: hScrollOffset,
+                                            viewportWidth: vpW,
+                                            scrollController: scrollController
+                                        )
+                                    }
+                                    .frame(width: timelineWidth, height: totalLanesHeight, alignment: .topLeading)
                                 }
-                                .frame(width: timelineWidth, height: totalLanesHeight, alignment: .topLeading)
-                            }
-                            .coordinateSpace(name: "mtHScroll")
-                            .background(StudioTheme.bgCanvas)
-                            .onChange(of: vpGeo.size.width, initial: true) { _, w in
-                                if w > 100 {
-                                    timelineViewportWidth = w
-                                    store.lastViewportWidth = w
+                                .coordinateSpace(name: "mtHScroll")
+                                .background(StudioTheme.bgCanvas)
+                                .onChange(of: vpGeo.size.width, initial: true) { _, w in
+                                    if w > 100 {
+                                        timelineViewportWidth = w
+                                        store.updateTimelineWidth(w)
+                                    }
+                                }
+                                .onChange(of: vpGeo.frame(in: .global), initial: true) { _, rect in
+                                    if rect.width > 100 {
+                                        store.canvasWindowRect = rect
+                                    }
                                 }
                             }
-                            .onChange(of: vpGeo.frame(in: .global), initial: true) { _, rect in
-                                if rect.width > 100 {
-                                    store.canvasWindowRect = rect
-                                }
-                            }
+                            .frame(height: totalLanesHeight)
                         }
-                        .frame(height: totalLanesHeight)
+                    }
+                    .onChange(of: store.revealTrackToken) { _, _ in
+                        if let id = store.selectedTrackId { proxy.scrollTo(id) }
                     }
                 }
                 .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
@@ -361,6 +439,20 @@ struct MultitrackEditorView: View {
             }
         }
         .background(StudioTheme.bgCanvas)
+        .overlayPreferenceValue(TimelineGuideKey.self) { guide in
+            if let guide {
+                TimelineGuideView(
+                    guide: guide,
+                    x: CGFloat(guide.time) * store.pixelsPerSecond - hScrollOffset,
+                    rulerHeight: rulerHeight
+                )
+                .padding(.leading, headerWidth)
+                .padding(.top, 36)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+        }
+        .onChange(of: store.activeTool) { _, _ in hoverTimeSec = nil }
         .onChange(of: store.snapshot.tracks.isEmpty) { _, empty in
             if empty {
                 hScrollOffset = 0
@@ -371,38 +463,70 @@ struct MultitrackEditorView: View {
 
     // MARK: - Contextual Editor Tool Strip
 
-    private var multitrackContextualStrip: some View {
-        HStack(spacing: 8) {
+    private func multitrackContextualStrip(width: CGFloat) -> some View {
+        let compact = width < 720
+        let narrow = width < 560
+        let tools: [EditTool] = narrow ? [.move, .timeSelect, .razor] : EditTool.allCases
+        return HStack(spacing: compact ? 4 : 6) {
             // Editing Tools (V, T, R, ⇧R, Y, E, S, B) moved cleanly out of global toolbar!
             HStack(spacing: 2) {
-                ForEach(EditTool.allCases) { tool in
+                ForEach(tools) { tool in
                     ProIconButton(
                         systemName: tool.systemImage,
                         isActive: store.activeTool == tool,
                         activeColor: StudioTheme.auditionBlue,
-                        size: 25,
-                        iconSize: 11.5,
+                        size: 27,
+                        iconSize: 12.5,
                         helpText: "\(tool.rawValue) (\(tool.shortcut))"
                     ) {
-                        store.activeTool = tool
-                        if tool == .spectralBox {
-                            store.showSpectralDisplay = true
-                        }
+                        activate(tool)
                     }
+                }
+                if narrow {
+                    Menu {
+                        ForEach(EditTool.allCases) { tool in
+                            Button { activate(tool) } label: {
+                                Label("\(tool.rawValue)  \(tool.shortcut)", systemImage: tool.systemImage)
+                            }
+                        }
+                    } label: {
+                        Image(systemName: tools.contains(store.activeTool) ? "ellipsis" : store.activeTool.systemImage)
+                            .frame(width: 25, height: 24)
+                            .background(tools.contains(store.activeTool) ? Color.clear : StudioTheme.actionBlue, in: RoundedRectangle(cornerRadius: 5))
+                    }
+                    .buttonStyle(.plain).menuStyle(.button).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("Editing tools")
+                    .help("Editing tools · \(store.activeTool.rawValue)")
                 }
             }
 
             Rectangle().fill(StudioTheme.borderSubtle).frame(width: 1, height: 16)
 
-            ProIconButton(
-                systemName: "grid",
-                isActive: store.snapEnabled,
-                activeColor: StudioTheme.auditionBlue,
-                size: 25,
-                iconSize: 11.5,
-                helpText: "Snap to Grid"
-            ) {
-                store.snapEnabled.toggle()
+            HStack(spacing: 2) {
+                ProIconButton(systemName: "grid", isActive: store.snapEnabled, size: 27,
+                              helpText: "Snap to Grid (G) · Hold Option to bypass when moving or trimming") { store.snapEnabled.toggle() }
+                Menu {
+                    ForEach(SnapDivision.allCases, id: \.rawValue) { division in
+                        Button {
+                            store.snapDivision = division
+                            store.snapEnabled = true
+                        } label: {
+                            if store.snapEnabled && store.snapDivision == division {
+                                Label(division.label, systemImage: "checkmark")
+                            } else {
+                                Text(division.label)
+                            }
+                        }
+                    }
+                } label: {
+                    Text(store.snapDivision.label)
+                        .monospacedDigit()
+                        .foregroundStyle(store.snapEnabled ? StudioTheme.textPrimary : StudioTheme.textMuted)
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .accessibilityLabel("Grid spacing")
+                .help("Snap to note division · \(store.snapDivision.label)")
             }
 
             ProIconButton(
@@ -418,102 +542,109 @@ struct MultitrackEditorView: View {
                 }
             }
 
-            ProIconButton(
-                systemName: "line.diagonal.arrow",
-                size: 25,
-                iconSize: 11,
-                helpText: "Equal-Power Crossfade Across Clips"
-            ) {
-                store.crossfadeSelection(equalPower: true)
-            }
-
-            Spacer()
-
-            // Active Tool Hint
-            Text("\(store.activeTool.rawValue) (\(store.activeTool.shortcut))")
-                .font(.system(size: 11))
-                .foregroundStyle(StudioTheme.textMuted)
-
-            Rectangle().fill(StudioTheme.borderSubtle).frame(width: 1, height: 16)
-
-            // Playback-Follow Mode Picker
-            HStack(spacing: 5) {
-                Text("Follow")
-                    .font(.system(size: 11))
-                    .foregroundStyle(StudioTheme.textMuted)
-                Picker("", selection: $store.followMode) {
-                    ForEach(FollowMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
+            if (store.selectedTrack?.clips?.count ?? 0) > 1 {
+                ProIconButton(systemName: "line.diagonal.arrow", size: 25, iconSize: 11,
+                              helpText: "Equal-Power Crossfade Across Clips") {
+                    store.crossfadeSelection(equalPower: true)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .controlSize(.small)
+            }
+            if store.snapshot.selection.hasTimeRange {
+                ProIconButton(systemName: "plus.magnifyingglass", size: 26,
+                              helpText: "Zoom to Selection (⌘E)") { store.zoomToSelection() }
+            }
+            Spacer(minLength: 2)
+
+            if width >= 835 {
+                HStack(spacing: 6) {
+                    Text(store.activeTool.rawValue)
+                    Text(store.activeTool.shortcut)
+                        .font(StudioTheme.badgeFont)
+                        .padding(.vertical, 2).padding(.horizontal, 5)
+                        .background(StudioTheme.bgControl, in: RoundedRectangle(cornerRadius: 4))
+                }
+                .font(StudioTheme.captionFont)
+                .foregroundStyle(StudioTheme.textSecondary)
+                .lineLimit(1)
+                Divider().frame(height: 16)
+            }
+            if compact {
+                Menu {
+                    Picker("Playback follow", selection: $store.followMode) {
+                        ForEach(FollowMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+                    }
+                } label: {
+                    Image(systemName: "arrow.right.to.line")
+                        .frame(width: 23, height: 23)
+                }
+                .menuStyle(.borderlessButton).fixedSize()
+                .accessibilityLabel("Playback follow")
+                .accessibilityValue(store.followMode.rawValue)
+                .help("Playback follow · \(store.followMode.rawValue)")
+            } else {
+                Text("Follow").font(StudioTheme.captionFont).foregroundStyle(StudioTheme.textMuted)
+                Picker("Playback follow", selection: $store.followMode) {
+                    ForEach(FollowMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+                }
+                .labelsHidden().pickerStyle(.segmented).controlSize(.small)
                 .frame(width: 156)
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 32)
+        .frame(height: 36)
         .background(StudioTheme.bgPanel)
         .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
     }
 
-    // MARK: - Clean Apple Pro Empty Session Canvas
+    private func activate(_ tool: EditTool) {
+        store.activeTool = tool
+        if tool == .spectralBox { store.showSpectralDisplay = true }
+    }
+
+    // MARK: - Empty session
 
     private var emptySessionStage: some View {
-        VStack(spacing: 18) {
-            ZStack {
-                Circle()
-                    .fill(Color.white.opacity(0.035))
-                    .frame(width: 68, height: 68)
-                    .overlay(Circle().strokeBorder(StudioTheme.borderLight, lineWidth: 0.75))
-                Image(systemName: "waveform")
-                    .font(.system(size: 26, weight: .light))
-                    .foregroundStyle(StudioTheme.textSecondary)
+        VStack(spacing: 0) {
+            if store.showingStartPage {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 112, height: 112)
+                    .accessibilityHidden(true)
+                    .padding(.bottom, 9)
             }
-
-            VStack(spacing: 5) {
-                Text("New Multitrack Session")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(StudioTheme.textPrimary)
-                Text("Drop audio files anywhere here, add a track, or press Record to begin.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(StudioTheme.textMuted)
-            }
-
+            Text(isDropTargeted ? "Drop audio to import" : (store.showingStartPage ? "Audacity Studio" : "New multitrack session"))
+                .font(.system(size: store.showingStartPage ? 26 : 19, weight: .semibold))
+                .foregroundStyle(StudioTheme.textPrimary)
+            Text("Drop audio here or press ⇧⌘R to record.")
+                .font(.system(size: 13))
+                .foregroundStyle(StudioTheme.textSecondary)
+                .padding(.top, 7)
             HStack(spacing: 10) {
                 Button { store.importAudioPanel() } label: {
                     Label("Import Audio…", systemImage: "square.and.arrow.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
-                        .background(StudioTheme.auditionBlue, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .frame(minWidth: 125)
                 }
-                .buttonStyle(.plain)
-
-                Button { store.addWaveTrack(channels: 2) } label: {
-                    Label("New Stereo Track", systemImage: "plus")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(StudioTheme.textPrimary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
-                }
-                .buttonStyle(.plain)
+                .buttonStyle(.borderedProminent)
+                .tint(StudioTheme.actionBlue)
+                .help("Import Audio (⇧⌘I)")
 
                 Button { store.openProjectPanel() } label: {
                     Label("Open Project…", systemImage: "folder")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(StudioTheme.textPrimary)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
+                        .frame(minWidth: 125)
                 }
-                .buttonStyle(.plain)
+                .help("Open Project (⌘O)")
             }
+            .controlSize(.large)
+            .padding(.top, 24)
+
+            HStack(spacing: 13) {
+                Button("New Stereo Track") { store.addWaveTrack(channels: 2) }
+                Divider().frame(height: 13)
+                Button("Load Demo Session") { store.createStarterSession() }
+            }
+            .font(StudioTheme.controlFont)
+            .buttonStyle(.link)
+            .padding(.top, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(StudioTheme.bgCanvas)
@@ -545,29 +676,24 @@ struct MultitrackEditorView: View {
         return h
     }
 
-    private func laneYOrigin(at index: Int) -> CGFloat {
-        var y: CGFloat = 0
-        for i in 0..<min(index, store.snapshot.tracks.count) {
-            y += laneHeight(for: store.snapshot.tracks[i]) + 1
-        }
-        return y
+    private struct Lane: Identifiable {
+        let track: TrackModel
+        let top: CGFloat
+        let height: CGFloat
+        let alternate: Bool
+        var id: Int64 { track.id }
+        var bottom: CGFloat { top + height + 1 } // Include the separator.
     }
 
-    private func waveTrackId(atY y: CGFloat) -> Int64? {
-        var curY: CGFloat = 0
-        for tr in store.snapshot.tracks {
-            let h = laneHeight(for: tr) + 1
-            if y >= curY && y < curY + h {
-                return tr.isWave ? tr.id : nil
-            }
-            curY += h
+    /// Compute every origin once. The header, waveform and drop target all
+    /// share the same geometry, including expanded and marker lanes.
+    private var trackLanes: [Lane] {
+        var top: CGFloat = 0
+        return store.snapshot.tracks.enumerated().map { index, track in
+            let lane = Lane(track: track, top: top, height: laneHeight(for: track), alternate: index % 2 == 1)
+            top = lane.bottom
+            return lane
         }
-        return nil
-    }
-
-    private var totalLanesHeight: CGFloat {
-        let sum = store.snapshot.tracks.reduce(CGFloat(0)) { $0 + laneHeight(for: $1) + 1 }
-        return max(340, sum + 68)
     }
 
     private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
@@ -660,79 +786,98 @@ private struct MultitrackSelectionOverlay: View {
     @Bindable var store: StudioStore
     let pps: CGFloat
     let totalHeight: CGFloat
+    let visibleX: ClosedRange<CGFloat>
 
     @State private var dragStartT0: Double? = nil
     @State private var dragStartT1: Double? = nil
+    @State private var edgeGuide: TimelineGuide?
 
     var body: some View {
         let sel = store.snapshot.selection
         let x0 = CGFloat(sel.t0) * pps
         let x1 = CGFloat(sel.t1) * pps
-        let w = max(2, x1 - x0)
+        let left = max(x0, visibleX.lowerBound)
+        let right = min(x1, visibleX.upperBound)
 
         ZStack(alignment: .topLeading) {
-            Rectangle()
-                .fill(StudioTheme.auditionBlue.opacity(0.16))
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(StudioTheme.auditionBlue.opacity(0.88)).frame(width: 1.5)
-                }
-                .overlay(alignment: .trailing) {
-                    Rectangle().fill(StudioTheme.auditionBlue.opacity(0.88)).frame(width: 1.5)
-                }
-                .frame(width: w, height: totalHeight)
-                .offset(x: x0)
-                .allowsHitTesting(false)
+            // A full-width selection at sample zoom can be millions of points
+            // wide. Keep it out of the scroll view's layout and hit testing.
+            if right > left {
+                Rectangle()
+                    .fill(StudioTheme.auditionBlue.opacity(0.16))
+                    .frame(width: max(2, right - left), height: totalHeight)
+                    .offset(x: left)
+                    .allowsHitTesting(false)
+            }
 
             // Left draggable selection edge handle (.global coordinate space = zero oscillation!)
-            Rectangle()
-                .fill(Color.white.opacity(0.001))
-                .frame(width: 9, height: totalHeight)
-                .studioCursor(.resizeLeftRight)
-                .offset(x: x0 - 4.5)
-                .gesture(
-                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                        .onChanged { val in
-                            if dragStartT0 == nil { dragStartT0 = sel.t0; dragStartT1 = sel.t1 }
-                            let baseT0 = dragStartT0 ?? sel.t0
-                            let fixedT1 = dragStartT1 ?? sel.t1
-                            let rawT = max(0, baseT0 + Double(val.translation.width / max(0.01, pps)))
-                            let nextT = store.snapEnabled ? store.snappedTime(rawT) : rawT
-                            let lo = min(nextT, fixedT1)
-                            var hi = max(nextT, fixedT1)
-                            if hi - lo < 0.002 { hi = lo + 0.002 }
-                            store.setSelection(t0: lo, t1: hi, f0: sel.f0, f1: sel.f1)
-                        }
-                        .onEnded { _ in
-                            dragStartT0 = nil
-                            dragStartT1 = nil
-                        }
-                )
+            if visibleX.contains(x0) || dragStartT0 != nil {
+                Rectangle()
+                    .fill(StudioTheme.auditionBlue.opacity(0.88))
+                    .frame(width: 1.5, height: totalHeight)
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .studioCursor(.resizeLeftRight)
+                    .offset(x: x0 - 4.5)
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { val in
+                                if dragStartT0 == nil { dragStartT0 = sel.t0; dragStartT1 = sel.t1 }
+                                let baseT0 = dragStartT0 ?? sel.t0
+                                let fixedT1 = dragStartT1 ?? sel.t1
+                                let rawT = max(0, baseT0 + Double(val.translation.width / max(0.01, pps)))
+                                let bypass = NSEvent.modifierFlags.contains(.option)
+                                let nextT = store.snappedTime(rawT, bypass: bypass)
+                                edgeGuide = TimelineGuide(time: nextT, title: "Selection", value: store.formatTime(nextT),
+                                                          grid: store.snapEnabled && !bypass ? store.snapDivision.label : nil)
+                                let lo = min(nextT, fixedT1)
+                                var hi = max(nextT, fixedT1)
+                                if hi - lo < 0.002 { hi = lo + 0.002 }
+                                store.setSelection(t0: lo, t1: hi, f0: sel.f0, f1: sel.f1)
+                            }
+                            .onEnded { _ in
+                                edgeGuide = nil
+                                dragStartT0 = nil
+                                dragStartT1 = nil
+                            }
+                    )
+            }
 
             // Right draggable selection edge handle
-            Rectangle()
-                .fill(Color.white.opacity(0.001))
-                .frame(width: 9, height: totalHeight)
-                .studioCursor(.resizeLeftRight)
-                .offset(x: x1 - 4.5)
-                .gesture(
-                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                        .onChanged { val in
-                            if dragStartT0 == nil { dragStartT0 = sel.t0; dragStartT1 = sel.t1 }
-                            let fixedT0 = dragStartT0 ?? sel.t0
-                            let baseT1 = dragStartT1 ?? sel.t1
-                            let rawT = max(0, baseT1 + Double(val.translation.width / max(0.01, pps)))
-                            let nextT = store.snapEnabled ? store.snappedTime(rawT) : rawT
-                            let lo = min(fixedT0, nextT)
-                            var hi = max(fixedT0, nextT)
-                            if hi - lo < 0.002 { hi = lo + 0.002 }
-                            store.setSelection(t0: lo, t1: hi, f0: sel.f0, f1: sel.f1)
-                        }
-                        .onEnded { _ in
-                            dragStartT0 = nil
-                            dragStartT1 = nil
-                        }
-                )
+            if visibleX.contains(x1) || dragStartT0 != nil {
+                Rectangle()
+                    .fill(StudioTheme.auditionBlue.opacity(0.88))
+                    .frame(width: 1.5, height: totalHeight)
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .studioCursor(.resizeLeftRight)
+                    .offset(x: x1 - 4.5)
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { val in
+                                if dragStartT0 == nil { dragStartT0 = sel.t0; dragStartT1 = sel.t1 }
+                                let fixedT0 = dragStartT0 ?? sel.t0
+                                let baseT1 = dragStartT1 ?? sel.t1
+                                let rawT = max(0, baseT1 + Double(val.translation.width / max(0.01, pps)))
+                                let bypass = NSEvent.modifierFlags.contains(.option)
+                                let nextT = store.snappedTime(rawT, bypass: bypass)
+                                edgeGuide = TimelineGuide(time: nextT, title: "Selection", value: store.formatTime(nextT),
+                                                          grid: store.snapEnabled && !bypass ? store.snapDivision.label : nil)
+                                let lo = min(fixedT0, nextT)
+                                var hi = max(fixedT0, nextT)
+                                if hi - lo < 0.002 { hi = lo + 0.002 }
+                                store.setSelection(t0: lo, t1: hi, f0: sel.f0, f1: sel.f1)
+                            }
+                            .onEnded { _ in
+                                edgeGuide = nil
+                                dragStartT0 = nil
+                                dragStartT1 = nil
+                            }
+                    )
+            }
         }
+        .frame(width: 0, height: totalHeight, alignment: .topLeading)
+        .preference(key: TimelineGuideKey.self, value: edgeGuide)
     }
 }
 
@@ -750,6 +895,21 @@ private struct TimeRulerCanvas: View {
                 let (majorSec, minorDivs) = adaptiveMajorTickSeconds(pps: pps, store: store)
                 let visT0 = max(0.0, Double(hScrollOffset / pps))
                 let visT1 = Double((hScrollOffset + size.width) / pps)
+
+                let selection = store.snapshot.selection
+                if selection.hasTimeRange {
+                    let x0 = CGFloat(selection.t0) * pps - hScrollOffset
+                    let x1 = CGFloat(selection.t1) * pps - hScrollOffset
+                    let left = max(0, x0), right = min(size.width, x1)
+                    if right > left {
+                        let band = CGRect(x: left, y: size.height - 3, width: right - left, height: 3)
+                        ctx.fill(Path(band), with: .color(StudioTheme.auditionBlue.opacity(0.72)))
+                        for x in [x0, x1] where x >= 0 && x <= size.width {
+                            let handle = CGRect(x: x - 2, y: size.height - 7, width: 4, height: 7)
+                            ctx.fill(Path(roundedRect: handle, cornerRadius: 1), with: .color(StudioTheme.auditionBlue))
+                        }
+                    }
+                }
 
                 // Draw active loop region from true telemetry loop bounds (NOT stale selection!)
                 if store.telemetry.loopEnabled && store.telemetry.loopEnd > store.telemetry.loopStart + 0.01 {
@@ -778,7 +938,7 @@ private struct TimeRulerCanvas: View {
                         let label = store.formatTime(t)
                         ctx.draw(
                             Text(label)
-                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                .font(StudioTheme.scaleFont)
                                 .foregroundStyle(StudioTheme.textSecondary),
                             at: CGPoint(x: x + 4, y: 6),
                             anchor: .topLeading
@@ -810,12 +970,12 @@ private struct TimeRulerCanvas: View {
                 .onChanged { val in
                     scrollController.isScrubbingRuler = true
                     let sec = max(0, Double((val.location.x + hScrollOffset) / max(0.01, store.pixelsPerSecond)))
-                    let target = store.snapEnabled ? store.snappedTime(sec) : sec
+                    let target = store.snappedTime(sec, bypass: NSEvent.modifierFlags.contains(.option))
                     store.seek(to: target, coalesced: true)
                 }
                 .onEnded { val in
                     let sec = max(0, Double((val.location.x + hScrollOffset) / max(0.01, store.pixelsPerSecond)))
-                    let target = store.snapEnabled ? store.snappedTime(sec) : sec
+                    let target = store.snappedTime(sec, bypass: NSEvent.modifierFlags.contains(.option))
                     store.seek(to: target, coalesced: false)
                     scrollController.isScrubbingRuler = false
                 }
@@ -854,11 +1014,15 @@ private struct TimelineGridBackground: View {
     var body: some View {
         Canvas { ctx, size in
             let safePps = max(0.01, pps)
-            let (majorSec, _) = adaptiveMajorTickSeconds(pps: safePps, store: store)
+            let (rulerStep, _) = adaptiveMajorTickSeconds(pps: safePps, store: store)
+            let gridStep = store.snapStepSeconds
+            let showGrid = store.snapEnabled && gridStep * safePps >= 12
+            let majorSec = showGrid ? gridStep : rulerStep
             let visT0 = max(0.0, Double(hScrollOffset / safePps))
             let visT1 = min(duration, Double((hScrollOffset + size.width) / safePps))
             let firstIdx = max(0, Int(floor(visT0 / majorSec)))
             let lastIdx = Int(ceil(visT1 / majorSec)) + 1
+            guard firstIdx <= lastIdx else { return }
             for tickIdx in firstIdx...lastIdx {
                 let t = Double(tickIdx) * majorSec
                 let x = CGFloat(t) * safePps - hScrollOffset
@@ -866,7 +1030,7 @@ private struct TimelineGridBackground: View {
                     var path = Path()
                     path.move(to: CGPoint(x: x, y: 0))
                     path.addLine(to: CGPoint(x: x, y: size.height))
-                    ctx.stroke(path, with: .color(Color.white.opacity(0.036)), lineWidth: 0.75)
+                    ctx.stroke(path, with: .color(Color.white.opacity(showGrid && tickIdx % 4 != 0 ? 0.045 : 0.09)), lineWidth: 0.75)
                 }
             }
         }
@@ -909,7 +1073,7 @@ private struct TrackHeaderView: View {
                                 isEditingName = false
                             })
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(StudioTheme.titleFont)
                             .focused($isNameFieldFocused)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
@@ -928,7 +1092,7 @@ private struct TrackHeaderView: View {
                             }
                         } else {
                             Text(track.name)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(StudioTheme.titleFont)
                                 .foregroundStyle(isSelected ? .white : StudioTheme.textPrimary)
                                 .lineLimit(1)
                                 .onTapGesture(count: 2) {
@@ -940,7 +1104,7 @@ private struct TrackHeaderView: View {
                         Spacer(minLength: 2)
 
                         Text((track.channels ?? 2) == 1 ? "M" : "ST")
-                            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                            .font(StudioTheme.scaleFont.weight(.semibold))
                             .foregroundStyle(StudioTheme.textMuted)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 1)
@@ -950,11 +1114,10 @@ private struct TrackHeaderView: View {
                         Button {
                             store.selectOnlyWaveTrack(track.id)
                             store.rackTargetMaster = false
-                            store.activeSidebarTab = .effects
-                            store.showSidebar = true
+                            store.revealSidebar(.effects)
                         } label: {
                             Text(fxCount > 0 ? "FX \(fxCount)" : "FX")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                .font(StudioTheme.scaleFont.weight(.semibold))
                                 .foregroundStyle(fxCount > 0 ? .white : StudioTheme.textSecondary)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -1026,7 +1189,8 @@ private struct TrackHeaderView: View {
                             defaultValue: 0,
                             accent: accent,
                             valueFormatter: { String(format: "%+.1f dB", $0) },
-                            compact: true
+                            compact: true,
+                            adjustmentName: "\(track.name) gain", step: 0.5
                         )
 
                         StudioRotaryKnob(
@@ -1038,7 +1202,8 @@ private struct TrackHeaderView: View {
                             defaultValue: 0.0,
                             accent: accent,
                             size: 25,
-                            label: panLabel(track.pan ?? 0)
+                            label: panLabel(track.pan ?? 0),
+                            adjustmentName: "\(track.name) pan"
                         )
 
                         TrackHeaderMiniMeter(telemetry: store.telemetry, trackId: track.id)
@@ -1052,7 +1217,7 @@ private struct TrackHeaderView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(StudioTheme.soloYellow)
                     Text(track.name)
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(StudioTheme.titleFont)
                         .foregroundStyle(StudioTheme.textPrimary)
                     Spacer()
                     ProIconButton(systemName: "plus", size: 22, iconSize: 10.5, helpText: "Add Marker at Playhead (M)") {
@@ -1073,6 +1238,10 @@ private struct TrackHeaderView: View {
         }
         .contextMenu {
             if track.isWave {
+                Button("Inspect Track") {
+                    store.selectOnlyWaveTrack(track.id)
+                    store.openInspector()
+                }
                 Button("Open in Waveform & Spectral Editor") {
                     store.selectOnlyWaveTrack(track.id)
                     store.switchEditorMode(.waveform)
@@ -1087,7 +1256,7 @@ private struct TrackHeaderView: View {
                 Button("Join All Clips on Track") { store.joinClips(trackId: track.id, entireTrack: true) }
                 Menu("Track Color") {
                     ForEach(0..<StudioTheme.trackColors.count, id: \.self) { ci in
-                        Button("Color \(ci + 1)") { store.setTrackColor(track.id, colorIndex: ci) }
+                        Button(StudioTheme.trackColorNames[ci]) { store.setTrackColor(track.id, colorIndex: ci) }
                     }
                 }
                 Divider()
@@ -1102,10 +1271,11 @@ private struct TrackHeaderView: View {
     }
 
     private func studioToggleBtn(_ title: String, active: Bool, activeColor: Color, darkTextOnActive: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let name = title == "M" ? "Mute" : (title == "S" ? "Solo" : "Arm for recording")
+        return Button(action: action) {
             Text(title)
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .frame(width: 21, height: 19)
+                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                .frame(width: 23, height: 20)
                 .foregroundStyle(active ? (darkTextOnActive ? Color.black.opacity(0.88) : .white) : StudioTheme.textSecondary)
                 .background(
                     active ? activeColor : StudioTheme.bgVoid,
@@ -1113,6 +1283,9 @@ private struct TrackHeaderView: View {
                 )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(name) · \(track.name)")
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help("\(name) · \(track.name)")
     }
 
     private func panLabel(_ p: Float) -> String {
@@ -1140,12 +1313,14 @@ private struct TrackMonitorToggleButton: View {
             }
         } label: {
             Text("I")
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .frame(width: 21, height: 19)
+                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                .frame(width: 23, height: 20)
                 .foregroundStyle(active ? .white : StudioTheme.textSecondary)
                 .background(active ? StudioTheme.auditionBlue : StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Input Monitoring")
+        .accessibilityAddTraits(active ? .isSelected : [])
         .help("Input Monitoring")
     }
 }
@@ -1174,7 +1349,6 @@ private struct TrackHeaderMiniMeter: View {
 private struct WaveTrackLaneView: View {
     @Bindable var store: StudioStore
     let track: TrackModel
-    let allTracks: [TrackModel]
     let laneYOrigin: CGFloat
     let isAlternate: Bool
     let isAudiblyMuted: Bool
@@ -1216,6 +1390,7 @@ private struct WaveTrackLaneView: View {
                 .onContinuousHover { phase in
                     switch phase {
                     case .active(let loc):
+                        guard store.activeTool == .razor || store.activeTool == .razorAll else { return }
                         hoverTimeSec = max(0, Double(loc.x / max(0.01, store.pixelsPerSecond)))
                     case .ended:
                         hoverTimeSec = nil
@@ -1225,7 +1400,7 @@ private struct WaveTrackLaneView: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { val in
                             let rawT = max(0, Double(val.location.x / max(0.01, store.pixelsPerSecond)))
-                            let t = store.snapEnabled ? store.snappedTime(rawT) : rawT
+                            let t = store.snappedTime(rawT, bypass: NSEvent.modifierFlags.contains(.option))
                             store.selectOnlyWaveTrack(track.id)
                             if store.activeTool == .timeSelect || store.activeTool == .move {
                                 if selectionDragOrigin == nil {
@@ -1241,11 +1416,11 @@ private struct WaveTrackLaneView: View {
                         }
                         .onEnded { val in
                             let rawT = max(0, Double(val.location.x / max(0.01, store.pixelsPerSecond)))
-                            let t = store.snapEnabled ? store.snappedTime(rawT) : rawT
+                            let t = store.snappedTime(rawT, bypass: NSEvent.modifierFlags.contains(.option))
                             if store.activeTool == .razor {
-                                store.razorSplit(trackId: track.id, at: store.snappedTime(rawT))
+                                store.razorSplit(trackId: track.id, at: t)
                             } else if store.activeTool == .razorAll {
-                                store.razorSplitAll(at: store.snappedTime(rawT))
+                                store.razorSplitAll(at: t)
                             } else if abs(val.translation.width) < 6 {
                                 if NSEvent.modifierFlags.contains(.shift) {
                                     let sel = store.snapshot.selection
@@ -1305,7 +1480,13 @@ private struct MultitrackClipView: View {
     @Binding var draggingSourceTrackId: Int64?
     let resolveTrackAtY: (CGFloat) -> Int64?
 
-    @State private var dragOffsetPx: CGFloat = 0
+    @State private var hoveringHeader = false
+    @State private var hoveringClip = false
+    @State private var moveStart: Double?
+    @State private var constrainedMove = false
+    @State private var incompatibleTrack = false
+    @State private var bypassSnap = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOffsetY: CGFloat = 0
     @State private var trimLeftDeltaPx: CGFloat = 0
     @State private var trimRightDeltaPx: CGFloat = 0
@@ -1320,34 +1501,67 @@ private struct MultitrackClipView: View {
     private var showSpectral: Bool { store.showSpectralDisplay || store.expandedSpectralTracks.contains(track.id) }
     private var showAutomation: Bool { store.activeTool == .envelope || store.expandedAutomationTracks.contains(track.id) }
 
-    // Effective preview world time bounds (accurate trim without waveform stretching!)
+    // Resting clips retain sample-accurate bounds, even below 20 milliseconds.
     private var previewStartSec: Double {
+        guard trimLeftDeltaPx != 0 else { return clip.start }
         let dt = Double(trimLeftDeltaPx / max(0.01, store.pixelsPerSecond))
-        return max(clip.seqStart, min(clip.end - 0.02, clip.start + dt))
+        let requested = store.snappedTime(clip.start + dt, bypass: bypassSnap)
+        return max(track.trimBounds(for: clip).lowerBound, min(clip.end - 1 / trackSampleRate, requested))
     }
 
     private var previewEndSec: Double {
+        guard trimRightDeltaPx != 0 else { return clip.end }
         let dt = Double(trimRightDeltaPx / max(0.01, store.pixelsPerSecond))
         if store.activeTool == .stretch {
-            return max(clip.start + 0.05, clip.end + dt)
+            return track.stretchEnd(for: clip, delta: dt)
         }
-        return max(previewStartSec + 0.02, min(clip.seqEnd, clip.end + dt))
+        let requested = store.snappedTime(clip.end + dt, bypass: bypassSnap)
+        return max(clip.start + 1 / trackSampleRate, min(track.trimBounds(for: clip).upperBound, requested))
     }
 
     private var previewDurationSec: Double {
-        max(0.01, previewEndSec - previewStartSec)
+        max(0, previewEndSec - previewStartSec)
     }
 
     private var clipWidth: CGFloat {
         max(6, CGFloat(previewDurationSec) * store.pixelsPerSecond)
     }
 
+    private var editGuide: TimelineGuide? {
+        var time: Double
+        var action: String
+        if let moveStart {
+            if incompatibleTrack {
+                let message = track.channels == 1 ? "Use a mono track" : "Use a stereo track"
+                return TimelineGuide(time: moveStart, title: message, value: "", blocked: true)
+            }
+            time = moveStart
+            action = constrainedMove ? "Clip edge" : "Move"
+        } else if trimLeftDeltaPx != 0 {
+            time = previewStartSec
+            action = "Trim in"
+        } else if trimRightDeltaPx != 0 {
+            time = previewEndSec
+            action = store.activeTool == .stretch ? "Stretch" : "Trim out"
+        } else if fadeInPreviewSec > 0 || fadeOutPreviewSec > 0 {
+            let fadeIn = fadeInPreviewSec > 0
+            let duration = fadeIn ? fadeInPreviewSec : fadeOutPreviewSec
+            return TimelineGuide(time: fadeIn ? clip.start + duration : clip.end - duration,
+                                 title: fadeIn ? "Fade in" : "Fade out",
+                                 value: store.formatTime(duration, duration: true))
+        } else { return nil }
+        let grid = store.snapEnabled && !bypassSnap && store.activeTool != .stretch &&
+            abs(time - store.snappedTime(time)) <= 0.5 / trackSampleRate
+        return TimelineGuide(time: time, title: action, value: store.formatTime(time),
+                             grid: grid ? store.snapDivision.label : nil)
+    }
+
     private var clipX: CGFloat {
-        max(0, CGFloat(previewStartSec) * store.pixelsPerSecond + dragOffsetPx)
+        max(0, CGFloat(moveStart ?? previewStartSec) * store.pixelsPerSecond)
     }
 
     private var trackSampleRate: Double {
-        max(8000.0, track.sampleRate ?? store.snapshot.sampleRate)
+        max(1, track.sampleRate ?? store.snapshot.sampleRate)
     }
 
     private func freqForInlineSpecY(_ y: CGFloat, specH: CGFloat) -> Double {
@@ -1425,7 +1639,7 @@ private struct MultitrackClipView: View {
                     .frame(width: 5.5, height: 5.5)
 
                 Text(clip.name.isEmpty ? track.name : clip.name)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(StudioTheme.captionFont)
                     .foregroundStyle(.white.opacity(isAudiblyMuted ? 0.52 : 0.94))
                     .lineLimit(1)
 
@@ -1442,7 +1656,7 @@ private struct MultitrackClipView: View {
 
                 if abs(clip.stretchRatio - 1.0) > 0.01 {
                     Text(String(format: "%.0f%%", clip.stretchRatio * 100))
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(StudioTheme.scaleFont.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.85))
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
@@ -1450,7 +1664,7 @@ private struct MultitrackClipView: View {
                 }
                 if clip.centShift != 0 {
                     Text(String(format: "%+.1fst", Double(clip.centShift) / 100.0))
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                        .font(StudioTheme.scaleFont.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.85))
                 }
             }
@@ -1460,13 +1674,25 @@ private struct MultitrackClipView: View {
             .background {
                 ZStack {
                     StudioTheme.bgElevated
-                    accent.opacity(isSelected ? 0.36 : 0.22)
+                    accent.opacity(isSelected ? 0.40 : (hoveringHeader ? 0.34 : 0.22))
                 }
             }
             .overlay(alignment: .bottom) {
                 Rectangle().fill(Color.black.opacity(0.38)).frame(height: 1)
             }
-            .studioCursor(store.activeTool == .move || store.activeTool == .slip ? .openHand : .arrow)
+            .contentShape(Rectangle())
+            .onHover { hoveringHeader = $0 }
+            .help("Select clip · Drag to move · Option-drag to bypass the grid")
+            .studioCursor(moveStart != nil ? .closedHand : (store.activeTool == .move || store.activeTool == .slip ? .openHand : .arrow))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(clip.name.isEmpty ? track.name : clip.name)
+            .accessibilityValue("Start \(store.formatTime(clip.start)), duration \(store.formatTime(clip.duration, duration: true))")
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction {
+                store.selectOnlyWaveTrack(track.id)
+                store.selectedClipId = clip.id
+                store.openInspector()
+            }
             .onTapGesture {
                 store.selectOnlyWaveTrack(track.id)
                 store.selectedClipId = clip.id
@@ -1475,35 +1701,51 @@ private struct MultitrackClipView: View {
                 DragGesture(minimumDistance: 2, coordinateSpace: .global)
                     .onChanged { val in
                         guard store.activeTool == .move || store.activeTool == .slip else { return }
-                        store.selectOnlyWaveTrack(track.id)
-                        store.selectedClipId = clip.id
+                        if !isSelected {
+                            store.selectOnlyWaveTrack(track.id)
+                            store.selectedClipId = clip.id
+                        }
                         if store.activeTool == .slip {
                             let rawDt = Double(val.translation.width / pps)
                             slipPreviewSec = max(-clip.trimRight, min(clip.trimLeft, rawDt))
-                            dragOffsetPx = 0
+                            moveStart = nil
                             dragOffsetY = 0
                         } else {
                             draggingSourceTrackId = track.id
-                            dragOffsetPx = val.translation.width
+                            bypassSnap = NSEvent.modifierFlags.contains(.option)
                             dragOffsetY = val.translation.height
                             let probeY = laneYOrigin + laneHeight * 0.5 + val.translation.height
                             let hoveredTrack = resolveTrackAtY(probeY)
                             dragTargetTrackId = (hoveredTrack != track.id) ? hoveredTrack : nil
+                            let destination = dragTargetTrackId.flatMap { id in
+                                store.snapshot.tracks.first { $0.id == id }
+                            } ?? track
+                            let requested = store.snappedTime(clip.start + Double(val.translation.width / pps), bypass: bypassSnap)
+                            incompatibleTrack = destination.channels != track.channels
+                            let resolved = incompatibleTrack ? requested :
+                                destination.previewStart(for: clip, requested: requested, sameTrack: destination.id == track.id)
+                            moveStart = resolved
+                            constrainedMove = abs(requested - resolved) > 0.5 / trackSampleRate
                         }
                     }
                     .onEnded { val in
-                        guard store.activeTool == .move || store.activeTool == .slip else { return }
                         let dt = Double(val.translation.width / pps)
                         let destTrack = dragTargetTrackId
-                        dragOffsetPx = 0
+                        let landing = moveStart
+                        moveStart = nil
                         dragOffsetY = 0
                         slipPreviewSec = 0
                         dragTargetTrackId = nil
                         draggingSourceTrackId = nil
+                        if incompatibleTrack {
+                            incompatibleTrack = false
+                            return
+                        }
+                        guard store.activeTool == .move || store.activeTool == .slip else { return }
                         if store.activeTool == .slip {
                             store.slipClip(trackId: track.id, clipId: clip.id, deltaSeconds: dt)
                         } else {
-                            let nextStart = store.snappedTime(clip.start + dt)
+                            let nextStart = landing ?? store.snappedTime(clip.start + dt, bypass: bypassSnap)
                             store.moveClip(trackId: track.id, clipId: clip.id, newStart: nextStart, destTrackId: destTrack)
                         }
                     }
@@ -1587,11 +1829,13 @@ private struct MultitrackClipView: View {
                             .studioCursor(.resizeLeftRight)
                             .gesture(
                                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                                    .onChanged { val in trimLeftDeltaPx = val.translation.width }
+                                    .onChanged { val in
+                                        bypassSnap = NSEvent.modifierFlags.contains(.option)
+                                        trimLeftDeltaPx = val.translation.width
+                                    }
                                     .onEnded { val in
-                                        let dt = Double(val.translation.width / pps)
+                                        let target = previewStartSec
                                         trimLeftDeltaPx = 0
-                                        let target = store.snapEnabled ? store.snappedTime(clip.start + dt) : (clip.start + dt)
                                         store.trimClipLeft(trackId: track.id, clipId: clip.id, newStart: target)
                                     }
                             )
@@ -1602,16 +1846,18 @@ private struct MultitrackClipView: View {
                             .studioCursor(.resizeLeftRight)
                             .gesture(
                                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                                    .onChanged { val in trimRightDeltaPx = val.translation.width }
+                                    .onChanged { val in
+                                        bypassSnap = NSEvent.modifierFlags.contains(.option)
+                                        trimRightDeltaPx = val.translation.width
+                                    }
                                     .onEnded { val in
-                                        let dt = Double(val.translation.width / pps)
+                                        let target = previewEndSec
                                         trimRightDeltaPx = 0
                                         if store.activeTool == .stretch {
-                                            let newDur = max(0.1, clip.duration + dt)
-                                            let ratio = clip.stretchRatio * (newDur / max(0.05, clip.duration))
+                                            let newDur = target - clip.start
+                                            let ratio = clip.stretchRatio * (newDur / max(1 / trackSampleRate, clip.duration))
                                             store.setClipStretch(trackId: track.id, clipId: clip.id, ratio: ratio)
                                         } else {
-                                            let target = store.snapEnabled ? store.snappedTime(clip.end + dt) : (clip.end + dt)
                                             store.trimClipRight(trackId: track.id, clipId: clip.id, newEnd: target)
                                         }
                                     }
@@ -1621,6 +1867,7 @@ private struct MultitrackClipView: View {
 
                 // Fade-In & Fade-Out Diamonds (hidden on short clips < 56px or Razor/Envelope/Spectral tools!)
                 if showFadeHandles {
+                    let visible = hoveringClip || isSelected || fadeInPreviewSec > 0 || fadeOutPreviewSec > 0
                     HStack {
                         fadeHandle(isFadeIn: true)
                         Spacer()
@@ -1628,6 +1875,8 @@ private struct MultitrackClipView: View {
                     }
                     .padding(.top, 2)
                     .padding(.horizontal, 9)
+                    .opacity(visible ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: visible)
                 }
 
                 // Automation Envelope Overlay (positioned ABOVE handles when interactive, sized strictly to waveform area!)
@@ -1649,6 +1898,7 @@ private struct MultitrackClipView: View {
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let loc):
+                    guard store.activeTool == .razor || store.activeTool == .razorAll else { return }
                     hoverTimeSec = max(0, min(clip.end, clip.start + Double(loc.x / pps)))
                 case .ended:
                     hoverTimeSec = nil
@@ -1658,15 +1908,17 @@ private struct MultitrackClipView: View {
             .gesture(
                 DragGesture(minimumDistance: 3)
                     .onChanged { val in
-                        store.selectOnlyWaveTrack(track.id)
-                        store.selectedClipId = clip.id
+                        if !isSelected {
+                            store.selectOnlyWaveTrack(track.id)
+                            store.selectedClipId = clip.id
+                        }
                         if store.activeTool == .timeSelect || store.activeTool == .move {
                             let rawStart = min(clip.end, clip.start + Double(val.startLocation.x / pps))
                             let rawCur = min(clip.end, clip.start + Double(val.location.x / pps))
-                            let tStart = store.snapEnabled ? store.snappedTime(rawStart) : rawStart
-                            let tCur = store.snapEnabled ? store.snappedTime(rawCur) : rawCur
-                            if clipSelectOriginSec == nil { clipSelectOriginSec = tStart }
-                            store.setSelection(t0: clipSelectOriginSec ?? tStart, t1: tCur)
+                            let bypass = NSEvent.modifierFlags.contains(.option)
+                            let start = clipSelectOriginSec ?? store.snappedTime(rawStart, bypass: bypass)
+                            if clipSelectOriginSec == nil { clipSelectOriginSec = start }
+                            store.setSelection(t0: start, t1: store.snappedTime(rawCur, bypass: bypass))
                         } else if store.activeTool == .slip {
                             let rawDt = Double(val.translation.width / pps)
                             slipPreviewSec = max(-clip.trimRight, min(clip.trimLeft, rawDt))
@@ -1703,11 +1955,11 @@ private struct MultitrackClipView: View {
                     return
                 }
                 let rawClickTime = max(clip.start, min(clip.end, clip.start + Double(loc.x / pps)))
-                let clickTime = store.snapEnabled ? store.snappedTime(rawClickTime) : rawClickTime
+                let clickTime = store.snappedTime(rawClickTime, bypass: NSEvent.modifierFlags.contains(.option))
                 if store.activeTool == .razor {
-                    store.razorSplit(trackId: track.id, at: store.snappedTime(rawClickTime))
+                    store.razorSplit(trackId: track.id, at: clickTime)
                 } else if store.activeTool == .razorAll {
-                    store.razorSplitAll(at: store.snappedTime(rawClickTime))
+                    store.razorSplitAll(at: clickTime)
                 } else if store.activeTool == .envelope {
                     let normY = 1.0 - max(0, min(1, Double(loc.y / max(1, wfTotalH))))
                     store.setEnvelopePoint(trackId: track.id, clipId: clip.id, time: rawClickTime, gain: normY * 2.0)
@@ -1731,11 +1983,19 @@ private struct MultitrackClipView: View {
                     isSelected ? Color.white.opacity(0.85) : accent.opacity(0.45),
                     lineWidth: isSelected ? 1.25 : 0.75
                 )
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.11), value: isSelected)
         )
-        .opacity(isAudiblyMuted ? 0.42 : 1.0)
+        .onHover { hoveringClip = $0 }
+        .opacity(incompatibleTrack ? 0.32 : (isAudiblyMuted ? 0.42 : 1.0))
+        .preference(key: TimelineGuideKey.self, value: editGuide)
         .offset(x: clipX, y: 3 + (abs(dragOffsetY) > 12 ? dragOffsetY : 0))
-        .zIndex(dragOffsetPx != 0 || dragOffsetY != 0 ? 10 : 0)
+        .zIndex(moveStart != nil ? 10 : 0)
         .contextMenu {
+            Button("Inspect Clip") {
+                store.selectOnlyWaveTrack(track.id)
+                store.selectedClipId = clip.id
+                store.openInspector()
+            }
             Button("Edit in Waveform & Spectral View") {
                 store.selectOnlyWaveTrack(track.id)
                 store.selectedClipId = clip.id
@@ -1868,11 +2128,20 @@ private struct EnvelopeOverlayView: View {
             if interactive {
                 ForEach(points) { pt in
                     let pos = pointPos(pt)
+                    // Fade curves can have dozens of points within a few pixels.
+                    // Preserve every hit target while keeping the curve readable.
+                    let stride = width / max(0.000001, clip.duration)
+                    let index = pt.index
+                    let dense = (index > 0 && index < clip.envelope.count &&
+                        (pt.t - clip.envelope[index - 1].t) * stride < 10) ||
+                        (index + 1 < clip.envelope.count && index >= 0 &&
+                        (clip.envelope[index + 1].t - pt.t) * stride < 10)
+                    let diameter: CGFloat = dense && draggingIndex != index ? 4 : 9
                     ZStack {
                         Circle()
                             .fill(StudioTheme.soloYellow)
-                            .frame(width: 9, height: 9)
-                            .overlay(Circle().stroke(Color.black.opacity(0.85), lineWidth: 1))
+                            .frame(width: diameter, height: diameter)
+                            .overlay(Circle().stroke(Color.black.opacity(0.85), lineWidth: dense ? 0.5 : 1))
                     }
                     .frame(width: 18, height: 18)
                     .contentShape(Circle())
@@ -1943,7 +2212,7 @@ private struct LabelTrackLaneView: View {
                         .font(.system(size: 9))
                         .foregroundStyle(StudioTheme.soloYellow)
                     Text(lbl.title)
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(StudioTheme.captionFont)
                         .foregroundStyle(.white.opacity(0.92))
                         .lineLimit(1)
                 }

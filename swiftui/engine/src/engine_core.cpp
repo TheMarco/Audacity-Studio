@@ -1519,6 +1519,61 @@ bool au_import_file(const char* path, int64_t target_track_id, double insert_tim
     } AU_CATCH_ALL_RET(false)
 }
 
+bool au_import_stems(const char* const* paths, const char* const* names, int count, double insert_time) {
+    auto& st = EngineState::get();
+    std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+    if (!st.project || !paths || !names) return false;
+    if (count < 1 || count > 24 || !std::isfinite(insert_time) || insert_time < 0) {
+        st.setError("Invalid stems import: need 1-24 files with names and a non-negative insert time");
+        return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (!paths[i] || !paths[i][0] || !names[i] || !names[i][0]) {
+            st.setError("Invalid stems import: every file needs a path and a name");
+            return false;
+        }
+    }
+
+    try {
+        // Decode every file before attaching any track so a failure
+        // leaves the project unchanged (no half-import).
+        std::vector<std::pair<std::shared_ptr<WaveTrack>, std::string>> decoded;
+        decoded.reserve(static_cast<size_t>(count));
+        auto& factory = WaveTrackFactory::Get(*st.project);
+        for (int i = 0; i < count; ++i) {
+            TrackHolders holders;
+            TranslatableString errMsg;
+            Tags tags;
+            HeadlessImportProgress progress;
+            std::optional<LibFileFormats::AcidizerTags> acidTags;
+            bool ok = Importer::Get().Import(*st.project, utf8ToWx(paths[i]), &progress,
+                                            &factory, holders, &tags, acidTags, errMsg);
+            auto wt = (ok && holders.size() == 1)
+                ? std::dynamic_pointer_cast<WaveTrack>(*holders.begin()) : nullptr;
+            if (!wt || (wt->NChannels() != 1 && wt->NChannels() != 2)) {
+                std::string reason = errMsg.isEmpty() ? "file did not yield exactly one mono/stereo wave track"
+                                                      : errMsg.translated().toStdString();
+                st.setError("Stem " + std::to_string(i + 1) + " (" + paths[i] + "): " + reason);
+                return false;
+            }
+            decoded.emplace_back(wt, names[i]);
+        }
+
+        auto& trackList = TrackList::Get(*st.project);
+        for (auto& [wt, name] : decoded) {
+            wxString wxName = utf8ToWx(name);
+            wt->SetName(wxName);
+            wt->MoveTo(insert_time);
+            for (auto clip : wt->Intervals()) {
+                if (clip) clip->SetName(wxName);
+            }
+            trackList.Add(wt);
+        }
+        st.pushUndo("Imported " + std::to_string(count) + (count == 1 ? " stem" : " stems"), "Import Stems");
+        return true;
+    } AU_CATCH_ALL_RET(false)
+}
+
 bool au_import_raw(const char* path, int channels, double sample_rate, int encoding_bits,
                    bool is_float, bool big_endian, int64_t byte_offset) {
     try {

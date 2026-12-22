@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum StudioVersion {
-    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.0.3"
+    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.0.4"
 }
 
 // ============================================================================
@@ -80,8 +80,17 @@ enum StudioTheme {
 
     // Calibrated SF Pro dark-mode typography scale
     static let textPrimary   = Color.white.opacity(0.92)
-    static let textSecondary = Color.white.opacity(0.62)
-    static let textMuted     = Color.white.opacity(0.42)
+    static let textSecondary = Color.white.opacity(0.74)
+    static let textMuted     = Color.white.opacity(0.57)
+    static let controlFont   = Font.system(size: 12, weight: .medium)
+    static let captionFont   = Font.system(size: 11, weight: .medium)
+    static let titleFont     = Font.system(size: 12, weight: .semibold)
+    static let labelFont     = Font.system(size: 11, weight: .semibold)
+    static let detailFont    = Font.system(size: 10, weight: .medium)
+    static let badgeFont     = Font.system(size: 10, weight: .semibold)
+    static let valueFont     = Font.system(size: 11, weight: .medium, design: .monospaced)
+    static let scaleFont     = Font.system(size: 10, weight: .medium, design: .monospaced)
+    static let actionBlue    = Color(red: 0.06, green: 0.41, blue: 0.83)
 
     // Restrained Apple Pro accents (FCP / Logic Pro / Lightroom — zero neon glare)
     static let auditionCyan  = Color(red: 0.325, green: 0.620, blue: 0.612) // #539E9C calm studio waveform teal
@@ -95,6 +104,7 @@ enum StudioTheme {
     static let meterRed      = Color(red: 0.965, green: 0.255, blue: 0.240) // Calibrated IEC Red (> -3 dB)
 
     // Refined muted-jewel track palette (Logic Pro / Final Cut Pro roles)
+    static let trackColorNames = ["Teal", "Sapphire", "Ochre", "Amethyst", "Rose", "Sage", "Orchid", "Cyan", "Terracotta", "Cobalt"]
     static let trackColors: [Color] = [
         Color(red: 0.325, green: 0.620, blue: 0.612), // 0: Studio Teal (#539E9C)
         Color(red: 0.285, green: 0.545, blue: 0.845), // 1: Pro Sapphire
@@ -154,7 +164,7 @@ enum CalibratedMeterScale {
     ]
 }
 
-enum FollowMode: String, CaseIterable, Identifiable {
+enum FollowMode: String, CaseIterable, Identifiable, Codable {
     case off    = "Off"
     case page   = "Page"
     case smooth = "Smooth"
@@ -169,11 +179,13 @@ struct ProIconButton: View {
     let systemName: String
     var isActive: Bool = false
     var activeColor: Color = StudioTheme.auditionBlue
+    var inactiveColor: Color? = nil
     var size: CGFloat = 26
     var iconSize: CGFloat = 12
     var helpText: String = ""
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovering = false
 
     var body: some View {
@@ -181,7 +193,7 @@ struct ProIconButton: View {
             Image(systemName: systemName)
                 .font(.system(size: iconSize, weight: .medium))
                 .frame(width: size, height: size - 2)
-                .foregroundStyle(isActive ? .white : (isHovering ? StudioTheme.textPrimary : StudioTheme.textSecondary))
+                .foregroundStyle(isActive ? .white : (inactiveColor ?? (isHovering ? StudioTheme.textPrimary : StudioTheme.textSecondary)))
                 .background {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(
@@ -198,10 +210,13 @@ struct ProIconButton: View {
                 }
         }
         .buttonStyle(.plain)
+        .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .help(helpText)
-        .animation(.spring(response: 0.2, dampingFraction: 0.85), value: isActive)
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .accessibilityLabel(helpText.isEmpty ? systemName : helpText)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: isActive)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: isHovering)
     }
 }
 
@@ -215,6 +230,8 @@ struct LightroomSlider: View {
     var accent: Color = StudioTheme.auditionBlue
     var valueFormatter: (Double) -> String = { String(format: "%.1f", $0) }
     var compact: Bool = false
+    var adjustmentName: String? = nil
+    var step: Double? = nil
     var onEditingEnd: (() -> Void)? = nil
 
     @State private var isHovering = false
@@ -238,12 +255,12 @@ struct LightroomSlider: View {
             if !title.isEmpty {
                 HStack(spacing: 4) {
                     Text(title)
-                        .font(.system(size: compact ? 9.5 : 11, weight: .medium))
+                        .font(compact ? StudioTheme.captionFont : StudioTheme.controlFont)
                         .foregroundStyle(StudioTheme.textSecondary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text(valueFormatter(value))
-                        .font(.system(size: compact ? 9.5 : 10.5, weight: .medium, design: .monospaced))
+                        .font(compact ? StudioTheme.scaleFont : StudioTheme.valueFont)
                         .monospacedDigit()
                         .foregroundStyle(isHovering ? StudioTheme.textPrimary : StudioTheme.textSecondary)
                 }
@@ -314,9 +331,16 @@ struct LightroomSlider: View {
                         }
                 )
             }
-            .frame(height: compact ? 13 : 16)
+            .frame(height: compact ? 14 : 16)
         }
         .onHover { isHovering = $0 }
+        .modifier(StudioAdjustment(
+            name: adjustmentName ?? title, display: valueFormatter(value), value: value, range: range,
+            step: step ?? (range.upperBound - range.lowerBound) / 100, reset: defaultValue
+        ) { newValue in
+            value = newValue
+            onEditingEnd?()
+        })
     }
 }
 
@@ -324,10 +348,17 @@ struct LightroomSlider: View {
 // Workspace & Editor Modes (Adobe Audition Mental Model)
 // ============================================================================
 
-enum EditorMode: String, CaseIterable, Identifiable {
+enum EditorMode: String, CaseIterable, Identifiable, Codable {
     case multitrack = "Multitrack"
     case waveform   = "Waveform"
     var id: String { rawValue }
+}
+
+enum SnapDivision: Int, CaseIterable, Codable {
+    case half = 2, quarter = 4, eighth = 8, sixteenth = 16, thirtySecond = 32
+
+    var label: String { "1/\(rawValue)" }
+    var quarterNotes: Double { 4.0 / Double(rawValue) }
 }
 
 enum EditTool: String, CaseIterable, Identifiable {
@@ -369,7 +400,7 @@ enum EditTool: String, CaseIterable, Identifiable {
     }
 }
 
-enum SidebarTab: String, CaseIterable, Identifiable {
+enum SidebarTab: String, CaseIterable, Identifiable, Codable {
     case files      = "Media"
     case effects    = "FX Rack"
     case markers    = "Markers"
@@ -388,13 +419,13 @@ enum SidebarTab: String, CaseIterable, Identifiable {
     }
 }
 
-enum BottomDockTab: String, CaseIterable, Identifiable {
+enum BottomDockTab: String, CaseIterable, Identifiable, Codable {
     case mixer    = "Mixer"
     case analysis = "Meters & Scope"
     var id: String { rawValue }
 }
 
-enum WorkspacePreset: String, CaseIterable, Identifiable {
+enum WorkspacePreset: String, CaseIterable, Identifiable, Codable {
     case multitrack = "Multitrack"
     case waveform   = "Spectral Edit"
     case mastering  = "Mastering"
@@ -402,7 +433,7 @@ enum WorkspacePreset: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-enum TimeDisplayFormat: String, CaseIterable, Identifiable {
+enum TimeDisplayFormat: String, CaseIterable, Identifiable, Codable {
     case hmsMs   = "Timecode"
     case bars    = "Bars : Beats"
     case samples = "Samples"
@@ -825,6 +856,7 @@ enum ActiveStudioSheet: Identifiable {
     case metadata
     case macros
     case preferences
+    case workspace(WorkspaceAction)
 
     var id: String {
         switch self {
@@ -840,6 +872,7 @@ enum ActiveStudioSheet: Identifiable {
         case .metadata:      return "metadata"
         case .macros:        return "macros"
         case .preferences:   return "preferences"
+        case .workspace(let action): return "workspace_\(action.rawValue)"
         }
     }
 }
@@ -861,7 +894,8 @@ func formatTimecode(
     tempo: Double = 120.0,
     sampleRate: Double = 48000.0,
     timeSigUpper: Int = 4,
-    timeSigLower: Int = 4
+    timeSigLower: Int = 4,
+    duration: Bool = false
 ) -> String {
     let s = max(0, seconds)
     switch format {
@@ -883,8 +917,10 @@ func formatTimecode(
         let totalTicks = Int64((s * beatsPerSec * 960.0).rounded())
         let tick = Int(totalTicks % 960)
         let totalBeats = Int(totalTicks / 960)
-        let bar = (totalBeats / beatsPerBar) + 1
-        let beat = (totalBeats % beatsPerBar) + 1
+        // Positions count from bar one, beat one. Durations count from zero.
+        let origin = duration ? 0 : 1
+        let bar = (totalBeats / beatsPerBar) + origin
+        let beat = (totalBeats % beatsPerBar) + origin
         return String(format: "%03d:%d:%03d", bar, beat, tick)
     case .samples:
         let smp = Int64((s * sampleRate).rounded())

@@ -82,9 +82,20 @@ final class StudioStore {
     var activeSidebarTab: SidebarTab = .effects
     var activeBottomTab: BottomDockTab = .mixer
     var workspacePreset: WorkspacePreset = .multitrack
+    private(set) var customWorkspace: String?
+    var workspaceName: String { customWorkspace ?? workspacePreset.rawValue }
+    var showInspector = false
+    var inspectorWidth: CGFloat = 288
+    var soloInspector = false
     var showSidebar: Bool = true
     var showBottomDock: Bool = true
-    var bottomDockHeight: CGFloat = 264.0
+    private var restoreMixerOnReturn = true
+    var sidebarWidth: CGFloat = 290
+    var preferredDockHeight: CGFloat?
+    var isEditorFocused = false
+    private(set) var showingStartPage = false
+    @ObservationIgnored let workspaceDefaults: UserDefaults
+    private(set) var savedWorkspaces: [String: WorkspaceLayout] = [:]
     var showSpectralDisplay: Bool = false
     var spectralSplitRatio: CGFloat = 0.48
     var spectrogramColormap: Int = 0         // 0=Audition Magma, 1=Glacier, 2=Monochrome
@@ -96,13 +107,14 @@ final class StudioStore {
     var lastViewportWidth: CGFloat = 1040.0
     var multitrackScrollOffset: CGFloat = 0.0
     var scrollRequestToken: Int = 0
+    var revealTrackToken = 0
     var requestedScrollX: CGFloat = 0.0
     var canvasWindowRect: CGRect = .zero
     var selectionAnchor: Double? = nil
     var followMode: FollowMode = .page
     var trackHeight: CGFloat = 112.0
     var snapEnabled: Bool = true
-    var snapDivisionBeats: Double = 0.5      // 1/8th note default
+    var snapDivision: SnapDivision = .eighth
     var timeFormat: TimeDisplayFormat = .hmsMs
     var loopEnabled: Bool = false
     var recordOverdub: Bool = true
@@ -116,9 +128,13 @@ final class StudioStore {
     var waveformViewEndFrac: Double = 1.0
 
     // Selection & Focus
-    var selectedTrackId: Int64? = nil
+    var selectedTrackId: Int64? = nil {
+        didSet { if oldValue != selectedTrackId { selectedRackSlotIndex = nil } }
+    }
     var selectedClipId: Int64? = nil
-    var rackTargetMaster: Bool = false
+    var rackTargetMaster: Bool = false {
+        didSet { if oldValue != rackTargetMaster { selectedRackSlotIndex = nil } }
+    }
     var selectedRackSlotIndex: Int? = nil
     var rackParamsGeneration: Int = 0
     var lastAppliedEffectId: String? = nil
@@ -210,7 +226,8 @@ final class StudioStore {
     @ObservationIgnored private var lastSeekDispatchTime: TimeInterval = 0
     @ObservationIgnored private let decoder = JSONDecoder()
 
-    init() {
+    init(workspaceDefaults: UserDefaults = .standard) {
+        self.workspaceDefaults = workspaceDefaults
         let n = 2048
         fftSetup = vDSP_create_fftsetup(11, FFTRadix(kFFTRadix2))
         fftWindow = (0..<n).map { i in
@@ -238,9 +255,11 @@ final class StudioStore {
 
         isEngineReady = true
         loadUserPreferences()
+        restoreWorkspacePreferences()
         loadProvenanceLedger()
         reloadCatalogs()
         refreshSnapshot()
+        showingStartPage = snapshot.tracks.isEmpty && !hasStartupLayout
         localMCPServer.attach(store: self)
         startPollingTimer()
         statusMessage = "Ready  •  \(effects.count) effects & plugins loaded"
@@ -270,14 +289,15 @@ final class StudioStore {
         return true
     }
 
-    func formatTime(_ seconds: Double) -> String {
+    func formatTime(_ seconds: Double, duration: Bool = false) -> String {
         formatTimecode(
             seconds,
             format: timeFormat,
             tempo: snapshot.tempo,
             sampleRate: snapshot.sampleRate,
             timeSigUpper: snapshot.timeSigUpper,
-            timeSigLower: snapshot.timeSigLower
+            timeSigLower: snapshot.timeSigLower,
+            duration: duration
         )
     }
 
@@ -470,7 +490,7 @@ final class StudioStore {
         }
 
         // Keep ingesting playback samples even when the analysis dock is hidden.
-        let analysisVisible = showBottomDock && activeBottomTab == .analysis
+        let analysisVisible = dockVisible && activeBottomTab == .analysis
         let isAudioActive = (telemetry.playing && !telemetry.paused) || telemetry.monitoring || telemetry.recording
         if isAudioActive || analysisVisible {
             var loudSnap = AULoudnessSnapshot()
@@ -642,6 +662,9 @@ final class StudioStore {
         let current: ProjectSnapshot? = fetchJSON(au_state_snapshot_json())
         if let snap = current {
             snapshot = snap
+            if showingStartPage && (!snap.tracks.isEmpty || !snap.path.isEmpty) {
+                showingStartPage = false
+            }
             let waveTracks = snap.tracks.filter(\.isWave)
             // Opening a project or restoring history can change the engine's
             // edit target. Keep focus within the selected set if it exists.
@@ -762,6 +785,7 @@ final class StudioStore {
     }
 
     func resetWorkspaceUIState() {
+        showingStartPage = false
         clearLoudnessDisplay()
         selectedTrackId = nil
         selectedClipId = nil
@@ -836,61 +860,234 @@ final class StudioStore {
     // MARK: - Mode Switching & Workspace Presets
 
     func switchEditorMode(_ mode: EditorMode) {
+        showingStartPage = false
+        guard mode != editorMode else { return }
         editorMode = mode
         if mode == .waveform {
-            // In Waveform & Spectral mode, collapse Mixer so Waveform + Spectrogram own the stage!
             showSpectralDisplay = true
-            if showBottomDock && activeBottomTab == .mixer {
+            waveformViewStartFrac = 0
+            waveformViewEndFrac = 1
+        }
+        if activeBottomTab == .mixer {
+            if mode == .waveform {
+                restoreMixerOnReturn = showBottomDock
                 showBottomDock = false
+            } else {
+                showBottomDock = showBottomDock || restoreMixerOnReturn
             }
-            waveformViewStartFrac = 0.0
-            waveformViewEndFrac = 1.0
-        } else {
-            showBottomDock = true
-            activeBottomTab = .mixer
         }
     }
 
+    // Focus temporarily masks the panels, so leaving it recovers even a one-panel layout.
+    var sidebarVisible: Bool { showSidebar && !isEditorFocused && !showingStartPage }
+    var dockVisible: Bool { showBottomDock && !isEditorFocused && !showingStartPage }
+
+    var inspectorVisible: Bool { showInspector && !isEditorFocused && !showingStartPage }
+    var panelsHidden: Bool { !sidebarVisible && !dockVisible && !inspectorVisible }
+
+    func openInspector() {
+        showingStartPage = false
+        isEditorFocused = false
+        if activeSidebarTab == .properties { activeSidebarTab = .effects }
+        showInspector = true
+    }
+
+    func toggleInspector() {
+        if inspectorVisible { showInspector = false }
+        else { openInspector() }
+    }
+
+    func toggleEditorFocus() {
+        if showingStartPage || (!showSidebar && !showBottomDock && !showInspector) {
+            showingStartPage = false
+            showSidebar = true
+            showBottomDock = true
+            isEditorFocused = false
+        } else {
+            isEditorFocused.toggle()
+        }
+    }
+
+    func revealSidebar(_ tab: SidebarTab) {
+        if tab == .properties { showInspector = false }
+        showingStartPage = false
+        isEditorFocused = false
+        activeSidebarTab = tab
+        showSidebar = true
+    }
+
+    func toggleSidebar() {
+        showSidebar = !sidebarVisible
+        showingStartPage = false
+        isEditorFocused = false
+    }
+
+    func toggleDock(_ tab: BottomDockTab? = nil) {
+        let target = tab ?? activeBottomTab
+        showBottomDock = !dockVisible || target != activeBottomTab
+        showingStartPage = false
+        activeBottomTab = target
+        isEditorFocused = false
+    }
+
     func applyWorkspace(_ preset: WorkspacePreset) {
+        let layout = savedWorkspaces[preset.rawValue] ?? WorkspaceLayout.standard(preset)
         workspacePreset = preset
-        switch preset {
-        case .multitrack:
-            editorMode = .multitrack
-            showSidebar = true
-            showBottomDock = true
-            activeBottomTab = .mixer
-            showSpectralDisplay = false
-        case .waveform:
-            editorMode = .waveform
-            showSidebar = true
-            activeSidebarTab = .effects
-            showBottomDock = false
-            showSpectralDisplay = true
-        case .mastering:
-            editorMode = .multitrack
-            showSidebar = true
-            activeSidebarTab = .effects
-            rackTargetMaster = true
-            showBottomDock = true
-            activeBottomTab = .analysis
-            showSpectralDisplay = true
-        case .podcast:
-            editorMode = .multitrack
-            showSidebar = true
-            activeSidebarTab = .markers
-            showBottomDock = true
-            activeBottomTab = .mixer
-            showSpectralDisplay = false
+        customWorkspace = nil
+        applyLayout(layout)
+    }
+
+    func applyCustomWorkspace(_ name: String) {
+        guard WorkspacePreset(rawValue: name) == nil, let layout = savedWorkspaces[name] else { return }
+        customWorkspace = name
+        applyLayout(layout)
+    }
+
+    private func applyLayout(_ layout: WorkspaceLayout) {
+        showInspector = layout.inspectorVisible == true && layout.sidebar != .properties
+        inspectorWidth = min(360, max(258, layout.inspectorWidth ?? 288))
+        if let options = layout.viewOptions {
+            followMode = options.follow
+            snapEnabled = options.snap
+            snapDivision = options.division
+            timeFormat = options.timeFormat
+            spectrogramScaleMode = min(2, max(0, options.frequencyScale))
+            spectrogramFftSize = [512, 1024, 2048, 4096].contains(options.fftSize) ? options.fftSize : 1024
+            spectrogramColormap = min(2, max(0, options.colormap))
+            soloInspector = options.soloInspector
+        }
+        showingStartPage = false
+        isEditorFocused = false
+        if layout.editor == .waveform && editorMode != .waveform {
+            waveformViewStartFrac = 0
+            waveformViewEndFrac = 1
+        }
+        editorMode = layout.editor
+        showSidebar = layout.sidebarVisible
+        activeSidebarTab = layout.sidebar
+        restoreMixerOnReturn = true
+        showBottomDock = layout.dockVisible
+        activeBottomTab = layout.dock
+        showSpectralDisplay = layout.spectral
+        rackTargetMaster = layout.master
+        selectedRackSlotIndex = nil
+        sidebarWidth = min(360, max(245, layout.sidebarWidth))
+        preferredDockHeight = layout.dockHeight.map { min(380, max(210, $0)) }
+        trackHeight = min(200, max(96, layout.trackHeight))
+        spectralSplitRatio = min(0.80, max(0.20, layout.spectralSplit))
+    }
+
+    private static let layoutsKey = "studio.workspace.layouts.v1"
+    private static let launchPresetKey = "studio.workspace.launch.v1"
+
+    private var hasStartupLayout: Bool {
+        guard let name = workspaceDefaults.string(forKey: Self.launchPresetKey) else { return false }
+        return savedWorkspaces[name] != nil
+    }
+
+    func restoreWorkspacePreferences() {
+        if let data = workspaceDefaults.data(forKey: Self.layoutsKey),
+           let layouts = try? JSONDecoder().decode([String: WorkspaceLayout].self, from: data) {
+            savedWorkspaces = layouts
+        }
+        if let key = workspaceDefaults.string(forKey: Self.launchPresetKey), savedWorkspaces[key] != nil {
+            if let preset = WorkspacePreset(rawValue: key) { applyWorkspace(preset) }
+            else { applyCustomWorkspace(key) }
+        }
+    }
+
+    var customWorkspaces: [String] {
+        savedWorkspaces.keys.filter { WorkspacePreset(rawValue: $0) == nil }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    var currentLayout: WorkspaceLayout {
+        WorkspaceLayout(
+            editor: editorMode, sidebar: activeSidebarTab, dock: activeBottomTab,
+            sidebarVisible: showSidebar, dockVisible: showBottomDock,
+            spectral: showSpectralDisplay, master: rackTargetMaster,
+            sidebarWidth: sidebarWidth, dockHeight: preferredDockHeight,
+            trackHeight: trackHeight, spectralSplit: spectralSplitRatio,
+            inspectorVisible: showInspector, inspectorWidth: inspectorWidth,
+            viewOptions: .init(follow: followMode, snap: snapEnabled, division: snapDivision,
+                               timeFormat: timeFormat, frequencyScale: spectrogramScaleMode,
+                               fftSize: spectrogramFftSize, colormap: spectrogramColormap,
+                               soloInspector: soloInspector)
+        )
+    }
+
+    func validWorkspaceName(_ proposed: String, renaming: Bool = false) -> String? {
+        let name = proposed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 48, name != customWorkspace else { return nil }
+        let reserved = WorkspacePreset.allCases.map(\.rawValue) + customWorkspaces.filter { !renaming || $0 != customWorkspace }
+        return reserved.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) ? nil : name
+    }
+
+    private func persistLayouts(_ layouts: [String: WorkspaceLayout]) -> Bool {
+        guard let data = try? JSONEncoder().encode(layouts) else { return false }
+        savedWorkspaces = layouts
+        workspaceDefaults.set(data, forKey: Self.layoutsKey)
+        return true
+    }
+
+    func createWorkspace(_ proposed: String) {
+        guard let name = validWorkspaceName(proposed) else { return }
+        var updated = savedWorkspaces
+        updated[name] = currentLayout
+        guard persistLayouts(updated) else { return }
+        customWorkspace = name
+        statusMessage = "Saved workspace “\(name)”"
+    }
+
+    func renameWorkspace(_ proposed: String) {
+        guard let old = customWorkspace, let name = validWorkspaceName(proposed, renaming: true) else { return }
+        var updated = savedWorkspaces
+        guard let layout = updated.removeValue(forKey: old) else { return }
+        updated[name] = layout
+        guard persistLayouts(updated) else { return }
+        if workspaceDefaults.string(forKey: Self.launchPresetKey) == old {
+            workspaceDefaults.set(name, forKey: Self.launchPresetKey)
+        }
+        customWorkspace = name
+    }
+
+    func saveWorkspace(startup: Bool = true) {
+        let name = workspaceName
+        var updated = savedWorkspaces
+        updated[name] = currentLayout
+        guard persistLayouts(updated) else { return }
+        if startup { workspaceDefaults.set(name, forKey: Self.launchPresetKey) }
+        statusMessage = startup ? "Saved \(name) as the startup layout" : "Updated \(name)"
+    }
+
+    func resetWorkspace() {
+        let name = workspaceName
+        var updated = savedWorkspaces
+        updated.removeValue(forKey: name)
+        guard persistLayouts(updated) else { return }
+        if workspaceDefaults.string(forKey: Self.launchPresetKey) == name {
+            workspaceDefaults.removeObject(forKey: Self.launchPresetKey)
+        }
+        if customWorkspace != nil {
+            // Deleting a named arrangement leaves the open editor intact.
+            customWorkspace = nil
+            statusMessage = "Deleted workspace “\(name)”"
+        } else {
+            applyWorkspace(workspacePreset)
+            statusMessage = "Restored \(workspacePreset.rawValue) defaults"
         }
     }
 
     // MARK: - Snap & Selection
 
-    func snappedTime(_ raw: Double) -> Double {
+    var snapStepSeconds: Double {
+        60 / max(20, snapshot.tempo) * snapDivision.quarterNotes
+    }
+
+    func snappedTime(_ raw: Double, bypass: Bool = false) -> Double {
         let clamped = max(0.0, raw)
-        guard snapEnabled else { return clamped }
-        let bpm = max(20.0, snapshot.tempo)
-        let stepSec = (60.0 / bpm) * snapDivisionBeats
+        guard snapEnabled && !bypass else { return clamped }
+        let stepSec = snapStepSeconds
         guard stepSec > 1e-4 else { return clamped }
         return (clamped / stepSec).rounded() * stepSec
     }
@@ -916,8 +1113,8 @@ final class StudioStore {
             }
         }
         selectedTrackId = id
-        if let clips = target.clips, !clips.contains(where: { $0.id == selectedClipId }) {
-            selectedClipId = clips.first?.id
+        if target.clips?.contains(where: { $0.id == selectedClipId }) != true {
+            selectedClipId = target.clips?.first?.id
         }
     }
 
@@ -1077,14 +1274,13 @@ final class StudioStore {
             return
         }
         if editorMode == .waveform {
-            let dur = max(0.1, activeTrackDuration)
+            let dur = activeTrackDuration
             let pad = sel.duration * 0.08
-            let s = max(0.0, (sel.t0 - pad) / dur)
-            let e = min(1.0, (sel.t1 + pad) / dur)
-            waveformViewStartFrac = s
-            waveformViewEndFrac = max(s + 0.001, e)
+            let start = min(1 - 0.0005, max(0, (sel.t0 - pad) / dur))
+            waveformViewStartFrac = start
+            waveformViewEndFrac = min(1, max(start + 0.0005, (sel.t1 + pad) / dur))
         } else {
-            let targetW = max(300.0, lastViewportWidth - 40.0)
+            let targetW = max(1, lastViewportWidth - 40)
             let span = max(0.02, sel.duration * 1.12)
             let nextPps = max(0.05, min(24000.0, targetW / CGFloat(span)))
             pixelsPerSecond = nextPps
@@ -1153,11 +1349,22 @@ final class StudioStore {
         telemetry.loopEnd = t1
     }
 
+    func updateTimelineWidth(_ width: CGFloat) {
+        guard width > 100, width != lastViewportWidth else { return }
+        // Preserve a fitted session when the first track appears or panels
+        // resize. A manually zoomed timeline must retain its scale.
+        let fitted = abs(pixelsPerSecond - fittedScale) < 0.000001 && multitrackScrollOffset < 1
+        lastViewportWidth = width
+        if fitted { pixelsPerSecond = fittedScale }
+    }
+
+    private var fittedScale: CGFloat {
+        let width = max(1, lastViewportWidth - 48)
+        return max(0.05, min(4000, width / max(0.25, snapshot.duration)))
+    }
+
     func fitSessionToViewport() {
-        let dur = max(0.25, snapshot.duration)
-        let targetW = max(500.0, lastViewportWidth - 48.0)
-        // Allow fractional px/s down to 0.05 (multi-hour) and up to 4000 px/s (short SFX clips!)
-        pixelsPerSecond = max(0.05, min(4000.0, targetW / CGFloat(dur)))
+        pixelsPerSecond = fittedScale
         requestScroll(toX: 0.0)
         waveformViewStartFrac = 0.0
         waveformViewEndFrac = 1.0
@@ -1302,6 +1509,36 @@ final class StudioStore {
         if wasEmpty {
             fitSessionToViewport()
         }
+    }
+
+    /// The engine decodes the complete set first, then inserts one undoable group.
+    func insertGeneratedTracks(_ files: [(name: String, url: URL)], title: String,
+                               provider: String, action: String) throws {
+        guard showMCPStudioSheet, !telemetry.recording, !files.isEmpty else {
+            throw MCPActionError("Stop recording and open Results before adding tracks.")
+        }
+        if telemetry.playing { stopTransport() }
+        mcpClient.stopAudition()
+        let paths = files.map { $0.url.path as NSString }
+        let names = files.map { $0.name as NSString }
+        let ok = withExtendedLifetime((paths, names)) {
+            au_import_stems(paths.map(\.utf8String), names.map(\.utf8String), Int32(files.count), 0)
+        }
+        guard ok else {
+            let reason = String(cString: au_engine_last_error())
+            throw MCPActionError(reason.isEmpty ? "Couldn’t decode the audio. No tracks were added." : reason)
+        }
+        switchEditorMode(.multitrack)
+        refreshSnapshot(invalidateWaveforms: true)
+        if let first = snapshot.tracks.filter(\.isWave).suffix(files.count).first {
+            selectOnlyWaveTrack(first.id)
+        }
+        seek(to: 0)
+        fitSessionToViewport()
+        recordProvenance(actor: "mcp-generator", serverOrAgent: provider, action: action,
+                         detail: title, trackName: files.map(\.name).joined(separator: ", "))
+        statusMessage = "Added \(files.count) tracks from \(title) at the start of the session"
+        showMCPStudioSheet = false
     }
 
     func importLabelsPanel() {
@@ -2068,8 +2305,14 @@ final class StudioStore {
         // Import FIRST before mutating/deleting user selection so a corrupt file can NEVER destroy user audio!
         let beforeIds = Set(snapshot.tracks.map(\.id))
         let priorSelectedIds = Set(snapshot.tracks.filter { $0.isWave && $0.selected }.map(\.id))
-        let ok = url.path.withCString { au_import_file($0, -1, insertTime) }
-        reportLastErrorIf(ok, successMsg: "Imported AI audio: \(trackTitle)")
+        // The named import writes the track and clip titles before committing
+        // one history state. Keep regular import for multi-stream files.
+        let title = trackTitle.isEmpty ? url.deletingPathExtension().lastPathComponent : trackTitle
+        let named = url.path.withCString { path in
+            title.withCString { name in au_import_stems([path], [name], 1, insertTime) }
+        }
+        let ok = named || url.path.withCString { au_import_file($0, -1, insertTime) }
+        reportLastErrorIf(ok, successMsg: "Imported AI audio: \(title)")
         if ok {
             refreshSnapshot(invalidateWaveforms: true)
             let newTrack = snapshot.tracks.first(where: { !beforeIds.contains($0.id) && $0.isWave })
@@ -2081,7 +2324,7 @@ final class StudioStore {
                 refreshSnapshot(invalidateWaveforms: true)
             }
             if let nt = newTrack {
-                renameTrack(nt.id, name: trackTitle)
+                if !named { renameTrack(nt.id, name: title) }
                 selectOnlyWaveTrack(nt.id)
             }
             recordProvenance(

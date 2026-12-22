@@ -7,7 +7,13 @@ ENGINE_SRC="${ROOT_DIR}/engine"
 ENGINE_BUILD="${STUDIO_ENGINE_BUILD_DIR:-${ROOT_DIR}/build-engine}"
 APP_SRC="${ROOT_DIR}/app"
 DIST_DIR="${STUDIO_DIST_DIR:-${ROOT_DIR}/dist}"
-FINAL_BUNDLE="${DIST_DIR}/Audacity Studio.app"
+APP_NAME="Audacity Studio"
+BUNDLE_ID="org.audacityteam.audacity-studio"
+if [[ "${STUDIO_UI_PREVIEW:-0}" == "1" ]]; then
+    APP_NAME="Audacity Studio UI Preview"
+    BUNDLE_ID="${BUNDLE_ID}.ui-preview"
+fi
+FINAL_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
 
 echo "==> [1/4] Building Headless AU3 Engine (libAudacityEngine.dylib)..."
 if [ ! -f "${AU4_ROOT}/muse_deps/buildtools/manifest.cmake" ]; then
@@ -52,6 +58,7 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources/share"
 
 cp "${SWIFT_BIN_DIR}/AudacityStudio" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"
 cp "${AU4_ROOT}/LICENSE.txt" "${APP_BUNDLE}/Contents/Resources/"
+cp "${ROOT_DIR}/artwork/Studio-Pulse.icns" "${APP_BUNDLE}/Contents/Resources/"
 
 # Copy SwiftPM resource bundle (contains compiled default.metallib) to Contents/Resources ONLY
 # (Putting bundles in Contents/MacOS violates Apple codesign / notarization layout rules)
@@ -80,7 +87,7 @@ cp -R "${AU4_ROOT}/share/nyquist-plug-ins" "${APP_BUNDLE}/Contents/Resources/sha
 python3 "${ROOT_DIR}/scripts/bundle_runtime.py" "${APP_BUNDLE}"
 
 # Write macOS Info.plist
-cat > "${APP_BUNDLE}/Contents/Info.plist" << 'EOF'
+cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -88,21 +95,23 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" << 'EOF'
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Audacity Studio</string>
+    <string>${APP_NAME}</string>
     <key>CFBundleExecutable</key>
     <string>AudacityStudio</string>
+    <key>CFBundleIconFile</key>
+    <string>Studio-Pulse.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>org.audacityteam.audacity-studio</string>
+    <string>${BUNDLE_ID}</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Audacity Studio</string>
+    <string>${APP_NAME}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>4.0.3</string>
+    <string>4.0.4</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key>
@@ -119,8 +128,13 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" << 'EOF'
 </plist>
 EOF
 
-echo "==> [4/4] Ad-hoc codesigning Audacity Studio.app..."
+echo "==> [4/4] Signing ${APP_NAME}.app..."
 codesign --force --deep --sign - "${APP_BUNDLE}"
+# Use the same development signing identity between local previews. The adhoc
+# requirement changes with every executable, so Keychain sees a different app.
+if [[ "${STUDIO_UI_PREVIEW:-0}" == "1" && -n "${STUDIO_PREVIEW_SIGN_IDENTITY:-}" ]]; then
+    codesign --force --timestamp=none --sign "${STUDIO_PREVIEW_SIGN_IDENTITY}" "${APP_BUNDLE}"
+fi
 codesign --verify --deep --strict "${APP_BUNDLE}"
 
 if [[ -e "${FINAL_BUNDLE}" ]]; then

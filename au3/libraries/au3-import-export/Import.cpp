@@ -37,6 +37,11 @@ ImportFileHandle
 #include "ImportPlugin.h"
 
 #include <algorithm>
+#ifdef __WXMAC__
+#include <chrono>
+#include <thread>
+#include <sys/stat.h>
+#endif
 #include <unordered_set>
 
 #include <wx/log.h>
@@ -616,25 +621,54 @@ bool Importer::Import(
         wxLogMessage(wxT("Opening with %s"), plugin->GetPluginStringID());
 
 #ifdef __WXMAC__
-        struct stat s;
-        memset(&s, 0, sizeof(struct stat));
-        auto err = stat(fName.data(), &s);
-        if (err != 0 || (S_ISREG(s.st_mode) && s.st_blocks == 0)) {
+        // Only an existing, nonempty dataless file can be waiting for iCloud.
+        // Missing or empty files never acquire blocks and headless hosts have
+        // no cancel button for the progress dialog.
+        struct stat s {};
+        auto checkFile = [&]() {
+            if (stat(fName.data(), &s) != 0) {
+                errorMessage = TranslatableString("import-export", "File “%1” not found.").arg(fName);
+                return false;
+            }
+            if (!S_ISREG(s.st_mode) || s.st_size == 0) {
+                errorMessage = TranslatableString("import-export", "“%1” is not a nonempty audio file.").arg(fName);
+                return false;
+            }
+            return true;
+        };
+        if (!checkFile()) {
+            return false;
+        }
+        auto waitingForCloud = [&]() {
+#ifdef SF_DATALESS
+            return (s.st_flags & SF_DATALESS) != 0;
+#else
+            return s.st_blocks == 0;
+#endif
+        };
+        if (waitingForCloud()) {
             int dialogStyle = BasicUI::ProgressCanAbort | BasicUI::ProgressAppModal | BasicUI::ProgressShowElapsedTime
                               | BasicUI::ProgressSmooth;
             auto dialog
                 = BasicUI::MakeGenericProgress({}, TranslatableString("import-export", "Importing files"),
                                                //: %1 is the name of the file being imported
                                                TranslatableString("import-export", "Importing %1…").arg(fName.AfterLast(wxFileName::GetPathSeparator())), dialogStyle);
-            while (err != 0 || s.st_blocks == 0)
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+            while (waitingForCloud())
             {
                 BasicUI::Yield();
                 if (dialog->Pulse() != BasicUI::ProgressResult::Success) {
                     errorMessage = TranslatableString("import-export", "Operation was canceled by user");
                     return false;
                 }
-                memset(&s, 0, sizeof(struct stat));
-                err = stat(fName.data(), &s);
+                if (std::chrono::steady_clock::now() >= deadline) {
+                    errorMessage = TranslatableString("import-export", "Download “%1” to this Mac before importing it.").arg(fName);
+                    return false;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                if (!checkFile()) {
+                    return false;
+                }
             }
         }
 #endif

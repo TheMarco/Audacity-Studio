@@ -16,8 +16,12 @@ final class MCPClientManager {
     var busyServerIds: Set<String> = []
     var oauthInProgressServerId: String? = nil
     var playingAssetId: String? = nil
+    var credentialError: String?
+    @ObservationIgnored private let vault = MCPServerVault()
     var auditionError: String? = nil
 
+    let sunoPlayer = SunoPlayer()
+    var stemSessions: [SunoStemKey: SunoStemSession] = [:]
     @ObservationIgnored private var audioPlayer: AVAudioPlayer? = nil
     @ObservationIgnored private var runningTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var sessionIds: [String: String] = [:]
@@ -39,6 +43,7 @@ final class MCPClientManager {
     // MARK: - Persistence & Keychain Redaction
 
     func loadServers() {
+        vault.clear()
         guard let data = try? Data(contentsOf: Self.serversFileURL),
               let loaded = try? JSONDecoder().decode([MCPServerConfig].self, from: data) else {
             servers = []
@@ -60,10 +65,13 @@ final class MCPClientManager {
             task.cancel()
         }
         runningTasks.removeAll()
+        vault.clear()
         stopAudition()
+        for session in stemSessions.values { session.cancel() }
+        stemSessions.removeAll()
     }
 
-    func upsertServer(_ config: MCPServerConfig) -> MCPServerConfig {
+    func upsertServer(_ config: MCPServerConfig) -> MCPServerConfig? {
         var clean = config
         clean.id = MCPServerConfig.sanitizedId(from: clean.id.isEmpty ? clean.name : clean.id)
         clean.name = clean.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -72,7 +80,13 @@ final class MCPClientManager {
         clean.command = clean.command.trimmingCharacters(in: .whitespacesAndNewlines)
         clean.timeoutSeconds = max(15, min(600, clean.timeoutSeconds))
 
-        let redacted = MCPKeychainVault.stripSecretsIntoKeychain(for: clean)
+        let redacted: MCPServerConfig
+        do {
+            redacted = try vault.redacted(clean, replacing: servers.first { $0.id == clean.id })
+        } catch {
+            credentialError = error.localizedDescription
+            return nil
+        }
         if let idx = servers.firstIndex(where: { $0.id == redacted.id }) {
             servers[idx] = redacted
         } else {
@@ -83,16 +97,18 @@ final class MCPClientManager {
     }
 
     func deleteServer(id: String) {
+        do { try vault.remove(id) }
+        catch { credentialError = error.localizedDescription; return }
+        endSession(id)
         servers.removeAll { $0.id == id }
-        sessionIds.removeValue(forKey: id)
-        MCPKeychainVault.deleteSecrets(for: id)
         saveServers()
     }
 
-    func addMarketplaceProvider(_ provider: AudioMCPMarketplaceProvider, apiKey: String = "") -> MCPServerConfig {
+    func addMarketplaceProvider(_ provider: AudioMCPMarketplaceProvider, apiKey: String = "") -> MCPServerConfig? {
         let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let existing = servers.first(where: { $0.id == provider.id }) {
-            var merged = MCPKeychainVault.hydrateSecretsFromKeychain(for: existing)
+        if let existing = servers.first(where: provider.matches) {
+            if provider.requiresOAuth || (provider.transport == .stdio && existing.transport == .stdio) { return existing }
+            var merged = existing
             merged.name = provider.name
             merged.providerHint = provider.providerHint
             merged.transport = provider.transport
@@ -109,7 +125,7 @@ final class MCPClientManager {
             headers[provider.headerKey] = provider.headerPrefix + trimmedKey
         }
         let cfg = MCPServerConfig(
-            id: provider.id,
+            id: provider.availableID(in: servers),
             name: provider.name,
             providerHint: provider.providerHint,
             transport: provider.transport,
@@ -211,15 +227,19 @@ final class MCPClientManager {
             guard let current = servers.first(where: { $0.id == serverId }) else {
                 return .failure(NSError(domain: "MCP", code: 404, userInfo: [NSLocalizedDescriptionKey: "Server was removed during sign-in"]))
             }
-            var updated = MCPKeychainVault.hydrateSecretsFromKeychain(for: current)
+            var updated = current
             updated.oauth = oauth
             updated.lastError = nil
-            let saved = upsertServer(updated)
-            _ = await connectAndListTools(serverId: saved.id)
-            if let fresh = servers.first(where: { $0.id == saved.id }) {
-                return .success(fresh)
+            guard let saved = upsertServer(updated) else { throw MCPServerVault.Failure.save }
+            endSession(serverId)
+            let discovery = await connectAndListTools(serverId: saved.id)
+            guard discovery.ok, let fresh = servers.first(where: { $0.id == saved.id }) else {
+                let reason = discovery.error ?? "Server unavailable."
+                return .failure(NSError(domain: "MCP", code: 502, userInfo: [
+                    NSLocalizedDescriptionKey: "Signed in to \(saved.name), but couldn’t load tools. \(reason)"
+                ]))
             }
-            return .success(saved)
+            return .success(fresh)
         } catch {
             if var failed = servers.first(where: { $0.id == serverId }) {
                 failed.lastError = error.localizedDescription
@@ -231,10 +251,45 @@ final class MCPClientManager {
 
     func signOutOAuth(serverId: String) {
         guard let srv = servers.first(where: { $0.id == serverId }) else { return }
-        var hydrated = MCPKeychainVault.hydrateSecretsFromKeychain(for: srv)
+        var hydrated = srv
         hydrated.oauth = nil
+        if AudioMCPCatalog.requiresOAuth(hydrated) {
+            hydrated.cachedTools = []
+            hydrated.cachedContent = nil
+            hydrated.protocolVersion = nil
+            hydrated.supportsCompletions = nil
+            hydrated.lastConnectedMs = nil
+            hydrated.lastServerInfo = nil
+            hydrated.lastError = nil
+        }
+        if upsertServer(hydrated) != nil { endSession(serverId) }
+    }
+
+    private func endSession(_ serverId: String) {
         sessionIds.removeValue(forKey: serverId)
-        _ = upsertServer(hydrated)
+        stopAudition()
+        for key in Array(stemSessions.keys) where key.server == serverId {
+            stemSessions.removeValue(forKey: key)?.cancel()
+        }
+        for job in jobs where job.serverId == serverId && job.status == .running { cancelJob(job.id) }
+    }
+
+    private func authorizedServer(_ raw: MCPServerConfig) async throws -> MCPServerConfig {
+        try Task.checkCancellation()
+        var server = try vault.hydrated(raw)
+        if let oauth = server.oauth, oauth.isExpired {
+            let refreshed = await MCPOAuthEngine.refreshIfNeeded(oauth)
+            try Task.checkCancellation()
+            guard let current = servers.first(where: { $0.id == raw.id }),
+                  current.oauth == raw.oauth, current.url == raw.url else { throw CancellationError() }
+            if refreshed != oauth {
+                var updated = current
+                updated.oauth = refreshed
+                guard upsertServer(updated) != nil else { throw MCPServerVault.Failure.save }
+                server.oauth = refreshed
+            }
+        }
+        return server
     }
 
     // MARK: - Connect & Discover Tools (`initialize` + `tools/list`)
@@ -254,35 +309,30 @@ final class MCPClientManager {
         busyServerIds.insert(serverId)
         defer { busyServerIds.remove(serverId) }
 
-        var hydrated = MCPKeychainVault.hydrateSecretsFromKeychain(for: rawSrv)
-        if let oa = hydrated.oauth, oa.isExpired {
-            let refreshed = await MCPOAuthEngine.refreshIfNeeded(oa)
-            hydrated.oauth = refreshed
-            _ = upsertServer(hydrated)
-        }
-
         do {
+            let hydrated = try await authorizedServer(rawSrv)
             let result = try await Self.performConnectAndList(server: hydrated)
-            if let sid = result.sessionId {
-                sessionIds[serverId] = sid
+            guard let index = servers.firstIndex(where: { $0.id == serverId && $0.url == rawSrv.url }),
+                  servers[index].oauth?.isSignedIn == rawSrv.oauth?.isSignedIn else {
+                return ConnectOutcome(ok: false, error: "Connection changed while loading tools.")
             }
-            var updated = hydrated
-            updated.cachedTools = result.tools
-            updated.lastConnectedMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-            updated.lastServerInfo = result.serverInfo
-            updated.lastError = nil
-            _ = upsertServer(updated)
+            sessionIds[serverId] = result.sessionId
+            servers[index].cachedTools = result.tools
+            servers[index].cachedContent = result.content
+            servers[index].protocolVersion = result.protocolVersion
+            servers[index].supportsCompletions = result.supportsCompletions
+            servers[index].lastConnectedMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+            servers[index].lastServerInfo = result.serverInfo
+            servers[index].lastError = nil
+            saveServers()
             return ConnectOutcome(ok: true, serverInfo: result.serverInfo, tools: result.tools)
-        } catch let err as MCPTransportError {
-            var updated = hydrated
-            updated.lastError = err.localizedDescription
-            _ = upsertServer(updated)
-            return ConnectOutcome(ok: false, authRequired: err.isAuthRequired, error: err.localizedDescription)
         } catch {
-            var updated = hydrated
-            updated.lastError = error.localizedDescription
-            _ = upsertServer(updated)
-            return ConnectOutcome(ok: false, error: error.localizedDescription)
+            if let index = servers.firstIndex(where: { $0.id == serverId && $0.oauth == rawSrv.oauth }) {
+                servers[index].lastError = error.localizedDescription
+                saveServers()
+            }
+            return ConnectOutcome(ok: false, authRequired: (error as? MCPTransportError)?.isAuthRequired == true,
+                                  error: error.localizedDescription)
         }
     }
 
@@ -295,19 +345,24 @@ final class MCPClientManager {
         arguments: [String: Any],
         promptSummary: String,
         audioBindings: [String: MCPAudioFieldBinding],
-        store: StudioStore
+        store: StudioStore,
+        sunoRequest: SunoRequest? = nil,
+        entry: MCPToolSpec? = nil
     ) -> String? {
         guard let rawSrv = servers.first(where: { $0.id == serverId }) else { return nil }
-        var hydrated = MCPKeychainVault.hydrateSecretsFromKeychain(for: rawSrv)
 
         let job = MCPRunJob(
             serverId: rawSrv.id,
             serverName: rawSrv.name,
             toolName: toolName,
-            promptSummary: promptSummary.isEmpty ? toolName : promptSummary
+            promptSummary: promptSummary.isEmpty ? toolName : promptSummary,
+            actionTitle: entry?.actionTitle,
+            sunoRequest: sunoRequest
         )
         jobs.insert(job, at: 0)
-        if jobs.count > 40 { jobs = Array(jobs.prefix(40)) }
+        if jobs.count > 40, let oldest = jobs.last(where: { $0.status != .running }) {
+            removeJob(oldest.id)
+        }
         let jobId = job.id
 
         // Export any timeline audio sources on MainActor (fast AU3 engine call);
@@ -358,18 +413,14 @@ final class MCPClientManager {
         let task = Task { [weak self] in
             guard let self else { return }
             defer {
+                self.runningTasks.removeValue(forKey: jobId)
                 for u in stagedFilesToClean {
                     try? FileManager.default.removeItem(at: u)
                 }
             }
 
-            if let oa = hydrated.oauth, oa.isExpired {
-                let refreshed = await MCPOAuthEngine.refreshIfNeeded(oa)
-                hydrated.oauth = refreshed
-                _ = self.upsertServer(hydrated)
-            }
-
             do {
+                let hydrated = try await self.authorizedServer(rawSrv)
                 // Encode local/exported audio files off MainActor so large WAVs never stall UI
                 if !pendingFileEncodings.isEmpty {
                     self.updateJob(jobId) { $0.progressMessage = "Encoding audio input…" }
@@ -387,35 +438,52 @@ final class MCPClientManager {
                 var activeSessionId = existingSessionId
                 for upload in scenarioUploads {
                     self.updateJob(jobId) { $0.progressMessage = "Uploading audio reference (\(upload.fileUrl.lastPathComponent))…" }
-                    let upOut = try await Self.uploadScenarioAudioAsset(server: hydrated, sessionId: activeSessionId, fileUrl: upload.fileUrl)
+                    let upOut = try await Self.uploadScenarioAudioAsset(server: hydrated, sessionId: activeSessionId,
+                                                                      fileUrl: upload.fileUrl, original: arguments)
                     if let sid = upOut.sessionId {
                         activeSessionId = sid
                         self.sessionIds[serverId] = sid
                     }
-                    if let assetId = upOut.assetId {
-                        resolvedArgs[upload.fieldName] = assetId
+                    guard let assetId = upOut.assetId, !assetId.isEmpty else {
+                        throw MCPActionError("The provider did not confirm the audio upload. The generation was not submitted.")
                     }
+                    resolvedArgs[upload.fieldName] = assetId
                 }
 
-                self.updateJob(jobId) { $0.progressMessage = "Running \(toolName) on \(hydrated.name)…" }
+                self.updateJob(jobId) {
+                    $0.progressMessage = sunoRequest == nil ? "Running \(toolName) on \(hydrated.name)…" : "Contacting Suno…"
+                }
                 let callRes = try await Self.performToolCall(
                     server: hydrated,
                     sessionId: activeSessionId,
                     toolName: toolName,
-                    arguments: resolvedArgs
+                    arguments: resolvedArgs,
+                    entry: entry
                 )
                 if let sid = callRes.sessionId {
                     activeSessionId = sid
                     self.sessionIds[serverId] = sid
                 }
 
-                var resultObj = callRes.result
+                try Task.checkCancellation()
+                if let request = sunoRequest, hydrated.isSuno {
+                    try await self.finishSuno(jobId: jobId, server: hydrated, request: request, result: callRes.result)
+                    return
+                }
+
+                let output = try MCPProviderOutput(callRes.result, directory: Self.outputCacheDir)
+                self.updateJob(jobId) {
+                    $0.resourceLinks = output.links
+                    $0.files = output.files
+                }
+                var resultObj = output.result
                 var textOut = Self.extractPlainText(from: resultObj)
                 var assets = await Self.extractAudioAssets(from: resultObj, server: hydrated)
 
                 // If the MCP returned an async job ID (e.g., Scenario `model_run` / `workflow_run`) and exposes `jobs_wait`/`job_get`, poll automatically!
                 let toolNames = Set(serverTools.map(\.name))
-                if assets.isEmpty,
+                if entry?.source == nil, assets.isEmpty, !["jobs_wait", "job_get"].contains(toolName),
+                   resultObj["isError"] as? Bool != true,
                    let remoteJobId = Self.findAsyncJobId(in: resultObj, text: textOut),
                    (toolNames.contains("jobs_wait") || toolNames.contains("job_get")) {
                     self.updateJob(jobId) { $0.progressMessage = "Waiting for remote audio job \(remoteJobId)…" }
@@ -423,23 +491,32 @@ final class MCPClientManager {
                         server: hydrated,
                         sessionId: activeSessionId,
                         remoteJobId: remoteJobId,
-                        hasJobsWait: toolNames.contains("jobs_wait"),
-                        hasJobGet: toolNames.contains("job_get")
+                        original: arguments
                     ) { msg in
                         Task { @MainActor in
                             self.updateJob(jobId) { $0.progressMessage = msg }
                         }
                     }
                     if let polled {
-                        resultObj = polled
-                        let polledText = Self.extractPlainText(from: polled)
-                        if !polledText.isEmpty { textOut = polledText }
-                        assets = await Self.extractAudioAssets(from: polled, server: hydrated)
+                        try Task.checkCancellation()
+                        let completed = try MCPProviderOutput(polled, directory: Self.outputCacheDir)
+                        self.updateJob(jobId) { job in
+                            let known = Set(job.resourceLinks.map(\.id))
+                            job.resourceLinks += completed.links.filter { !known.contains($0.id) }
+                            job.files += completed.files
+                        }
+                        resultObj = completed.result
+                        textOut = Self.extractPlainText(from: resultObj)
+                        assets = await Self.extractAudioAssets(from: resultObj, server: hydrated)
                     }
                 }
 
                 let isToolErr = (resultObj["isError"] as? Bool) == true
                 self.updateJob(jobId) {
+                    if !isToolErr, assets.isEmpty, entry?.source == nil {
+                        $0.modelJob = MCPModelJob(server: rawSrv, tool: toolName, arguments: arguments, result: resultObj)
+                    }
+                    $0.references = MCPResultReference.parse(resultObj)
                     $0.textOutput = textOut
                     $0.audioAssets = assets
                     $0.finishedAt = Date()
@@ -448,16 +525,17 @@ final class MCPClientManager {
                         $0.error = textOut.isEmpty ? "MCP tool returned an error." : textOut
                     } else {
                         $0.status = .completed
-                        $0.progressMessage = assets.isEmpty ? "Completed (text response)" : "Generated \(assets.count) audio clip(s)"
+                        $0.progressMessage = assets.isEmpty ? "Ready" : "\(assets.count) audio \(assets.count == 1 ? "file" : "files")"
                     }
                 }
             } catch is CancellationError {
                 self.updateJob(jobId) {
                     $0.status = .cancelled
-                    $0.progressMessage = "Cancelled"
+                    $0.progressMessage = sunoRequest == nil ? "Cancelled" : "Stopped waiting. Check your Suno library."
                     $0.finishedAt = Date()
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 self.updateJob(jobId) {
                     $0.status = .failed
                     $0.error = error.localizedDescription
@@ -465,10 +543,98 @@ final class MCPClientManager {
                     $0.finishedAt = Date()
                 }
             }
-            self.runningTasks.removeValue(forKey: jobId)
         }
         runningTasks[jobId] = task
         return jobId
+    }
+
+    private func finishSuno(jobId: String, server: MCPServerConfig, request: SunoRequest,
+                            result: [String: Any]) async throws {
+        func fail(_ message: String) throws -> Never {
+            throw MCPTransportError(message: message, isAuthRequired: false)
+        }
+        if let message = SunoClip.errorMessage(result) { try fail(message) }
+        if case .download = request {
+            let body = SunoClip.payload(result)
+            let status = body["status"] as? String
+            let needsCredit = status == "requires_credit" || body["requires_credit"] as? Bool == true
+            let preparing = status == "processing"
+            var assets: [MCPOutputAudioAsset] = []
+            if !needsCredit && !preparing {
+                assets = await Self.extractAudioAssets(from: result, server: server,
+                                                       downloadURL: body["url"] as? String)
+                try Task.checkCancellation()
+                if assets.isEmpty { try fail("The audio file wasn’t available. Open the song in Suno or try Download again.") }
+            }
+            updateJob(jobId) {
+                $0.needsDownloadCredit = needsCredit
+                $0.audioAssets = assets
+                $0.status = .completed
+                $0.finishedAt = Date()
+                $0.progressMessage = needsCredit ? "Suno requires one download credit for this song." :
+                    (preparing ? "Suno is preparing the file. Try Download again shortly." : "Ready to preview or insert")
+            }
+            return
+        }
+
+        if case .toolResult = request {
+            updateJob(jobId) { $0.textOutput = Self.extractPlainText(from: result) }
+        }
+        var clips = SunoClip.parse(result)
+        if case .library = request {
+            updateJob(jobId) {
+                $0.sunoClips = clips
+                $0.status = .completed
+                $0.finishedAt = Date()
+                $0.progressMessage = clips.isEmpty ? "No songs found in this library." : "Newest first"
+            }
+            return
+        }
+        if case .check(let previous) = request { clips = SunoClip.merging(previous, with: clips) }
+        if clips.isEmpty {
+            // Some versions return playable content directly, without a pending ID.
+            let assets = await Self.extractAudioAssets(from: result, server: server)
+            try Task.checkCancellation()
+            updateJob(jobId) {
+                $0.audioAssets = assets
+                $0.textOutput = Self.extractPlainText(from: result)
+                $0.progressMessage = assets.isEmpty ? "Check your Suno library for the result." : "Ready to preview or insert"
+                $0.status = .completed
+                $0.finishedAt = Date()
+            }
+            return
+        }
+
+        // audio-wait can return an unfinished clip after roughly 50 seconds.
+        // Keep completed versions accessible and never repeat a creation call.
+        if server.cachedTools.contains(where: { $0.name == "audio-wait" }) {
+            for attempt in 0..<4 {
+                guard let args = SunoRequest.check(clips).arguments else { break }
+                updateJob(jobId) {
+                    $0.sunoClips = clips
+                    $0.progressMessage = "Waiting for Suno · \(clips.filter(\.isReady).count) of \(clips.count) ready"
+                }
+                if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
+                try Task.checkCancellation()
+                let reply = try await Self.performToolCall(server: server, sessionId: sessionIds[server.id],
+                                                           toolName: "audio-wait", arguments: args)
+                try Task.checkCancellation()
+                if let sid = reply.sessionId { sessionIds[server.id] = sid }
+                if let message = SunoClip.errorMessage(reply.result) { try fail(message) }
+                let updated = SunoClip.parse(reply.result)
+                if updated.isEmpty { break }
+                clips = SunoClip.merging(clips, with: updated)
+            }
+        }
+        let ready = clips.filter(\.isReady).count
+        let failed = clips.allSatisfy { $0.failure != nil }
+        updateJob(jobId) {
+            $0.sunoClips = clips
+            $0.finishedAt = Date()
+            $0.status = failed ? .failed : .completed
+            $0.progressMessage = failed ? "Suno couldn’t finish these versions." :
+                (clips.contains(where: \.pending) ? "Still processing in Suno" : "\(ready) of \(clips.count) ready")
+        }
     }
 
     func cancelJob(_ jobId: String) {
@@ -477,6 +643,7 @@ final class MCPClientManager {
         updateJob(jobId) {
             if $0.status == .running {
                 $0.status = .cancelled
+                $0.progressMessage = $0.sunoRequest == nil ? "Cancelled" : "Stopped waiting. Check your Suno library."
                 $0.finishedAt = Date()
             }
         }
@@ -485,6 +652,14 @@ final class MCPClientManager {
     func removeJob(_ jobId: String) {
         cancelJob(jobId)
         if let job = jobs.first(where: { $0.id == jobId }) {
+            for clip in job.sunoClips {
+                let key = SunoStemKey(server: job.serverId, clip: clip.id)
+                if sunoPlayer.key == key { sunoPlayer.stop() }
+                if !jobs.contains(where: { $0.id != jobId && $0.serverId == job.serverId && $0.sunoClips.contains(where: { $0.id == clip.id }) }) {
+                    stemSessions.removeValue(forKey: key)?.cancel()
+                }
+            }
+            for file in job.files { try? FileManager.default.removeItem(at: file.url) }
             for asset in job.audioAssets {
                 if playingAssetId == asset.id { stopAudition() }
                 try? FileManager.default.removeItem(atPath: asset.localPath)
@@ -532,9 +707,41 @@ final class MCPClientManager {
     }
 
     func stopAudition() {
+        sunoPlayer.stop()
         audioPlayer?.stop()
         audioPlayer = nil
         playingAssetId = nil
+    }
+
+    func toggleSunoPreview(_ clip: SunoClip, server: MCPServerConfig) {
+        let key = SunoStemKey(server: server.id, clip: clip.id)
+        if sunoPlayer.key == key && sunoPlayer.error == nil {
+            sunoPlayer.toggle()
+            return
+        }
+        stopAudition()
+        sunoPlayer.start(key) { [weak self] in
+            guard let self, let current = self.servers.first(where: { $0.id == server.id && $0.isSuno })
+            else { throw CancellationError() }
+            let authorized = try await self.authorizedServer(current)
+            var request = try SunoPlayer.streamRequest(clip.id)
+            Self.applyAuthHeaders(to: &request, server: authorized)
+            return request
+        }
+    }
+
+    func sunoCall(serverId: String, tool: String, arguments: [String: Any]) async throws -> [String: Any] {
+        guard let server = servers.first(where: { $0.id == serverId && $0.isSuno }),
+              server.cachedTools.contains(where: { $0.name == tool }) else {
+            throw SunoProblem("Reconnect Suno to load its current tools.")
+        }
+        let authorized = try await authorizedServer(server)
+        let reply = try await Self.performToolCall(server: authorized, sessionId: sessionIds[serverId],
+                                                    toolName: tool, arguments: arguments)
+        try Task.checkCancellation()
+        if let sid = reply.sessionId { sessionIds[serverId] = sid }
+        if let message = SunoClip.errorMessage(reply.result) { throw SunoProblem(message) }
+        return SunoClip.payload(reply.result)
     }
 
     // MARK: - Low-Level MCP Transport (Streamable HTTP, Legacy SSE & Local stdio)
@@ -546,112 +753,121 @@ final class MCPClientManager {
         var errorDescription: String? { message }
     }
 
-    private struct ConnectWireResult {
-        var serverInfo: String
-        var tools: [MCPToolSpec]
-        var sessionId: String?
+    struct ConnectWireResult {
+        let serverInfo: String
+        let tools: [MCPToolSpec]
+        let content: [MCPToolSpec]
+        let protocolVersion: String
+        let supportsCompletions: Bool
+        let sessionId: String?
     }
 
-    private struct CallWireResult {
+    struct CallWireResult {
         var result: [String: Any]
         var sessionId: String?
     }
 
-    private static func performConnectAndList(server: MCPServerConfig) async throws -> ConnectWireResult {
-        if server.transport == .stdio {
-            let responses = try await runStdioSession(
-                server: server,
-                requests: [
-                    ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [
-                        "protocolVersion": "2025-03-26",
-                        "capabilities": [:],
-                        "clientInfo": ["name": "Audacity Studio", "version": StudioVersion.current]
-                    ]],
-                    ["jsonrpc": "2.0", "method": "notifications/initialized", "params": [:]],
-                    ["jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": [:]]
-                ]
-            )
-            let initRes = (responses[1]?["result"] as? [String: Any]) ?? [:]
-            let toolsRes = (responses[2]?["result"] as? [String: Any]) ?? [:]
-            return ConnectWireResult(
-                serverInfo: formatServerInfo(initRes),
-                tools: parseToolsList(toolsRes),
-                sessionId: nil
-            )
-        }
+    private static let protocolVersion = "2025-06-18"
 
-        // Streamable HTTP (with automatic fallback to Legacy SSE for /sse endpoints!)
-        let initReq: [String: Any] = [
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": [
-                "protocolVersion": "2025-03-26",
-                "capabilities": [:],
-                "clientInfo": ["name": "Audacity Studio", "version": StudioVersion.current]
-            ]
-        ]
-
-        do {
-            let (initPayload, sid1) = try await httpJsonRpc(server: server, sessionId: nil, body: initReq)
-            let initRes = (initPayload["result"] as? [String: Any]) ?? [:]
-
-            // Best-effort initialized notification
-            _ = try? await httpJsonRpc(
-                server: server,
-                sessionId: sid1,
-                body: ["jsonrpc": "2.0", "method": "notifications/initialized", "params": [:]],
-                expectResponse: false
-            )
-
-            let (toolsPayload, sid2) = try await httpJsonRpc(
-                server: server,
-                sessionId: sid1,
-                body: ["jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": [:]]
-            )
-            let toolsRes = (toolsPayload["result"] as? [String: Any]) ?? [:]
-            return ConnectWireResult(
-                serverInfo: formatServerInfo(initRes),
-                tools: parseToolsList(toolsRes),
-                sessionId: sid2 ?? sid1
-            )
-        } catch let err as MCPTransportError where !err.isAuthRequired && server.url.lowercased().contains("/sse") {
-            let legacy = try await runLegacySSESession(
-                server: server,
-                requests: [
-                    initReq,
-                    ["jsonrpc": "2.0", "method": "notifications/initialized", "params": [:]],
-                    ["jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": [:]]
-                ]
-            )
-            let initRes = (legacy[1]?["result"] as? [String: Any]) ?? [:]
-            let toolsRes = (legacy[2]?["result"] as? [String: Any]) ?? [:]
-            return ConnectWireResult(serverInfo: formatServerInfo(initRes), tools: parseToolsList(toolsRes), sessionId: nil)
-        }
+    private static var initializeRequest: [String: Any] {
+        ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": [
+            "protocolVersion": protocolVersion, "capabilities": [:],
+            "clientInfo": ["name": "Audacity Studio", "version": StudioVersion.current]
+        ]]
     }
 
-    private static func performToolCall(
+    static func performConnectAndList(server: MCPServerConfig) async throws -> ConnectWireResult {
+        let notification: [String: Any] = ["jsonrpc": "2.0", "method": "notifications/initialized", "params": [:]]
+        // For streaming transports the placeholder is replaced once the
+        // initialize reply identifies the first available list.
+        let exchange: [[String: Any]] = [initializeRequest, notification,
+            ["jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": [:]]]
+        let responses: [Int: [String: Any]]
+        var sid: String?
+        if server.transport == .stdio {
+            responses = try await runStdioSession(server: server, requests: exchange)
+        } else {
+            do {
+                var session = server
+                let (hello, initialID) = try await httpJsonRpc(server: server, sessionId: nil, body: initializeRequest)
+                sid = initialID
+                session.protocolVersion = (hello["result"] as? [String: Any])?["protocolVersion"] as? String
+                var pages = MCPToolPages()
+                var next: [String: Any]? = try pages.begin(hello)
+                _ = try? await httpJsonRpc(server: session, sessionId: sid, body: notification, expectResponse: false)
+                while let page = next {
+                    try Task.checkCancellation()
+                    let (payload, updated) = try await httpJsonRpc(server: session, sessionId: sid, body: page, catalog: true)
+                    sid = updated ?? sid
+                    next = try pages.consume(payload)
+                }
+                responses = [1: hello, 2: pages.combined]
+            } catch let err as MCPTransportError where !err.isAuthRequired && server.url.lowercased().contains("/sse") {
+                responses = try await runLegacySSESession(server: server, requests: exchange)
+                sid = nil
+            }
+        }
+        let hello = responses[1]?["result"] as? [String: Any] ?? [:]
+        let directory = responses[2]?["result"] as? [String: Any] ?? [:]
+        return ConnectWireResult(serverInfo: formatServerInfo(hello), tools: parseToolsList(directory),
+                                 content: MCPToolSpec.providerContent(directory),
+                                 protocolVersion: hello["protocolVersion"] as? String ?? protocolVersion,
+                                 supportsCompletions: (hello["capabilities"] as? [String: Any])?["completions"] != nil,
+                                 sessionId: sid)
+    }
+
+    static func performToolCall(
         server: MCPServerConfig,
         sessionId: String?,
         toolName: String,
-        arguments: [String: Any]
+        arguments: [String: Any],
+        entry: MCPToolSpec? = nil
     ) async throws -> CallWireResult {
-        let initReq: [String: Any] = [
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": [
-                "protocolVersion": "2025-03-26",
-                "capabilities": [:],
-                "clientInfo": ["name": "Audacity Studio", "version": StudioVersion.current]
-            ]
-        ]
-        let callReq: [String: Any] = [
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "tools/call",
-            "params": ["name": toolName, "arguments": arguments]
-        ]
+        let callReq = try (entry ?? MCPToolSpec(name: toolName)).request(arguments: arguments)
+        return try await performRPC(server: server, sessionId: sessionId, request: callReq)
+    }
+
+    /// Run a provider's advertised lookup only after the user requests it.
+    /// Keep form drafts intact instead of navigating to the job history.
+    func lookUp(_ tool: MCPToolSpec, on server: MCPServerConfig, values: [String: String]) async throws -> [String: Any] {
+        guard let current = servers.first(where: { $0.id == server.id }), current == server,
+              current.cachedTools.contains(tool), current.enabled, tool.source == nil else {
+            throw MCPActionError("The connection changed. Reopen the form to try again.")
+        }
+        let arguments = try MCPWorkflowLookup.arguments(tool, values: values)
+        let authorized = try await authorizedServer(current)
+        try Task.checkCancellation()
+        let reply = try await Self.performToolCall(server: authorized, sessionId: sessionIds[server.id],
+                                                   toolName: tool.name, arguments: arguments)
+        try Task.checkCancellation()
+        guard servers.contains(where: { $0.id == server.id && $0.url == server.url && $0.cachedTools.contains(tool) })
+        else { throw CancellationError() }
+        if let sid = reply.sessionId { sessionIds[server.id] = sid }
+        if reply.result["isError"] as? Bool == true {
+            let message = Self.extractPlainText(from: reply.result)
+            throw MCPActionError(message.isEmpty ? "The provider couldn’t load these choices." : message)
+        }
+        return reply.result
+    }
+
+    func suggestions(serverId: String, action: MCPToolSpec, field: String, values: [String: String]) async throws -> [String] {
+        guard let current = servers.first(where: { $0.id == serverId }), current.supportsCompletions == true,
+              let request = action.completionRequest(field: field, values: values) else { return [] }
+        let server = try await authorizedServer(current)
+        let reply = try await Self.performRPC(server: server, sessionId: sessionIds[serverId], request: request)
+        try Task.checkCancellation()
+        guard servers.contains(where: { $0.id == serverId && $0.url == server.url && $0.supportsCompletions == true })
+        else { throw CancellationError() }
+        if let sid = reply.sessionId { sessionIds[serverId] = sid }
+        let completion = reply.result["completion"] as? [String: Any]
+        var seen = Set<String>()
+        return (completion?["values"] as? [String] ?? []).filter { seen.insert($0).inserted }
+    }
+
+    private static func performRPC(server: MCPServerConfig, sessionId: String?,
+                                   request callReq: [String: Any]) async throws -> CallWireResult {
+        let initReq = initializeRequest
+        var server = server
 
         if server.transport == .stdio {
             let resps = try await runStdioSession(
@@ -671,7 +887,8 @@ final class MCPClientManager {
         var sid = sessionId
         if sid == nil {
             do {
-                let (_, freshSid) = try await httpJsonRpc(server: server, sessionId: nil, body: initReq)
+                let (hello, freshSid) = try await httpJsonRpc(server: server, sessionId: nil, body: initReq)
+                server.protocolVersion = (hello["result"] as? [String: Any])?["protocolVersion"] as? String
                 sid = freshSid
                 _ = try? await httpJsonRpc(server: server, sessionId: sid, body: ["jsonrpc": "2.0", "method": "notifications/initialized", "params": [:]], expectResponse: false)
             } catch let err as MCPTransportError where !err.isAuthRequired && server.url.lowercased().contains("/sse") {
@@ -693,13 +910,11 @@ final class MCPClientManager {
             (payload, nextSid) = try await httpJsonRpc(server: server, sessionId: sid, body: callReq)
         } catch let err as MCPTransportError where err.statusCode == 404 && sid != nil {
             // Streamable HTTP spec: HTTP 404 indicates expired session -> re-initialize once and retry!
-            let (_, freshSid) = try await httpJsonRpc(server: server, sessionId: nil, body: initReq)
+            let (hello, freshSid) = try await httpJsonRpc(server: server, sessionId: nil, body: initReq)
+            server.protocolVersion = (hello["result"] as? [String: Any])?["protocolVersion"] as? String
             sid = freshSid
             _ = try? await httpJsonRpc(server: server, sessionId: sid, body: ["jsonrpc": "2.0", "method": "notifications/initialized", "params": [:]], expectResponse: false)
             (payload, nextSid) = try await httpJsonRpc(server: server, sessionId: sid, body: callReq)
-        }
-        if let errObj = payload["error"] as? [String: Any] {
-            throw MCPTransportError(message: (errObj["message"] as? String) ?? "MCP RPC error", isAuthRequired: false)
         }
         return CallWireResult(result: (payload["result"] as? [String: Any]) ?? [:], sessionId: nextSid ?? sid)
     }
@@ -720,7 +935,8 @@ final class MCPClientManager {
         server: MCPServerConfig,
         sessionId: String?,
         body: [String: Any],
-        expectResponse: Bool = true
+        expectResponse: Bool = true,
+        catalog: Bool = false
     ) async throws -> ([String: Any], String?) {
         guard let url = URL(string: server.url) else {
             throw MCPTransportError(message: "Invalid MCP URL: \(server.url)", isAuthRequired: false)
@@ -730,7 +946,9 @@ final class MCPClientManager {
         req.timeoutInterval = TimeInterval(max(20, server.timeoutSeconds))
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
-        req.setValue("2025-03-26", forHTTPHeaderField: "MCP-Protocol-Version")
+        if body["method"] as? String != "initialize" {
+            req.setValue(server.protocolVersion ?? protocolVersion, forHTTPHeaderField: "MCP-Protocol-Version")
+        }
         if let sid = sessionId, !sid.isEmpty {
             req.setValue(sid, forHTTPHeaderField: "Mcp-Session-Id")
         }
@@ -745,7 +963,9 @@ final class MCPClientManager {
 
         if http.statusCode == 401 || http.statusCode == 403 {
             throw MCPTransportError(
-                message: "Authentication required (HTTP \(http.statusCode)). Sign in with OAuth or add an API key header.",
+                message: AudioMCPCatalog.requiresOAuth(server)
+                    ? "Sign in with \(server.name) to use this server."
+                    : "Authentication required (HTTP \(http.statusCode)). Sign in with OAuth or add an API key header.",
                 isAuthRequired: true,
                 statusCode: http.statusCode
             )
@@ -758,9 +978,22 @@ final class MCPClientManager {
             throw MCPTransportError(message: "HTTP \(http.statusCode): \(errText.prefix(240))", isAuthRequired: false, statusCode: http.statusCode)
         }
 
-        let expectedId = (body["id"] as? Int)
+        let expected = body["id"] as? Int
+        if catalog { return (try parseJsonOrSSEPayload(data: data, expectedId: expected), nextSid) }
+        return (try decodeHTTPResponse(data: data, expectedId: expected), nextSid)
+    }
+
+    // A successful HTTP status can still carry a JSON-RPC failure, including
+    // during initialize and tools/list immediately after browser sign-in.
+    static func decodeHTTPResponse(data: Data, expectedId: Int?) throws -> [String: Any] {
         let parsed = try parseJsonOrSSEPayload(data: data, expectedId: expectedId)
-        return (parsed, nextSid)
+        if let error = parsed["error"] as? [String: Any] {
+            throw MCPTransportError(message: error["message"] as? String ?? "MCP RPC error", isAuthRequired: false)
+        }
+        guard parsed["result"] is [String: Any] else {
+            throw MCPTransportError(message: "The MCP server returned no result.", isAuthRequired: false)
+        }
+        return parsed
     }
 
     private static func parseJsonOrSSEPayload(data: Data, expectedId: Int?) throws -> [String: Any] {
@@ -828,6 +1061,8 @@ final class MCPClientManager {
 
         let expectedIds = Set(requests.compactMap { $0["id"] as? Int })
         var responses: [Int: [String: Any]] = [:]
+        let listing = requests.last?["method"] as? String == "tools/list"
+        var pages = MCPToolPages()
         var currentEvent = ""
         var postEndpoint: URL? = nil
         var sentInit = false
@@ -861,13 +1096,23 @@ final class MCPClientManager {
                 } else if let d = payload.data(using: .utf8),
                           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
                           let rid = (obj["id"] as? NSNumber)?.intValue {
-                    responses[rid] = obj
+                    if listing && rid == pages.id, let postEndpoint {
+                        if let next = try pages.consume(obj) {
+                            await postOne(next, to: postEndpoint)
+                            continue
+                        }
+                        responses[2] = pages.combined
+                    } else {
+                        responses[rid] = obj
+                    }
                     // Wait until initialize (id: 1) returns before sending initialized notification + follow-up calls!
                     if rid == 1 && !sentRest, let postUrl = postEndpoint {
                         sentRest = true
-                        let remaining = Array(requests.dropFirst())
+                        var remaining = Array(requests.dropFirst())
+                        if listing { remaining[remaining.count - 1] = try pages.begin(obj) }
+                        let followUp = remaining
                         let t = Task {
-                            for r in remaining {
+                            for r in followUp {
                                 if Task.isCancelled { break }
                                 await postOne(r, to: postUrl)
                             }
@@ -880,6 +1125,7 @@ final class MCPClientManager {
                 }
             }
         }
+        if listing && responses[2] == nil { throw MCPActionError("The connection closed before all tools were loaded.") }
         return responses
     }
 
@@ -911,14 +1157,20 @@ final class MCPClientManager {
             try await withCheckedThrowingContinuation { cont in
                 DispatchQueue.global(qos: .userInitiated).async {
                     let proc = Process()
-                    proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-                    proc.arguments = [server.command] + server.args
+                    if server.providerHint == StudioMacVoices.provider, server.command == StudioMacVoices.command,
+                       server.args == [StudioMacVoices.argument] {
+                        proc.executableURL = Bundle.main.executableURL
+                        proc.arguments = [StudioMacVoices.argument]
+                    } else {
+                        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                        proc.arguments = [server.command] + server.args
+                    }
 
                     var env = ProcessInfo.processInfo.environment
                     let home = FileManager.default.homeDirectoryForCurrentUser.path
                     let extraPaths = [
                         "/opt/homebrew/bin", "/opt/homebrew/sbin",
-                        "/usr/local/bin", "\(home)/.local/bin",
+                        "/usr/local/bin", "\(home)/.local/bin", "\(home)/go/bin",
                         "\(home)/.cargo/bin", "\(home)/.volta/bin",
                         "\(home)/.asdf/shims", "/usr/bin", "/bin"
                     ]
@@ -978,9 +1230,45 @@ final class MCPClientManager {
                         lock.unlock()
                     }
 
+                    let inHandle = inPipe.fileHandleForWriting
+                    func writeRequest(_ r: [String: Any]) throws {
+                        var d = try JSONSerialization.data(withJSONObject: r)
+                        d.append(0x0A)
+                        try inHandle.write(contentsOf: d)
+                    }
+
+                    let listing = requests.last?["method"] as? String == "tools/list"
+                    var pages = MCPToolPages()
+                    var pageError: Error?
                     func recordMessage(_ obj: [String: Any]) {
                         guard let rid = (obj["id"] as? NSNumber)?.intValue else { return }
-                        collected[rid] = obj
+                        if listing && rid == 1 && !initSignaled {
+                            collected[1] = obj
+                            do {
+                                let first = try pages.begin(obj)
+                                try writeRequest(requests[1])
+                                try writeRequest(first)
+                            } catch {
+                                pageError = error
+                                done = true
+                                doneSem.signal()
+                            }
+                        } else if listing && rid == pages.id && !done {
+                            do {
+                                if let next = try pages.consume(obj) {
+                                    try writeRequest(next)
+                                    return
+                                }
+                                collected[2] = pages.combined
+                            } catch {
+                                pageError = error
+                                done = true
+                                doneSem.signal()
+                                return
+                            }
+                        } else {
+                            collected[rid] = obj
+                        }
                         if rid == 1 && !initSignaled {
                             initSignaled = true
                             initSem.signal()
@@ -1057,13 +1345,6 @@ final class MCPClientManager {
                         lock.unlock()
                     }
 
-                    let inHandle = inPipe.fileHandleForWriting
-                    func writeRequest(_ r: [String: Any]) throws {
-                        var d = try JSONSerialization.data(withJSONObject: r)
-                        d.append(0x0A)
-                        try inHandle.write(contentsOf: d)
-                    }
-
                     var writeError: Error? = nil
                     do {
                         if let first = requests.first {
@@ -1073,7 +1354,7 @@ final class MCPClientManager {
                                 _ = initSem.wait(timeout: .now() + .seconds(min(20, max(5, server.timeoutSeconds))))
                             }
                         }
-                        for r in requests.dropFirst() {
+                        for r in requests.dropFirst() where !listing {
                             if procBox.cancelled { break }
                             try writeRequest(r)
                         }
@@ -1090,11 +1371,16 @@ final class MCPClientManager {
 
                     lock.lock()
                     let finalMap = collected
+                    let listingError = pageError
                     let errStr = String(data: stderrBuf, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                     lock.unlock()
 
                     if procBox.cancelled {
                         cont.resume(throwing: CancellationError())
+                        return
+                    }
+                    if let listingError {
+                        cont.resume(throwing: listingError)
                         return
                     }
                     if let we = writeError, finalMap.isEmpty {
@@ -1116,6 +1402,10 @@ final class MCPClientManager {
                         ))
                         return
                     }
+                    if listing && finalMap[2] == nil {
+                        cont.resume(throwing: MCPActionError("The local provider closed before all tools were loaded."))
+                        return
+                    }
                     cont.resume(returning: finalMap)
                 }
             }
@@ -1129,10 +1419,52 @@ final class MCPClientManager {
     private static func uploadScenarioAudioAsset(
         server: MCPServerConfig,
         sessionId: String?,
-        fileUrl: URL
+        fileUrl: URL, original: [String: Any]
     ) async throws -> (assetId: String?, sessionId: String?) {
-        let data = try Data(contentsOf: fileUrl)
+        let data = try Data(contentsOf: fileUrl, options: .mappedIfSafe)
+        guard !data.isEmpty else { throw MCPActionError("Choose a nonempty audio file.") }
         let mime = sniffAudioFormat(data)?.1 ?? (fileUrl.pathExtension.lowercased() == "mp3" ? "audio/mpeg" : "audio/wav")
+        let upload = server.cachedTools.first { $0.name == "upload_asset" }
+        if let fields = upload?.parsedSchema()["properties"] as? [String: Any], fields["file_name"] != nil {
+            let project = ScenarioAudioUpload.project(original)
+            if server.needsScenarioProject && project.count != 2 {
+                throw MCPActionError("Choose a Scenario team and project before uploading audio.")
+            }
+            var args: [String: Any] = project
+            args["file_name"] = fileUrl.lastPathComponent
+            args["file_size"] = data.count
+            args["content_type"] = mime
+            args["kind"] = "audio"
+            let start = try await performToolCall(server: server, sessionId: sessionId,
+                                                  toolName: "upload_asset", arguments: args)
+            if start.result["isError"] as? Bool == true {
+                let message = extractPlainText(from: start.result)
+                throw MCPActionError(message.isEmpty ? "Scenario couldn’t finish the audio upload." : message)
+            }
+            let body = SunoClip.payload(start.result)
+            let sid = start.sessionId ?? sessionId
+            if let asset = body["asset_id"] as? String { return (asset, sid) }
+            let plan = try ScenarioAudioUpload(body, bytes: data.count)
+            for part in plan.parts {
+                try Task.checkCancellation()
+                var request = URLRequest(url: part.url)
+                request.httpMethod = "PUT"
+                let (_, response) = try await URLSession.shared.upload(for: request, from: data.subdata(in: part.range))
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    throw MCPActionError("Scenario couldn’t receive the entire file. Generation was not submitted.")
+                }
+            }
+            try Task.checkCancellation()
+            var finish = project
+            finish["upload_id"] = plan.id
+            let result = try await performToolCall(server: server, sessionId: sid,
+                                                   toolName: "upload_asset_complete", arguments: finish)
+            if result.result["isError"] as? Bool == true {
+                let message = extractPlainText(from: result.result)
+                throw MCPActionError(message.isEmpty ? "Scenario couldn’t finish the audio upload." : message)
+            }
+            return (SunoClip.payload(result.result)["asset_id"] as? String, result.sessionId ?? sid)
+        }
         let upRes = try await performToolCall(
             server: server,
             sessionId: sessionId,
@@ -1168,7 +1500,9 @@ final class MCPClientManager {
         return (nil, nextSid)
     }
 
-    private static func findAsyncJobId(in obj: [String: Any], text: String) -> String? {
+    private static func findAsyncJobId(in result: [String: Any], text: String) -> String? {
+        let obj = SunoClip.payload(result)
+        if let job = obj["job"] as? [String: Any], let id = (job["id"] ?? job["job_id"]) as? String { return id }
         for key in ["jobId", "job_id", "predictionId", "prediction_id"] {
             if let v = obj[key] as? String, !v.isEmpty { return v }
         }
@@ -1187,21 +1521,22 @@ final class MCPClientManager {
         server: MCPServerConfig,
         sessionId: String?,
         remoteJobId: String,
-        hasJobsWait: Bool,
-        hasJobGet: Bool,
+        original: [String: Any],
         onStatus: @escaping @Sendable (String) -> Void
     ) async throws -> [String: Any]? {
-        if hasJobsWait {
+        if let wait = server.cachedTools.first(where: { $0.name == "jobs_wait" }),
+           let args = MCPModelJob.lookupArguments(wait, job: remoteJobId, original: original) {
             onStatus("Waiting for remote audio job \(remoteJobId)…")
             let res = try await performToolCall(
                 server: server,
                 sessionId: sessionId,
                 toolName: "jobs_wait",
-                arguments: ["jobIds": [remoteJobId]]
+                arguments: args
             )
             return res.result
         }
-        if hasJobGet {
+        if let get = server.cachedTools.first(where: { $0.name == "job_get" }),
+           let args = MCPModelJob.lookupArguments(get, job: remoteJobId, original: original) {
             let terminalStatuses: Set<String> = ["success", "succeeded", "completed", "done", "failed", "failure", "error", "cancelled", "canceled"]
             let activeStatuses: Set<String> = ["queued", "pending", "starting", "running", "processing", "in_progress", "in-progress"]
             for attempt in 1...60 {
@@ -1211,10 +1546,15 @@ final class MCPClientManager {
                     server: server,
                     sessionId: sessionId,
                     toolName: "job_get",
-                    arguments: ["jobId": remoteJobId]
+                    arguments: args
                 )
+                // Providers can complete with binary content and no status text.
+                let blocks = res.result["content"] as? [[String: Any]] ?? []
+                if res.result["isError"] as? Bool == true || blocks.contains(where: {
+                    ["audio", "image", "resource"].contains($0["type"] as? String ?? "")
+                }) { return res.result }
                 let txt = extractPlainText(from: res.result)
-                if let parsed = parseEmbeddedJsonObject(txt) {
+                if let parsed = res.result["structuredContent"] as? [String: Any] ?? parseEmbeddedJsonObject(txt) {
                     let jobObj = (parsed["job"] as? [String: Any]) ?? parsed
                     let statusVal = ((jobObj["status"] as? String) ?? (jobObj["state"] as? String) ?? "").lowercased()
                     if terminalStatuses.contains(statusVal) {
@@ -1243,11 +1583,11 @@ final class MCPClientManager {
 
     // MARK: - Universal Audio Output Extractor (Native MCP Audio, Data URIs, URLs & Local Paths)
 
-    private static func extractAudioAssets(from result: [String: Any], server: MCPServerConfig) async -> [MCPOutputAudioAsset] {
+    private static func extractAudioAssets(from result: [String: Any], server: MCPServerConfig, downloadURL: String? = nil) async -> [MCPOutputAudioAsset] {
         var assets: [MCPOutputAudioAsset] = []
         var seenSources = Set<String>()
 
-        func appendSaved(data: Data, ext: String, mime: String, sourceTag: String, sourceUrl: String? = nil) {
+        func appendSaved(data: Data, ext: String, mime: String, sourceTag: String, sourceUrl: String? = nil, label: String? = nil) {
             guard !data.isEmpty, !seenSources.contains(sourceTag) else { return }
             seenSources.insert(sourceTag)
             let salt = UUID().uuidString.prefix(6)
@@ -1260,6 +1600,7 @@ final class MCPClientManager {
                     index: assets.count,
                     localPath: dst.path,
                     filename: name,
+                    label: label,
                     mimeType: mime,
                     bytes: data.count,
                     durationSec: dur,
@@ -1269,7 +1610,7 @@ final class MCPClientManager {
         }
 
         // 1. Native MCP content blocks (`audio`, `resource`, `text`)
-        var candidateUrls: [String] = []
+        var candidateUrls: [String] = downloadURL.map { [$0] } ?? []
         var candidateLocalPaths: [String] = []
 
         if let content = result["content"] as? [[String: Any]] {
@@ -1278,7 +1619,8 @@ final class MCPClientManager {
                 if type == "audio", let b64 = block["data"] as? String, let data = Data(base64Encoded: b64) {
                     let mime = (block["mimeType"] as? String) ?? "audio/wav"
                     let ext = extForAudioMime(mime) ?? sniffAudioFormat(data)?.0 ?? "wav"
-                    appendSaved(data: data, ext: ext, mime: mime, sourceTag: "b64:\(data.count):\(assets.count)")
+                    appendSaved(data: data, ext: ext, mime: mime, sourceTag: "b64:\(data.count):\(assets.count)",
+                                label: (block["title"] ?? block["name"]) as? String)
                 } else if type == "resource", let res = block["resource"] as? [String: Any] {
                     let mime = (res["mimeType"] as? String) ?? ""
                     if let blob = res["blob"] as? String, let data = Data(base64Encoded: blob),
@@ -1308,12 +1650,16 @@ final class MCPClientManager {
                   FileManager.default.fileExists(atPath: path) else { continue }
             let url = URL(fileURLWithPath: path)
             if let data = try? Data(contentsOf: url), let sniff = sniffAudioFormat(data) {
-                appendSaved(data: data, ext: sniff.0, mime: sniff.1, sourceTag: "file:\(path)", sourceUrl: path)
+                appendSaved(data: data, ext: sniff.0, mime: sniff.1, sourceTag: "file:\(path)", sourceUrl: path, label: url.deletingPathExtension().lastPathComponent)
             }
         }
 
         // 4. Download & verify remote HTTPS audio URLs (capped at 128 MB)
-        for urlStr in candidateUrls.prefix(8) {
+        // A link can be repeated in text and structuredContent. Count unique
+        // files before applying the engine's 24-track batch limit.
+        var links = Set<String>()
+        for urlStr in candidateUrls.filter({ links.insert($0).inserted }).prefix(24) {
+            if Task.isCancelled { break }
             guard !seenSources.contains("url:\(urlStr)"),
                   let u = URL(string: urlStr),
                   (u.scheme == "https" || u.scheme == "http") else { continue }
@@ -1402,7 +1748,7 @@ final class MCPClientManager {
         return [".wav", ".mp3", ".flac", ".ogg", ".opus", ".m4a", ".aac", ".aiff", ".aif"].contains { low.hasSuffix($0) }
     }
 
-    private nonisolated static func sniffAudioFormat(_ data: Data) -> (String, String)? {
+    nonisolated static func sniffAudioFormat(_ data: Data) -> (String, String)? {
         guard data.count >= 12 else { return nil }
         let b = [UInt8](data.prefix(12))
         // RIFF....WAVE
@@ -1494,7 +1840,7 @@ final class MCPClientManager {
         guard let arr = result["tools"] as? [[String: Any]] else { return [] }
         return arr.compactMap { item in
             guard let name = item["name"] as? String, !name.isEmpty else { return nil }
-            let title = item["title"] as? String
+            let title = item["title"] as? String ?? (item["annotations"] as? [String: Any])?["title"] as? String
             let desc = (item["description"] as? String) ?? ""
             let schemaObj = item["inputSchema"] ?? ["type": "object", "properties": [:]]
             let schemaJson: String = {
@@ -1515,8 +1861,9 @@ final class MCPClientManager {
                 return nil
             }
             if !parts.isEmpty { return parts.joined(separator: "\n") }
+            if result["structuredContent"] == nil { return "" }
         }
-        if let d = try? JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted]),
+        if let d = try? JSONSerialization.data(withJSONObject: result["structuredContent"] ?? result, options: [.prettyPrinted]),
            let s = String(data: d, encoding: .utf8) {
             return s
         }

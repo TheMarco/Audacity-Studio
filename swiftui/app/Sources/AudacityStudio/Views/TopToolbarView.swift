@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import CAudacityEngine
 
 private struct WindowDragHandle: NSViewRepresentable {
     final class DragNSView: NSView {
@@ -10,240 +9,147 @@ private struct WindowDragHandle: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
-/// Final Cut Pro / Logic Pro Unified 48pt Control Bar
-/// - Clean flat architecture (no nested bezels or glowing button shadows)
-/// - Truly centered Transport + 19pt OLED Timecode (isolated to `telemetry` so toolbar never re-layouts at 60Hz!)
+/// Keep the transport centered independently of the variable-width side groups.
 struct TopToolbarView: View {
     @Bindable var store: StudioStore
 
     var body: some View {
         GeometryReader { geo in
-            let compact = geo.size.width < 1340
+            let compact = geo.size.width < 1330
             ZStack {
-                // Draggable titlebar background
                 StudioTheme.bgHeader
                 WindowDragHandle()
-
-                // Collision-proof 3-zone Apple Pro control bar (never overlaps even at 1180px minWidth!)
-                HStack(spacing: 8) {
-                    // Left Cluster: Sidebar Toggle + [Waveform | Multitrack] + Undo/Redo
-                    HStack(spacing: 6) {
-                        ProIconButton(
-                            systemName: "sidebar.left",
-                            isActive: store.showSidebar,
-                            activeColor: Color(white: 0.32),
-                            size: 26,
-                            iconSize: 12,
-                            helpText: "Toggle Left Inspector & FX Rack"
-                        ) {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                store.showSidebar.toggle()
-                            }
-                        }
-
-                        // Segmented [ Waveform | Multitrack ] Mode Switcher
-                        HStack(spacing: 2) {
-                            modePill(mode: .waveform, icon: "waveform", compact: compact)
-                            modePill(mode: .multitrack, icon: "rectangle.stack", compact: compact)
-                        }
-                        .padding(2)
-                        .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
-
-                        HStack(spacing: 1) {
-                            ProIconButton(systemName: "arrow.uturn.backward", size: 24, iconSize: 11, helpText: "Undo (⌘Z)") {
-                                store.undo()
-                            }
-                            .disabled(!store.snapshot.canUndo)
-                            .opacity(store.snapshot.canUndo ? 1 : 0.32)
-
-                            ProIconButton(systemName: "arrow.uturn.forward", size: 24, iconSize: 11, helpText: "Redo (⇧⌘Z)") {
-                                store.redo()
-                            }
-                            .disabled(!store.snapshot.canRedo)
-                            .opacity(store.snapshot.canRedo ? 1 : 0.32)
-                        }
-                    }
-
-                    Spacer(minLength: 6)
-
-                    // Center Hero: Transport + 19pt OLED Timecode (isolated leaf observer!)
-                    ToolbarTransportCenterView(store: store, telemetry: store.telemetry, compact: compact)
-
-                    Spacer(minLength: 6)
-
-                    // Right Cluster: Workspace Menu + Console + AI & MCP + Agent Hub + Import + Export
-                    HStack(spacing: 5) {
-                        Menu {
-                            ForEach(WorkspacePreset.allCases) { preset in
-                                Button {
-                                    withAnimation(.easeOut(duration: 0.16)) {
-                                        store.applyWorkspace(preset)
-                                    }
-                                } label: {
-                                    HStack {
-                                        Text(preset.rawValue)
-                                        if store.workspacePreset == preset { Image(systemName: "checkmark") }
-                                    }
-                                }
-                            }
-                            Divider()
-                            Button("Load Multitrack Demo Session") { store.createStarterSession() }
-                            Button("Nyquist Prompt IDE…") { store.showNyquistPromptSheet = true }
-                            Button("Macros & Batch Processing…") { store.showMacrosSheet = true }
-                            Button("Audio Hardware & Preferences…") { store.showPreferencesSheet = true }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "rectangle.3.group")
-                                    .font(.system(size: 11, weight: .medium))
-                                if !compact {
-                                    Text(store.workspacePreset.rawValue)
-                                        .font(.system(size: 11.5, weight: .medium))
-                                        .lineLimit(1)
-                                }
-                            }
-                            .foregroundStyle(StudioTheme.textPrimary)
-                            .padding(.horizontal, compact ? 7 : 8)
-                            .frame(height: 26)
-                            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
-                        }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .help("Workspace Layout & Tools (\(store.workspacePreset.rawValue))")
-
-                        ProIconButton(
-                            systemName: "slider.vertical.3",
-                            isActive: store.showBottomDock,
-                            activeColor: Color(white: 0.32),
-                            size: 26,
-                            iconSize: 12,
-                            helpText: "Toggle Mixing Console & Meters"
-                        ) {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                store.showBottomDock.toggle()
-                            }
-                        }
-
-                        // AI & MCP Studio (Audio Generation MCP Client)
-                        Button { store.showMCPStudioSheet = true } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(Color(red: 0.62, green: 0.65, blue: 1.0))
-                                Text(compact ? "AI" : "AI & MCP")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(StudioTheme.textPrimary)
-                                    .lineLimit(1)
-                                let running = store.mcpClient.jobs.filter { $0.status == .running }.count
-                                if running > 0 {
-                                    Text("\(running)")
-                                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 4.5)
-                                        .padding(.vertical, 1)
-                                        .background(Color.indigo, in: Capsule())
-                                }
-                            }
-                            .padding(.horizontal, compact ? 7 : 8.5)
-                            .frame(height: 26)
-                            .background(Color(red: 0.25, green: 0.24, blue: 0.45).opacity(0.42), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color(red: 0.46, green: 0.48, blue: 0.96).opacity(0.45), lineWidth: 0.6))
-                        }
-                        .buttonStyle(.plain)
-                        .help("AI & MCP Studio — Connect Any Audio Generation MCP (⇧⌘M)")
-
-                        // Agent Hub (Local MCP Server Indicator)
-                        Button { store.showAgentHubSheet = true } label: {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(store.localMCPServer.isRunning ? StudioTheme.meterGreen : StudioTheme.textMuted.opacity(0.5))
-                                    .frame(width: 6, height: 6)
-                                Image(systemName: "network")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(store.localMCPServer.isRunning ? StudioTheme.textPrimary : StudioTheme.textSecondary)
-                            }
-                            .padding(.horizontal, 7)
-                            .frame(height: 26)
-                            .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(
-                                store.localMCPServer.isRunning ? StudioTheme.meterGreen.opacity(0.45) : StudioTheme.borderLight,
-                                lineWidth: 0.6
-                            ))
-                        }
-                        .buttonStyle(.plain)
-                        .help(store.localMCPServer.isRunning
-                              ? "Agent Hub · Local MCP Server Listening on 127.0.0.1:\(store.localMCPServer.port) (⌥⌘M)"
-                              : "Agent Hub · Local MCP Server & Provenance (⌥⌘M)")
-
-                        Button { store.importAudioPanel() } label: {
-                            Image(systemName: "square.and.arrow.down")
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(StudioTheme.textPrimary)
-                                .frame(width: 28, height: 26)
-                                .background(Color.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.5))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Import Audio Files… (⇧⌘I)")
-
-                        Button { store.showExportSheet = true } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "square.and.arrow.up")
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                Text("Export")
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, compact ? 9 : 11)
-                            .frame(height: 26)
-                            .background(StudioTheme.auditionBlue, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
-                        }
-                        .buttonStyle(.plain)
-                        .help("Export Audio / Export Multiple… (⇧⌘E)")
-                    }
+                HStack(spacing: 0) {
+                    editorControls
+                    Spacer(minLength: 0)
+                    utilities(compact: compact)
                 }
                 .padding(.horizontal, 12)
+                ToolbarTransportCenterView(store: store, telemetry: store.telemetry, compact: compact)
+                    .fixedSize()
             }
         }
-        .frame(height: 46)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(StudioTheme.border).frame(height: 1)
+        .frame(height: 56)
+        .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
+    }
+
+    private var editorControls: some View {
+        HStack(spacing: 7) {
+            ProIconButton(systemName: "square.and.arrow.down", size: 30, iconSize: 14,
+                          helpText: "Import Audio (⇧⌘I)") { store.importAudioPanel() }
+            HStack(spacing: 1) {
+                modeButton(.waveform, icon: "waveform", shortcut: "⌘1")
+                modeButton(.multitrack, icon: "rectangle.stack", shortcut: "⌘2")
+            }
+            .padding(2)
+            .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 7))
+            HStack(spacing: 0) {
+                ProIconButton(systemName: "arrow.uturn.backward", helpText: "Undo (⌘Z)") { store.undo() }
+                    .disabled(!store.snapshot.canUndo)
+                ProIconButton(systemName: "arrow.uturn.forward", helpText: "Redo (⇧⌘Z)") { store.redo() }
+                    .disabled(!store.snapshot.canRedo)
+            }
         }
     }
 
-    private func modePill(mode: EditorMode, icon: String, compact: Bool) -> some View {
-        let active = store.editorMode == mode
-        return Button {
-            withAnimation(.easeOut(duration: 0.16)) {
-                store.switchEditorMode(mode)
-            }
-        } label: {
-            HStack(spacing: 4) {
+    private func modeButton(_ mode: EditorMode, icon: String, shortcut: String) -> some View {
+        let selected = store.editorMode == mode
+        return Button { store.switchEditorMode(mode) } label: {
+            HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .medium))
-                if !compact {
-                    Text(mode.rawValue)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .lineLimit(1)
-                }
+                Text(mode.rawValue)
             }
-            .padding(.horizontal, compact ? 8 : 9)
-            .frame(height: 22)
-            .foregroundStyle(active ? .white : StudioTheme.textSecondary)
-            .background(
-                active ? Color(white: 0.25) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 4.5, style: .continuous)
-            )
+            .font(StudioTheme.controlFont)
+            .foregroundStyle(selected ? .white : StudioTheme.textSecondary)
+            .padding(.horizontal, 8)
+            .frame(height: 25)
+            .background(selected ? Color(white: 0.27) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("\(mode.rawValue) Editor")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help("\(mode.rawValue) Editor (\(shortcut))")
+    }
+
+    private func panel(_ icon: String, _ active: Bool, _ help: String, action: @escaping () -> Void) -> some View {
+        ProIconButton(systemName: icon, isActive: active, activeColor: StudioTheme.bgControl,
+                      size: 28, iconSize: 14, helpText: help, action: action)
+    }
+
+    private func utilities(compact: Bool) -> some View {
+        HStack(spacing: 6) {
+            Menu {
+                WorkspaceMenuItems(store: store)
+                Divider()
+                Button(store.panelsHidden ? "Restore Panels" : "Focus Editor") { store.toggleEditorFocus() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "rectangle.3.group")
+                    if !compact { Text("Workspace") }
+                }
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .accessibilityLabel("Workspaces")
+            .help("Workspace · \(store.workspaceName)")
+
+            HStack(spacing: 1) {
+                panel("sidebar.left", store.sidebarVisible, "Toggle Sidebar (⌥⌘S)") { store.toggleSidebar() }
+                panel("rectangle.bottomthird.inset.filled", store.dockVisible, "Toggle Bottom Panel") { store.toggleDock() }
+                panel("sidebar.right", store.inspectorVisible, "Toggle Inspector (⌥⌘I)") { store.toggleInspector() }
+            }
+            .padding(2)
+            .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 7))
+
+            let running = store.mcpClient.jobs.filter { $0.status == .running }.count
+            let listening = store.localMCPServer.isRunning
+            Menu {
+                Button("Load Multitrack Demo Session") { store.createStarterSession() }
+                Button("Nyquist Prompt IDE…") { store.showNyquistPromptSheet = true }
+                Button("Macros & Batch Processing…") { store.showMacrosSheet = true }
+                Button("Audio Hardware & Preferences…") { store.showPreferencesSheet = true }
+                Divider()
+                Button("AI & MCP Studio…") { store.showMCPStudioSheet = true }
+                Button("Agent Hub…") { store.showAgentHubSheet = true }
+                if listening || running > 0 {
+                    Divider()
+                    if listening { Text("Listening on port \(store.localMCPServer.port)") }
+                    if running > 0 { Text("Running jobs: \(running)") }
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 27, height: 26)
+                    .overlay(alignment: .topTrailing) {
+                        if listening || running > 0 {
+                            Circle().fill(running > 0 ? StudioTheme.auditionBlue : StudioTheme.meterGreen)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("More tools")
+            .accessibilityValue("\(running) running jobs\(listening ? ", listening" : "")")
+            .help("More tools · Audio preferences, macros, AI and Agent Hub")
+            Button { store.showExportSheet = true } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+                    .padding(.horizontal, 11)
+                    .frame(height: 28)
+                    .foregroundStyle(.white)
+                    .background(StudioTheme.actionBlue, in: RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .help("Export Audio (⇧⌘E)")
+        }
+        .font(StudioTheme.controlFont)
+        .foregroundStyle(StudioTheme.textPrimary)
     }
 }
 
-/// Isolated 60Hz leaf view — ONLY this view re-renders for timecode & compact master meter ticks!
+/// Transport buttons observe playback state independently of the live display.
 private struct ToolbarTransportCenterView: View {
     @Bindable var store: StudioStore
     let telemetry: PlaybackTelemetryStore
@@ -253,18 +159,18 @@ private struct ToolbarTransportCenterView: View {
         HStack(spacing: compact ? 8 : 10) {
             // Flat Transport Controls
             HStack(spacing: 2) {
-                ProIconButton(systemName: "backward.end.fill", size: 26, iconSize: 11.5, helpText: "Return to Start (Home / J)") {
+                ProIconButton(systemName: "backward.end.fill", size: 30, iconSize: 13, helpText: "Return to Start (Home / J)") {
                     store.jumpToStart()
                 }
-                ProIconButton(systemName: "stop.fill", size: 26, iconSize: 11.5, helpText: "Stop") {
+                ProIconButton(systemName: "stop.fill", size: 30, iconSize: 13, helpText: "Stop") {
                     store.stopTransport()
                 }
                 ProIconButton(
                     systemName: (telemetry.playing && !telemetry.paused) ? "pause.fill" : "play.fill",
                     isActive: telemetry.playing && !telemetry.paused,
                     activeColor: StudioTheme.meterGreen,
-                    size: 28,
-                    iconSize: 12,
+                    size: 32,
+                    iconSize: 15,
                     helpText: "Play / Pause (Space)"
                 ) {
                     store.togglePlayPause()
@@ -273,8 +179,9 @@ private struct ToolbarTransportCenterView: View {
                     systemName: "record.circle.fill",
                     isActive: telemetry.recording,
                     activeColor: StudioTheme.recordRed,
-                    size: 26,
-                    iconSize: 12,
+                    inactiveColor: StudioTheme.recordRed,
+                    size: 30,
+                    iconSize: 15,
                     helpText: "Record (⇧⌘R)"
                 ) {
                     store.toggleRecord()
@@ -283,8 +190,8 @@ private struct ToolbarTransportCenterView: View {
                     systemName: "repeat",
                     isActive: store.loopEnabled,
                     activeColor: StudioTheme.auditionBlue,
-                    size: 26,
-                    iconSize: 11.5,
+                    size: 30,
+                    iconSize: 13,
                     helpText: "Loop Playback (L)"
                 ) {
                     store.setLoopEnabled(!store.loopEnabled)
@@ -293,97 +200,141 @@ private struct ToolbarTransportCenterView: View {
                     systemName: "mic.fill",
                     isActive: telemetry.monitoring,
                     activeColor: StudioTheme.muteOrange,
-                    size: 26,
-                    iconSize: 11.5,
+                    size: 30,
+                    iconSize: 13,
                     helpText: "Input Monitoring"
                 ) {
                     store.toggleMonitoring()
                 }
             }
 
-            // Clean Flat Recessed OLED Readout (fixed timecode width = zero horizontal jitter!)
-            HStack(spacing: compact ? 8 : 11) {
-                // Clickable 19pt SF Mono Timecode
-                Button {
-                    let all = TimeDisplayFormat.allCases
-                    if let i = all.firstIndex(of: store.timeFormat) {
-                        store.timeFormat = all[(i + 1) % all.count]
-                    }
-                } label: {
-                    Text(store.formatTime(telemetry.playhead))
-                        .font(.system(size: 18, weight: .medium, design: .monospaced))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .foregroundStyle(telemetry.recording ? StudioTheme.recordRed : StudioTheme.timecodeGreen)
-                        .frame(width: 124, alignment: .leading)
-                }
-                .buttonStyle(.plain)
-                .help("Click to cycle Timecode / Bars:Beats / Samples")
-
-                Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 22)
-
-                // Tempo & Signature
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(String(format: "%.0f BPM", store.snapshot.tempo))
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(StudioTheme.textPrimary)
-                    Text("\(store.snapshot.timeSigUpper)/\(store.snapshot.timeSigLower) · \(String(format: "%.1fk", store.snapshot.sampleRate / 1000.0))")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(StudioTheme.textMuted)
-                }
-                .fixedSize()
-                .contextMenu {
-                    Menu("Project Tempo") {
-                        ForEach([80, 90, 100, 110, 120, 128, 140, 160], id: \.self) { bpm in
-                            Button("\(bpm) BPM") {
-                                _ = au_project_set_tempo(Double(bpm))
-                                store.refreshSnapshot()
-                            }
-                        }
-                    }
-                    Menu("Time Signature") {
-                        ForEach([(4, 4), (3, 4), (6, 8), (5, 4), (7, 8)], id: \.0) { sig in
-                            Button("\(sig.0)/\(sig.1)") {
-                                _ = au_project_set_time_signature(Int32(sig.0), Int32(sig.1))
-                                store.refreshSnapshot()
-                            }
-                        }
-                    }
-                }
-                .help("Right-click to change Project Tempo or Time Signature")
-
-                Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 22)
-
-                // Compact Calibrated Horizontal Stereo Meter + Generous 20x20 Resettable Clip LED
-                HStack(spacing: 4) {
-                    StudioLevelMeter(
-                        peakL: telemetry.masterMeter.peakL,
-                        peakR: telemetry.masterMeter.peakR,
-                        rmsL: telemetry.masterMeter.rmsL,
-                        rmsR: telemetry.masterMeter.rmsR,
-                        holdL: telemetry.masterPeakHoldL,
-                        holdR: telemetry.masterPeakHoldR,
-                        vertical: false
-                    )
-                    .frame(width: compact ? 52 : 68, height: 11)
-
-                    Button { telemetry.masterClipped = false } label: {
-                        Circle()
-                            .fill(telemetry.masterClipped ? StudioTheme.recordRed : Color.white.opacity(0.16))
-                            .frame(width: 7, height: 7)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Master Clip LED (Click to reset)")
-                }
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderLight, lineWidth: 0.6))
+            TransportDisplay(store: store, compact: compact)
         }
+    }
+}
+
+struct WorkspaceCommands: Commands {
+    let store: StudioStore
+
+    var body: some Commands {
+        CommandMenu("Workspace") {
+            Group {
+                Button(store.panelsHidden ? "Restore Panels" : "Focus Editor") { store.toggleEditorFocus() }
+                    .keyboardShortcut("0", modifiers: [.command, .option])
+                Button(store.sidebarVisible ? "Hide Sidebar" : "Show Sidebar") { store.toggleSidebar() }
+                    .keyboardShortcut("s", modifiers: [.command, .option])
+                Button(store.inspectorVisible ? "Hide Inspector" : "Show Inspector") { store.toggleInspector() }
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                Button("Show Effects Rack") { store.revealSidebar(.effects) }
+                    .keyboardShortcut("f", modifiers: [.command, .option])
+                Button("Toggle Mixer") { store.toggleDock(.mixer) }
+                    .keyboardShortcut("3", modifiers: .command)
+                Button("Toggle Meters & Scope") { store.toggleDock(.analysis) }
+                    .keyboardShortcut("4", modifiers: .command)
+                Divider()
+                Menu("Navigate") {
+                    Button("Previous Audio Track") { store.navigateTrack(by: -1) }
+                        .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                    Button("Next Audio Track") { store.navigateTrack(by: 1) }
+                        .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                    Divider()
+                    Button("Previous Clip") { store.navigateClip(by: -1) }
+                        .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                    Button("Next Clip") { store.navigateClip(by: 1) }
+                        .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                }
+                .disabled(store.telemetry.recording)
+                Divider()
+                WorkspaceMenuItems(store: store)
+            }
+            .disabled(store.hasOpenSheet)
+        }
+    }
+}
+
+struct WorkspaceMenuItems: View {
+    let store: StudioStore
+
+    var body: some View {
+        ForEach(WorkspacePreset.allCases) { preset in
+            Button { store.applyWorkspace(preset) } label: {
+                workspaceLabel(preset.rawValue)
+            }
+        }
+        if !store.customWorkspaces.isEmpty {
+            Divider()
+            ForEach(store.customWorkspaces, id: \.self) { name in
+                Button { store.applyCustomWorkspace(name) } label: { workspaceLabel(name) }
+            }
+        }
+        Divider()
+        Group {
+            Button("Save Workspace As…") { store.activeSheet = .workspace(.create) }
+            Button("Update “\(store.workspaceName)”") { store.saveWorkspace(startup: false) }
+            Button("Save “\(store.workspaceName)” as Startup") { store.saveWorkspace() }
+        }
+        .disabled(store.isEditorFocused || store.showingStartPage)
+        if store.customWorkspace != nil {
+            Button("Rename Workspace…") { store.activeSheet = .workspace(.rename) }
+            Button("Delete Workspace…") { store.activeSheet = .workspace(.delete) }
+        } else {
+            Button("Reset \(store.workspaceName) Layout") { store.resetWorkspace() }
+        }
+    }
+
+    @ViewBuilder
+    private func workspaceLabel(_ name: String) -> some View {
+        if store.workspaceName == name { Label(name, systemImage: "checkmark") }
+        else { Text(name) }
+    }
+}
+
+struct WorkspaceDialog: View {
+    let store: StudioStore
+    let action: WorkspaceAction
+    @State private var draft = ""
+    @FocusState private var editing: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let deleting = action == .delete
+        let renaming = action == .rename
+        let valid = store.validWorkspaceName(draft, renaming: renaming) != nil
+        VStack(alignment: .leading, spacing: 14) {
+            Text(deleting ? "Delete “\(store.workspaceName)”?" : (renaming ? "Rename Workspace" : "Save Workspace As"))
+                .font(.headline)
+            if deleting {
+                Text("The current panels and project will stay open.")
+            } else {
+                TextField("Workspace name", text: $draft)
+                    .focused($editing)
+                    .onAppear {
+                        if renaming { draft = store.workspaceName }
+                        editing = true
+                    }
+                Text(!draft.isEmpty && !valid && draft != store.customWorkspace
+                     ? "Choose a unique name of up to 48 characters."
+                     : "Saves your panels, grid, time format and spectral display on this Mac.")
+                    .font(StudioTheme.captionFont)
+                    .foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(deleting ? "Delete" : (renaming ? "Rename" : "Save"),
+                       role: deleting ? .destructive : nil) {
+                    switch action {
+                    case .create: store.createWorkspace(draft)
+                    case .rename: store.renameWorkspace(draft)
+                    case .delete: store.resetWorkspace()
+                    }
+                    dismiss()
+                }
+                .disabled(!deleting && !valid)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 376)
     }
 }

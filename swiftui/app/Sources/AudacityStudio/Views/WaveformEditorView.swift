@@ -32,12 +32,12 @@ struct WaveformEditorView: View {
     private var activeTrack: TrackModel? { store.selectedTrack }
 
     private func trackDuration(for track: TrackModel) -> Double {
-        max(0.01, store.trackEndTime(track))
+        max(0.000001, store.trackEndTime(track))
     }
 
     private func viewRange(for track: TrackModel) -> (Double, Double) {
         let dur = trackDuration(for: track)
-        let f0 = max(0.0, min(0.998, store.waveformViewStartFrac))
+        let f0 = max(0.0, min(1.0 - 0.0005, store.waveformViewStartFrac))
         let f1 = max(f0 + 0.0005, min(1.0, store.waveformViewEndFrac))
         return (f0 * dur, f1 * dur)
     }
@@ -78,150 +78,159 @@ struct WaveformEditorView: View {
         }
     }
 
-    var body: some View {
-        let hasClips = !(activeTrack?.clips ?? []).isEmpty
-        return VStack(spacing: 0) {
-            // Contextual Waveform & Spectral Strip (collision-safe down to 1180px with Sidebar open!)
-            HStack(spacing: 8) {
-                if let tr = activeTrack {
-                    Circle()
-                        .fill(StudioTheme.trackColor(tr.colorIndex))
-                        .frame(width: 7, height: 7)
-                    Text(tr.name)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(StudioTheme.textPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text("\(Int(tr.sampleRate ?? store.snapshot.sampleRate))Hz · \((tr.channels ?? 2) == 1 ? "M" : "ST") · \((tr.clips ?? []).count)c")
-                        .font(.system(size: 10.5, design: .monospaced))
+    private struct AdaptiveActionLabel: LabelStyle {
+        let compact: Bool
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 4) {
+                configuration.icon
+                if !compact { configuration.title }
+            }
+            .font(StudioTheme.labelFont)
+            .foregroundStyle(StudioTheme.textPrimary)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .frame(height: 23)
+            .background(StudioTheme.bgControl, in: RoundedRectangle(cornerRadius: 5))
+        }
+    }
+
+    @ViewBuilder
+    private var spectralOptions: some View {
+        Picker("Frequency scale", selection: $store.spectrogramScaleMode) {
+            Text("Log").tag(1)
+            Text("Lin").tag(0)
+            Text("Mel").tag(2)
+        }.help("Spectrogram Frequency Scale")
+        Picker("FFT size", selection: $store.spectrogramFftSize) {
+            ForEach([512, 1024, 2048, 4096], id: \.self) { n in Text(String(n)).tag(n) }
+        }.help("Spectrogram FFT Window Size")
+        Picker("Color map", selection: $store.spectrogramColormap) {
+            Text("Magma").tag(0)
+            Text("Glacier").tag(1)
+            Text("Mono").tag(2)
+        }.help("Spectrogram Color Map")
+    }
+
+    private func waveformTools(width: CGFloat, hasClips: Bool) -> some View {
+        let compact = width < 730
+        let range = store.snapshot.selection
+        return HStack(spacing: 8) {
+            if let tr = activeTrack {
+                Circle()
+                    .fill(StudioTheme.trackColor(tr.colorIndex))
+                    .frame(width: 7, height: 7)
+                Text(tr.name)
+                    .font(StudioTheme.titleFont)
+                    .foregroundStyle(StudioTheme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if width > 840 {
+                    Text("\(Int(tr.sampleRate ?? store.snapshot.sampleRate)) Hz · \((tr.channels ?? 2) == 1 ? "Mono" : "Stereo")")
+                        .font(StudioTheme.captionFont)
                         .foregroundStyle(StudioTheme.textMuted)
                         .lineLimit(1)
                         .layoutPriority(-1)
-                } else {
-                    Text("No Audio Track Selected")
-                        .font(.system(size: 12))
-                        .foregroundStyle(StudioTheme.textMuted)
-                        .lineLimit(1)
                 }
+            } else {
+                Text("No Audio Track Selected")
+                    .font(.system(size: 12))
+                    .foregroundStyle(StudioTheme.textMuted)
+                    .lineLimit(1)
+            }
 
-                Spacer(minLength: 6)
+            Spacer(minLength: 6)
 
-                HStack(spacing: 6) {
-                    // Waveform Zoom controls (playhead-anchored!)
-                    HStack(spacing: 2) {
-                        ProIconButton(systemName: "minus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom Out Waveform (-)") {
-                            store.zoom(by: 0.65)
-                        }
-                        Button("Fit") {
-                            store.waveformViewStartFrac = 0.0
-                            store.waveformViewEndFrac = 1.0
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(StudioTheme.textSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
-                        ProIconButton(systemName: "plus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom In Waveform (+)") {
-                            store.zoom(by: 1.55)
-                        }
+            HStack(spacing: 6) {
+                // Waveform Zoom controls (playhead-anchored!)
+                HStack(spacing: 2) {
+                    ProIconButton(systemName: "minus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom Out Waveform (-)") {
+                        store.zoom(by: 0.65)
                     }
-                    .disabled(!hasClips)
-                    .opacity(hasClips ? 1 : 0.4)
-
-                    Rectangle().fill(StudioTheme.borderSubtle).frame(width: 1, height: 15)
-
-                    ProIconButton(
-                        systemName: "waveform.path.ecg.rectangle",
-                        isActive: store.showSpectralDisplay,
-                        activeColor: StudioTheme.muteOrange,
-                        size: 22,
-                        iconSize: 10.5,
-                        helpText: "Toggle Spectral Frequency Display (⌘⇧D)"
-                    ) {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            store.showSpectralDisplay.toggle()
-                        }
-                    }
-
-                    if store.showSpectralDisplay {
-                        Picker("", selection: $store.spectrogramScaleMode) {
-                            Text("Log").tag(1)
-                            Text("Lin").tag(0)
-                            Text("Mel").tag(2)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .controlSize(.small)
-                        .frame(width: 60)
-                        .help("Spectrogram Frequency Scale")
-
-                        Picker("", selection: $store.spectrogramFftSize) {
-                            Text("512").tag(512)
-                            Text("1024").tag(1024)
-                            Text("2048").tag(2048)
-                            Text("4096").tag(4096)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .controlSize(.small)
-                        .frame(width: 66)
-                        .help("Spectrogram FFT Window Size")
-
-                        Picker("", selection: $store.spectrogramColormap) {
-                            Text("Magma").tag(0)
-                            Text("Glacier").tag(1)
-                            Text("Mono").tag(2)
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                        .controlSize(.small)
-                        .frame(width: 72)
-                    }
-
-                    Button {
-                        store.captureNoisePrint()
-                    } label: {
-                        Label("Noise Print", systemImage: "waveform.badge.magnifyingglass")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 7)
-                            .frame(height: 23)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    Button("Fit") {
+                        store.waveformViewStartFrac = 0.0
+                        store.waveformViewEndFrac = 1.0
                     }
                     .buttonStyle(.plain)
-                    .disabled(!hasClips)
-                    .opacity(hasClips ? 1 : 0.4)
+                    .fixedSize()
+                    .font(StudioTheme.captionFont)
+                    .foregroundStyle(StudioTheme.textSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                    ProIconButton(systemName: "plus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom In Waveform (+)") {
+                        store.zoom(by: 1.55)
+                    }
+                }
+                .disabled(!hasClips)
+                .opacity(hasClips ? 1 : 0.4)
 
-                    if store.snapshot.selection.hasSpectralRange {
+                Rectangle().fill(StudioTheme.borderSubtle).frame(width: 1, height: 15)
+
+                ProIconButton(
+                    systemName: "waveform.path.ecg.rectangle",
+                    isActive: store.showSpectralDisplay,
+                    activeColor: StudioTheme.muteOrange,
+                    size: 22,
+                    iconSize: 10.5,
+                    helpText: "Toggle Spectral Frequency Display (⌘⇧D)"
+                ) {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        store.showSpectralDisplay.toggle()
+                    }
+                }
+
+                if store.showSpectralDisplay {
+                    if compact {
+                        Menu { spectralOptions } label: {
+                            Image(systemName: "slider.horizontal.3")
+                        }
+                        .fixedSize()
+                        .menuStyle(.borderlessButton)
+                        .accessibilityLabel("Spectrogram settings")
+                        .help("Frequency scale, FFT size and color map")
+                    } else {
+                        spectralOptions
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                            .controlSize(.small)
+                            .fixedSize()
+                    }
+                }
+                if hasClips && range.hasTimeRange {
+                    Button { store.captureNoisePrint() } label: {
+                        Label("Noise Print", systemImage: "waveform.badge.magnifyingglass")
+                            .labelStyle(AdaptiveActionLabel(compact: compact))
+                    }
+                    .help("Capture Noise Print from Selection")
+                    if range.hasSpectralRange && store.showSpectralDisplay {
                         Button {
                             _ = store.applyEffectTargeted(
-                                pluginId: "nyquist:spectral-delete",
-                                trackId: activeTrack?.id ?? -1,
-                                t0: store.snapshot.selection.t0,
-                                t1: store.snapshot.selection.t1,
-                                f0: store.snapshot.selection.f0,
-                                f1: store.snapshot.selection.f1
+                                pluginId: "nyquist:spectral-delete", trackId: activeTrack?.id ?? -1,
+                                t0: range.t0, t1: range.t1, f0: range.f0, f1: range.f1
                             )
                         } label: {
-                            Label("Spectral Del", systemImage: "wand.and.stars")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
-                                .frame(height: 23)
-                                .background(StudioTheme.muteOrange, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            Label("Spectral Delete", systemImage: "wand.and.stars")
+                                .labelStyle(AdaptiveActionLabel(compact: compact))
                         }
-                        .buttonStyle(.plain)
+                        .help("Delete selected frequencies")
                     }
                 }
             }
-            .padding(.horizontal, 12)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 12)
+        .frame(height: 36)
+        .background(StudioTheme.bgPanel)
+        .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
+    }
+
+    var body: some View {
+        let hasClips = !(activeTrack?.clips ?? []).isEmpty
+        return VStack(spacing: 0) {
+            GeometryReader { bar in
+                waveformTools(width: bar.size.width, hasClips: hasClips)
+            }
             .frame(height: 36)
-            .background(StudioTheme.bgPanel)
-            .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
 
             if let track = activeTrack, !(track.clips ?? []).isEmpty {
                 GeometryReader { geo in
@@ -619,6 +628,12 @@ struct WaveformEditorView: View {
                                         .frame(width: 36, height: 2)
                                 }
                                 .studioCursor(.resizeUpDown)
+                                .onTapGesture(count: 2) { store.spectralSplitRatio = 0.48 }
+                                .modifier(StudioAdjustment(
+                                    name: "Spectrogram height", display: "\(Int(store.spectralSplitRatio * 100))%",
+                                    value: store.spectralSplitRatio, range: 0.2...0.8, step: 0.05, reset: 0.48,
+                                    set: { store.spectralSplitRatio = $0 }
+                                ))
                                 .gesture(
                                     DragGesture(minimumDistance: 1, coordinateSpace: .global)
                                         .onChanged { val in
@@ -783,7 +798,8 @@ struct WaveformEditorView: View {
                 range: -24...24,
                 defaultValue: 0,
                 accent: StudioTheme.auditionBlue,
-                size: 24
+                size: 24,
+                adjustmentName: "Waveform gain"
             )
 
             Text(String(format: "%+.1f dB", hudGainDb))

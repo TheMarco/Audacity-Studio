@@ -4,6 +4,160 @@ import CAudacityEngine
 
 final class EditorTests: XCTestCase {
     @MainActor
+    func testWorkspaceRoundTripAndFocus() throws {
+        let suite = "StudioWorkspaceTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = StudioStore(workspaceDefaults: defaults)
+        store.applyWorkspace(.mastering)
+        XCTAssertTrue(store.rackTargetMaster)
+        store.selectedRackSlotIndex = 3
+        store.applyWorkspace(.multitrack)
+        XCTAssertFalse(store.rackTargetMaster)
+        XCTAssertNil(store.selectedRackSlotIndex)
+        store.selectedRackSlotIndex = 2
+        store.selectedTrackId = 42
+        XCTAssertNil(store.selectedRackSlotIndex)
+        store.revealSidebar(.properties)
+        store.sidebarWidth = 342
+        store.trackHeight = 128
+        store.preferredDockHeight = 313
+        store.toggleDock()
+        store.toggleEditorFocus()
+        XCTAssertFalse(store.sidebarVisible)
+        XCTAssertFalse(store.dockVisible)
+        store.toggleEditorFocus()
+        XCTAssertTrue(store.sidebarVisible)
+        XCTAssertFalse(store.dockVisible)
+        store.saveWorkspace()
+        store.applyWorkspace(.mastering)
+        XCTAssertEqual(store.activeBottomTab, .analysis)
+        XCTAssertTrue(store.dockVisible)
+        store.applyWorkspace(.podcast)
+        XCTAssertFalse(store.rackTargetMaster)
+        XCTAssertEqual(store.activeSidebarTab, .markers)
+        let reopened = StudioStore(workspaceDefaults: defaults)
+        reopened.restoreWorkspacePreferences()
+        XCTAssertEqual(reopened.activeSidebarTab, .properties)
+        XCTAssertEqual(reopened.sidebarWidth, 342)
+        XCTAssertEqual(reopened.trackHeight, 128)
+        XCTAssertEqual(reopened.preferredDockHeight, 313)
+        XCTAssertFalse(reopened.dockVisible)
+        reopened.switchEditorMode(.waveform)
+        reopened.switchEditorMode(.multitrack)
+        XCTAssertFalse(reopened.dockVisible)
+        reopened.toggleEditorFocus()
+        reopened.revealSidebar(.effects)
+        XCTAssertFalse(reopened.isEditorFocused)
+        XCTAssertTrue(reopened.sidebarVisible)
+        reopened.resetWorkspace()
+        XCTAssertTrue(reopened.dockVisible)
+        XCTAssertNil(reopened.preferredDockHeight)
+        XCTAssertEqual(reopened.sidebarWidth, 290)
+        let fresh = StudioStore(workspaceDefaults: defaults)
+        fresh.restoreWorkspacePreferences()
+        XCTAssertTrue(fresh.savedWorkspaces.isEmpty)
+        XCTAssertEqual(WorkspaceLayout.dockHeight(for: 740, preferred: nil), 210)
+        XCTAssertEqual(WorkspaceLayout.dockHeight(for: 900, preferred: nil), 264)
+        XCTAssertEqual(WorkspaceLayout.dockHeight(for: 740, preferred: 330), 330)
+    }
+
+    @MainActor
+    func testNamedWorkspaceAndInspector() throws {
+        let suite = "StudioNamedWorkspaceTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = StudioStore(workspaceDefaults: defaults)
+        store.revealSidebar(.markers)
+        store.openInspector()
+        store.inspectorWidth = 318
+        store.soloInspector = true
+        store.snapDivision = .quarter
+        store.timeFormat = .samples
+        store.followMode = .smooth
+        store.spectrogramFftSize = 4096
+        store.createWorkspace("  Dialogue  ")
+        XCTAssertEqual(store.customWorkspaces, ["Dialogue"])
+        XCTAssertNil(store.validWorkspaceName("dialogue"))
+        XCTAssertNil(store.validWorkspaceName("multitrack"))
+        XCTAssertNil(store.validWorkspaceName("  "))
+        store.saveWorkspace()
+        store.toggleEditorFocus()
+        XCTAssertTrue(store.panelsHidden)
+        store.toggleEditorFocus()
+        XCTAssertTrue(store.inspectorVisible)
+        store.applyWorkspace(.mastering)
+        XCTAssertFalse(store.inspectorVisible)
+        store.createWorkspace("Mix")
+        store.applyCustomWorkspace("Dialogue")
+        store.renameWorkspace("Dialogue edit")
+        let newSession = StudioStore(workspaceDefaults: defaults)
+        newSession.restoreWorkspacePreferences()
+        XCTAssertEqual(newSession.workspaceName, "Dialogue edit")
+        XCTAssertEqual(newSession.activeSidebarTab, .markers)
+        XCTAssertTrue(newSession.inspectorVisible)
+        XCTAssertTrue(newSession.sidebarVisible)
+        XCTAssertTrue(newSession.soloInspector)
+        XCTAssertEqual(newSession.inspectorWidth, 318)
+        XCTAssertEqual(newSession.snapDivision, .quarter)
+        XCTAssertEqual(newSession.timeFormat, .samples)
+        XCTAssertEqual(newSession.followMode, .smooth)
+        XCTAssertEqual(newSession.spectrogramFftSize, 4096)
+        newSession.resetWorkspace()
+        XCTAssertEqual(newSession.customWorkspaces, ["Mix"])
+        let reopened = StudioStore(workspaceDefaults: defaults)
+        reopened.restoreWorkspacePreferences()
+        XCTAssertNil(reopened.customWorkspace)
+        XCTAssertFalse(reopened.inspectorVisible)
+        reopened.applyCustomWorkspace("Mix")
+        XCTAssertTrue(reopened.rackTargetMaster)
+
+        let legacy = #"{"editor":"Multitrack","sidebar":"Inspector","dock":"Mixer","sidebarVisible":true,"dockVisible":false,"spectral":false,"master":false,"sidebarWidth":280,"trackHeight":112,"spectralSplit":0.5}"#
+        let old = try JSONDecoder().decode(WorkspaceLayout.self, from: Data(legacy.utf8))
+        XCTAssertNil(old.inspectorVisible)
+        XCTAssertEqual(old.sidebar, .properties)
+    }
+
+    @MainActor
+    func testEditorGridAndTimeDisplay() {
+        let store = StudioStore()
+        store.snapshot.tempo = 120
+        store.timeFormat = .bars
+        XCTAssertEqual(store.formatTime(0), "001:1:000")
+        XCTAssertEqual(store.formatTime(0, duration: true), "000:0:000")
+        XCTAssertEqual(store.formatTime(2, duration: true), "001:0:000")
+        store.snapshot.timeSigUpper = 6
+        store.snapshot.timeSigLower = 8
+        XCTAssertEqual(store.formatTime(1.5, duration: true), "001:0:000")
+        XCTAssertEqual(store.snappedTime(0.39), 0.5)
+        store.snapDivision = .sixteenth
+        XCTAssertEqual(store.snappedTime(0.39), 0.375)
+        XCTAssertEqual(store.snappedTime(0.39, bypass: true), 0.39)
+        XCTAssertTrue(store.snapEnabled)
+        store.snapEnabled = false
+        XCTAssertEqual(store.snappedTime(0.39), 0.39)
+        XCTAssertEqual(store.snappedTime(-2), 0)
+        store.snapshot.duration = 10
+        store.fitSessionToViewport()
+        store.updateTimelineWidth(648)
+        XCTAssertEqual(store.pixelsPerSecond, 60)
+        store.pixelsPerSecond = 120
+        store.updateTimelineWidth(850)
+        XCTAssertEqual(store.pixelsPerSecond, 120)
+        store.updateTimelineWidth(214)
+        store.snapshot.selection = SelectionModel(t0: 2, t1: 6)
+        store.zoomToSelection()
+        XCTAssertLessThan(store.pixelsPerSecond * 4, store.lastViewportWidth)
+        store.switchEditorMode(.waveform)
+        store.snapshot.selection = SelectionModel(t0: 9.9999, t1: 10)
+        store.zoomToSelection()
+        XCTAssertEqual(store.waveformViewEndFrac, 1)
+        XCTAssertEqual(store.waveformViewStartFrac, 0.9995, accuracy: 1e-8)
+        store.switchEditorMode(.waveform)
+        XCTAssertEqual(store.waveformViewStartFrac, 0.9995, accuracy: 1e-8)
+    }
+
+    @MainActor
     func testEditorCommands() throws {
         // The engine is process-wide. Run the command sequence in a single
         // isolated session, without starting the application or audio devices.
@@ -160,8 +314,32 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(au_clip_split_at(source, 0.5))
         XCTAssertTrue(store.refreshSnapshot())
         store.selectOnlyWaveTrack(source)
-        let moving = try XCTUnwrap(store.selectedTrack?.clips?.last?.id)
-        store.selectedClipId = moving
+        let lane = try XCTUnwrap(store.selectedTrack)
+        let right = try XCTUnwrap(lane.clips?.last)
+        let moving = right.id
+        let left = try XCTUnwrap(lane.clips?.first)
+        XCTAssertEqual(lane.previewStart(for: right, requested: 0.15, sameTrack: true), 0.5)
+        XCTAssertEqual(lane.previewStart(for: right, requested: 1.25, sameTrack: true), 1.25)
+        XCTAssertEqual(lane.trimBounds(for: left).upperBound, 0.5)
+        XCTAssertEqual(lane.trimBounds(for: right).lowerBound, 0.5)
+        XCTAssertEqual(lane.stretchEnd(for: left, delta: 0.25), 0.5)
+        var short = left
+        short.end = 0.01
+        short.duration = 0.01
+        XCTAssertEqual(lane.stretchEnd(for: short, delta: 0.001), 0.011, accuracy: 1e-8)
+        store.selectedClipId = left.id
+        store.navigateClip(by: 1)
+        XCTAssertEqual(store.selectedClipId, moving)
+        XCTAssertEqual(store.telemetry.playhead, 0.5)
+        store.setSelection(t0: 0.5, t1: 0.9)
+        store.navigateTrack(by: 1)
+        XCTAssertEqual(store.selectedTrackId, destination)
+        XCTAssertNil(store.selectedClip)
+        store.navigateTrack(by: -1)
+        XCTAssertEqual(store.selectedTrackId, source)
+        XCTAssertEqual(store.selectedClipId, moving)
+        XCTAssertEqual(store.snapshot.selection.t1, 0.9)
+        store.deselectAll()
         store.moveClip(trackId: source, clipId: moving, newStart: 1, destTrackId: destination)
         XCTAssertEqual(store.selectedTrackId, destination)
         XCTAssertEqual(store.selectedClipId, moving)

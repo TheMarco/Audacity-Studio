@@ -877,6 +877,61 @@ static int checkTrackEdits(const fs::path& dir) {
     return 0;
 }
 
+static int checkStemsImport(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    const auto src = au_track_add_wave("StemSrc", 1, 48000);
+    CHECK(src >= 0);
+    CHECK(au_effect_apply_targeted("builtin:Tone", src, 0, 0.25, -1, -1, R"({"Frequency":440,"Amplitude":0.5})"));
+    const auto first = dir / "StemOne.wav";
+    CHECK(au_export_audio(first.c_str(), "WAV", 48000, 1, false, 0, 0, nullptr));
+    CHECK(au_project_new(48000));
+    const auto src2 = au_track_add_wave("StemSrc2", 1, 48000);
+    CHECK(src2 >= 0);
+    CHECK(au_effect_apply_targeted("builtin:Tone", src2, 0, 0.25, -1, -1, R"({"Frequency":660,"Amplitude":0.5})"));
+    const auto second = dir / "StemTwo.wav";
+    CHECK(au_export_audio(second.c_str(), "WAV", 48000, 1, false, 0, 0, nullptr));
+
+    CHECK(au_project_new(48000));
+    const auto history = snapshot()["historyIndex"].GetInt();
+    const std::string a = first.string(), b = second.string();
+    const char* paths[2] = {a.c_str(), b.c_str()};
+    const char* stemNames[2] = {"Drums", "Basse \xF0\x9F\x8E\xB5"};
+    CHECK(au_import_stems(paths, stemNames, 2, 1.0));
+    auto state = snapshot();
+    CHECK(state["tracks"].Size() == 2);
+    CHECK(state["historyIndex"].GetInt() == history + 1);
+    for (rapidjson::SizeType i = 0; i < 2; ++i) {
+        CHECK(std::string(state["tracks"][i]["name"].GetString()) == stemNames[i]);
+        CHECK(state["tracks"][i]["clips"].Size() == 1);
+        CHECK(std::string(state["tracks"][i]["clips"][0]["name"].GetString()) == stemNames[i]);
+        CHECK(std::abs(state["tracks"][i]["clips"][0]["start"].GetDouble() - 1.0) < 1e-6);
+    }
+    CHECK(au_history_undo());
+    CHECK(snapshot()["tracks"].Empty());
+    CHECK(au_import_stems(paths, stemNames, 2, 0.0));
+    CHECK(std::abs(snapshot()["tracks"][0]["clips"][0]["start"].GetDouble()) < 1e-9);
+    CHECK(au_history_undo());
+
+    const std::string missing = (dir / "NoSuchStem.wav").string();
+    CHECK(!au_import_file(missing.c_str(), -1, 0.0));
+    const auto empty = dir / "Empty.wav";
+    std::ofstream(empty, std::ios::binary).close();
+    CHECK(!au_import_file(empty.c_str(), -1, 0.0));
+    const char* badPaths[2] = {a.c_str(), missing.c_str()};
+    CHECK(!au_import_stems(badPaths, stemNames, 2, 0.0));
+    CHECK(!std::string(au_engine_last_error()).empty());
+    CHECK(snapshot()["tracks"].Empty());
+    CHECK(snapshot()["historyIndex"].GetInt() == history);
+    const auto corrupt = dir / "CorruptStem.wav";
+    std::ofstream(corrupt, std::ios::binary) << "not audio data";
+    const std::string c = corrupt.string();
+    const char* corruptPaths[2] = {a.c_str(), c.c_str()};
+    CHECK(!au_import_stems(corruptPaths, stemNames, 2, 0.0));
+    CHECK(snapshot()["tracks"].Empty());
+    CHECK(snapshot()["historyIndex"].GetInt() == history);
+    return 0;
+}
+
 int main(int argc, char** argv) {
     TestWorkspace workspace;
     const auto& dir = workspace.dir;
@@ -1051,6 +1106,7 @@ int main(int argc, char** argv) {
     CHECK(checkShortExports(dir) == 0);
     CHECK(checkFlacPolarity(dir) == 0);
     CHECK(checkMarkers(dir) == 0);
+    CHECK(checkStemsImport(dir) == 0);
     CHECK(checkRecovery(dir) == 0);
     CHECK(checkPreferences(dir) == 0);
     std::cout << "[PASS] Project persistence, export, edits, history and loudness" << std::endl;

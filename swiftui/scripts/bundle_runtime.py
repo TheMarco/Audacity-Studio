@@ -9,6 +9,7 @@ macos_dir = app / "Contents" / "MacOS"
 
 SYSTEM_PREFIXES = ("/System/", "/usr/lib/")
 framework_dirs = []
+dylib_source_dirs = {}
 
 def run(cmd, check=True):
     return subprocess.run(cmd, check=check, capture_output=True, text=True)
@@ -88,15 +89,12 @@ def copy_dylib(src_path: Path) -> str:
     dst = fw_dir / base
     if not dst.exists():
         real = src_path.resolve()
+        dylib_source_dirs[dst] = real.parent
         shutil.copy2(real, dst)
         ensure_writable(dst)
         run(["install_name_tool", "-id", f"@rpath/{base}", str(dst)])
-        existing_rpaths = otool_rpaths(dst)
-        for rp in existing_rpaths:
-            if rp.startswith("/") and not rp.startswith("/usr/lib"):
-                run(["install_name_tool", "-delete_rpath", rp, str(dst)], check=False)
-        if "@loader_path" not in existing_rpaths:
-            run(["install_name_tool", "-add_rpath", "@loader_path", str(dst)], check=False)
+        # Keep the original rpaths until this binary's dependencies are examined.
+        # The traversal below removes absolute paths and adds @loader_path.
         print(f"  + Bundled dylib: {base}")
     return f"@rpath/{base}"
 
@@ -135,6 +133,13 @@ while True:
         deps = otool_deps(binary)
         # Keep the original search paths for lookup until dependencies are copied.
         rpaths = otool_rpaths(binary)
+        lookup_paths = list(rpaths)
+        # After copying a library, @loader_path points inside the bundle.
+        # Resolve sibling dependencies relative to its original location too.
+        if binary in dylib_source_dirs:
+            for rp in rpaths:
+                if rp == "@loader_path" or rp.startswith("@loader_path/"):
+                    lookup_paths.append(rp.replace("@loader_path", str(dylib_source_dirs[binary]), 1))
         changes = []
         for rp in rpaths:
             if rp.startswith("/") and not rp.startswith(SYSTEM_PREFIXES):
@@ -156,7 +161,7 @@ while True:
                 target_ref = f"@rpath/{fw_name}.framework/Versions/A/{fw_name}"
                 if not (fw_dir / f"{fw_name}.framework").exists():
                     # Locate source .framework
-                    source = resolve_dep_source(dep, rpaths)
+                    source = resolve_dep_source(dep, lookup_paths)
                     if source:
                         src_fw = next(p for p in source.parents if p.name == f"{fw_name}.framework")
                         copy_framework(fw_name, src_fw)
@@ -175,7 +180,7 @@ while True:
             elif dep.startswith("@rpath/"):
                 rel = dep[len("@rpath/"):]
                 if not (fw_dir / rel).exists():
-                    src = resolve_dep_source(dep, rpaths)
+                    src = resolve_dep_source(dep, lookup_paths)
                     if src and src.exists():
                         copy_dylib(src)
 

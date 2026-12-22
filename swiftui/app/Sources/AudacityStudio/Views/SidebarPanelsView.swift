@@ -8,44 +8,51 @@ struct SidebarPanelsView: View {
     @State private var editingMarkerKey: String? = nil
     @State private var draftMarkerTitle: String = ""
     @FocusState private var focusedMarkerKey: String?
-    @State private var draftClipStretch: Double = 1.0
-    @State private var draftClipPitch: Double = 0.0
-    @State private var syncedInspectorClipKey: String = ""
+    @State private var hoveredTab: SidebarTab?
+    @State private var filteringMedia = false
+    @State private var mediaFilter = ""
+    @FocusState private var editingFilter: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             // Crisp Flat Inspector Tab Bar
             HStack(spacing: 2) {
-                ForEach(SidebarTab.allCases) { tab in
+                ForEach(SidebarTab.allCases.filter { $0 != .properties || !store.showInspector }) { tab in
                     let active = store.activeSidebarTab == tab
                     Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            store.activeSidebarTab = tab
-                        }
+                        store.activeSidebarTab = tab
                     } label: {
-                        VStack(spacing: 3) {
+                        VStack(spacing: 4) {
                             Image(systemName: tab.icon)
-                                .font(.system(size: 12, weight: active ? .semibold : .regular))
-                            Text(tab.rawValue)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .foregroundStyle(active ? .white : StudioTheme.textMuted)
-                        .background(
-                            active ? Color.white.opacity(0.065) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        )
-                        .overlay(alignment: .bottom) {
-                            if active {
-                                Rectangle()
-                                    .fill(StudioTheme.auditionBlue)
-                                    .frame(height: 2)
-                                    .padding(.horizontal, 10)
+                                .font(.system(size: 14, weight: active ? .semibold : .regular))
+                                .frame(height: 15)
+                            if store.sidebarWidth >= 276 {
+                                Text(tab.rawValue)
+                                    .font(StudioTheme.captionFont)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.9)
                             }
                         }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: store.sidebarWidth >= 276 ? 44 : 32)
+                        .foregroundStyle(active || hoveredTab == tab ? .white : StudioTheme.textSecondary)
+                        .background(Color.white.opacity(active ? 0.085 : (hoveredTab == tab ? 0.04 : 0)),
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        .overlay(alignment: .bottom) {
+                            if active {
+                                Capsule().fill(StudioTheme.auditionBlue).frame(height: 2).padding(.horizontal, 7)
+                            }
+                        }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .onHover { inside in
+                        if inside { hoveredTab = tab }
+                        else if hoveredTab == tab { hoveredTab = nil }
+                    }
+                    .accessibilityLabel(tab.rawValue)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .help(tab.rawValue)
                 }
             }
             .padding(.horizontal, 6)
@@ -59,7 +66,7 @@ struct SidebarPanelsView: View {
                 case .effects:    effectsRackPanel
                 case .markers:    markersPanel
                 case .history:    historyPanel
-                case .properties: propertiesPanel
+                case .properties: StudioInspector(store: store)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -73,11 +80,21 @@ struct SidebarPanelsView: View {
     // ========================================================================
 
     private var filesPanel: some View {
-        VStack(spacing: 0) {
+        let query = mediaFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = store.mediaPool.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
+        let tracks = store.snapshot.tracks.filter { $0.isWave && (query.isEmpty || $0.name.localizedStandardContains(query)) }
+        let names = Dictionary(grouping: store.mediaPool, by: \.name)
+
+        return VStack(spacing: 0) {
             sectionBar(title: "MEDIA POOL") {
+                ProIconButton(systemName: "magnifyingglass", isActive: filteringMedia,
+                              size: 22, iconSize: 11, helpText: "Filter media and session tracks") {
+                    if filteringMedia { endMediaFilter() }
+                    else { filteringMedia = true }
+                }
                 Button { store.importAudioPanel() } label: {
                     Label("Import", systemImage: "plus")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(StudioTheme.captionFont)
                         .foregroundStyle(StudioTheme.textPrimary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
@@ -86,15 +103,34 @@ struct SidebarPanelsView: View {
                 .buttonStyle(.plain)
             }
 
+            if filteringMedia {
+                HStack {
+                    TextField("Filter files and tracks", text: $mediaFilter)
+                        .textFieldStyle(.plain)
+                        .font(StudioTheme.controlFont)
+                        .focused($editingFilter)
+                        .onAppear { editingFilter = true }
+                        .onExitCommand { endMediaFilter() }
+                    ProIconButton(systemName: "xmark.circle.fill", size: 18, iconSize: 11,
+                                  helpText: "Close filter") { endMediaFilter() }
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 5))
+                .padding([.top, .horizontal], 10)
+            }
             ScrollView {
-                VStack(spacing: 6) {
-                    if store.mediaPool.isEmpty {
+                LazyVStack(spacing: 6) {
+                    if !query.isEmpty && files.isEmpty {
+                        Text("No matching files").font(StudioTheme.captionFont)
+                            .foregroundStyle(StudioTheme.textSecondary).padding(.vertical, 10)
+                    } else if store.mediaPool.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "waveform.badge.plus")
                                 .font(.system(size: 24, weight: .light))
                                 .foregroundStyle(StudioTheme.textMuted)
                             Text("Drop audio files onto the timeline, including WAV, FLAC, MP3, AIFF, OGG and Opus")
-                                .font(.system(size: 11.5))
+                                .font(StudioTheme.captionFont)
                                 .foregroundStyle(StudioTheme.textSecondary)
                                 .multilineTextAlignment(.center)
                         }
@@ -104,22 +140,37 @@ struct SidebarPanelsView: View {
                         .background(StudioTheme.bgVoid.opacity(0.55), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
                     } else {
-                        ForEach(store.mediaPool) { item in
+                        ForEach(files) { item in
+                            let ext = item.url.pathExtension
                             HStack(spacing: 8) {
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 11))
+                                Image(systemName: "waveform")
+                                    .font(StudioTheme.controlFont)
                                     .foregroundStyle(StudioTheme.auditionCyan)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(item.name)
-                                        .font(.system(size: 11.5, weight: .medium))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.url.deletingPathExtension().lastPathComponent)
+                                        .font(StudioTheme.labelFont)
                                         .foregroundStyle(StudioTheme.textPrimary)
                                         .lineLimit(1)
-                                    Text(item.url.deletingLastPathComponent().lastPathComponent)
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(StudioTheme.textMuted)
-                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    if (names[item.name]?.count ?? 0) > 1 {
+                                        Text(item.url.deletingLastPathComponent().path)
+                                            .font(StudioTheme.detailFont)
+                                            .foregroundStyle(StudioTheme.textMuted)
+                                            .lineLimit(1)
+                                            .truncationMode(.head)
+                                    }
                                 }
-                                Spacer()
+                                .help(item.url.path)
+                                Spacer(minLength: 0)
+                                if !ext.isEmpty {
+                                    Text(ext.uppercased())
+                                        .font(StudioTheme.badgeFont)
+                                        .foregroundStyle(StudioTheme.textSecondary)
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(StudioTheme.bgVoid.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
+                                }
                                 ProIconButton(systemName: "plus", size: 22, iconSize: 10.5, helpText: "Insert at Playhead") {
                                     store.importAudioURL(item.url, targetTrackId: store.selectedTrackId ?? -1, insertTime: store.telemetry.playhead)
                                 }
@@ -134,26 +185,30 @@ struct SidebarPanelsView: View {
 
                     HStack {
                         Text("SESSION TRACKS")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(StudioTheme.badgeFont)
                             .tracking(0.6)
                             .foregroundStyle(StudioTheme.textMuted)
                         Spacer()
                     }
                     .padding(.horizontal, 4)
 
-                    ForEach(store.snapshot.tracks.filter(\.isWave)) { tr in
+                    if !query.isEmpty && tracks.isEmpty {
+                        Text("No matching tracks").font(StudioTheme.captionFont)
+                            .foregroundStyle(StudioTheme.textSecondary).padding(.vertical, 10)
+                    }
+                    ForEach(tracks) { tr in
                         let selected = store.selectedTrackId == tr.id
                         HStack(spacing: 7) {
                             RoundedRectangle(cornerRadius: 1.5)
                                 .fill(StudioTheme.trackColor(tr.colorIndex))
                                 .frame(width: 3, height: 15)
                             Text(tr.name)
-                                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                                .font(StudioTheme.titleFont.weight(selected ? .semibold : .medium))
                                 .foregroundStyle(selected ? .white : StudioTheme.textPrimary)
                                 .lineLimit(1)
                             Spacer()
                             Text("\(tr.clips?.count ?? 0)")
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(StudioTheme.scaleFont)
                                 .foregroundStyle(StudioTheme.textMuted)
                         }
                         .padding(.horizontal, 8)
@@ -163,18 +218,21 @@ struct SidebarPanelsView: View {
                             in: RoundedRectangle(cornerRadius: 5, style: .continuous)
                         )
                         .contentShape(Rectangle())
-                        .onTapGesture { store.selectOnlyWaveTrack(tr.id) }
+                        .onTapGesture {
+                            store.selectOnlyWaveTrack(tr.id)
+                            store.revealTrackToken &+= 1
+                        }
                     }
                 }
                 .padding(10)
             }
         }
-        .onChange(of: store.rackTargetMaster) { _, _ in
-            store.selectedRackSlotIndex = nil
-        }
-        .onChange(of: store.selectedTrackId) { _, _ in
-            store.selectedRackSlotIndex = nil
-        }
+    }
+
+    private func endMediaFilter() {
+        mediaFilter = ""
+        editingFilter = false
+        filteringMedia = false
     }
 
     // ========================================================================
@@ -199,7 +257,7 @@ struct SidebarPanelsView: View {
                         store.rackTargetMaster = false
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: !effectiveMaster ? .semibold : .medium))
+                    .font(StudioTheme.labelFont.weight(!effectiveMaster ? .semibold : .medium))
                     .foregroundStyle(!effectiveMaster ? .white : (hasWaveTrack ? StudioTheme.textSecondary : StudioTheme.textMuted.opacity(0.45)))
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
@@ -214,7 +272,7 @@ struct SidebarPanelsView: View {
                         store.rackTargetMaster = true
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: effectiveMaster ? .semibold : .medium))
+                    .font(StudioTheme.labelFont.weight(effectiveMaster ? .semibold : .medium))
                     .foregroundStyle(effectiveMaster ? .white : StudioTheme.textSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 4)
@@ -247,11 +305,13 @@ struct SidebarPanelsView: View {
             // Chain Header + `+ Add Effect` Popover Trigger
             HStack(spacing: 6) {
                 Text(targetTitle)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(StudioTheme.labelFont)
                     .foregroundStyle(StudioTheme.textPrimary)
                     .lineLimit(1)
                 Text(rack.slots.count == 1 ? "1 insert" : "\(rack.slots.count) inserts")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .lineLimit(1)
+                    .layoutPriority(-1)
+                    .font(StudioTheme.scaleFont)
                     .foregroundStyle(StudioTheme.textMuted)
                 Spacer()
 
@@ -259,7 +319,8 @@ struct SidebarPanelsView: View {
                     showAddEffectPopover.toggle()
                 } label: {
                     Label("Add Effect", systemImage: "plus")
-                        .font(.system(size: 11, weight: .semibold))
+                        .fixedSize()
+                        .font(StudioTheme.labelFont)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 9)
                         .padding(.vertical, 4)
@@ -284,10 +345,10 @@ struct SidebarPanelsView: View {
                     if rack.slots.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("No realtime inserts on \(targetTitle)")
-                                .font(.system(size: 11.5, weight: .medium))
+                                .font(StudioTheme.captionFont)
                                 .foregroundStyle(StudioTheme.textSecondary)
                             Text("Click “+ Add Effect” above to chain realtime EQ, dynamics, Audio Units, or VST3 plugins — or apply offline effects & generators.")
-                                .font(.system(size: 11))
+                                .font(StudioTheme.captionFont)
                                 .foregroundStyle(StudioTheme.textMuted)
                         }
                         .padding(12)
@@ -304,18 +365,21 @@ struct SidebarPanelsView: View {
                                     } label: {
                                         Circle()
                                             .fill(slot.active ? StudioTheme.auditionBlue : Color.white.opacity(0.2))
-                                            .frame(width: 8, height: 8)
+                                            .frame(width: 9, height: 9)
+                                            .frame(width: 18, height: 20)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityLabel(slot.active ? "Bypass \(slot.name)" : "Enable \(slot.name)")
                                     .help(slot.active ? "Bypass Effect" : "Enable Effect")
 
                                     Text("\(slot.index + 1)")
-                                        .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                        .font(StudioTheme.scaleFont)
                                         .foregroundStyle(StudioTheme.textMuted)
                                         .frame(width: 16, alignment: .leading)
 
                                     Text(slot.name)
-                                        .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                        .font(StudioTheme.titleFont.weight(isSelected ? .semibold : .medium))
                                         .foregroundStyle(slot.active ? StudioTheme.textPrimary : StudioTheme.textMuted)
                                         .lineLimit(1)
 
@@ -402,7 +466,7 @@ struct SidebarPanelsView: View {
                     // Quick Offline Processing Shortcuts (always 1 click away without visual clutter!)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("QUICK PROCESS")
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(StudioTheme.badgeFont)
                             .tracking(0.6)
                             .foregroundStyle(StudioTheme.textMuted)
                             .padding(.top, 6)
@@ -426,12 +490,6 @@ struct SidebarPanelsView: View {
                 .padding(10)
             }
         }
-        .onChange(of: store.rackTargetMaster) { _, _ in
-            store.selectedRackSlotIndex = nil
-        }
-        .onChange(of: store.selectedTrackId) { _, _ in
-            store.selectedRackSlotIndex = nil
-        }
     }
 
     private func quickActionBtn(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
@@ -441,7 +499,7 @@ struct SidebarPanelsView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(StudioTheme.textSecondary)
                 Text(title)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(StudioTheme.captionFont)
                     .foregroundStyle(StudioTheme.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 0)
@@ -485,7 +543,7 @@ struct SidebarPanelsView: View {
                 VStack(spacing: 5) {
                     if allLabels.isEmpty {
                         Text("No markers yet. Press M or '+' to add a marker.")
-                            .font(.system(size: 11.5))
+                            .font(StudioTheme.captionFont)
                             .foregroundStyle(StudioTheme.textMuted)
                             .padding(16)
                     } else {
@@ -501,7 +559,7 @@ struct SidebarPanelsView: View {
                                     if isEditing {
                                         TextField("Marker name", text: $draftMarkerTitle)
                                             .textFieldStyle(.plain)
-                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .font(StudioTheme.labelFont)
                                             .foregroundStyle(StudioTheme.textPrimary)
                                             .focused($focusedMarkerKey, equals: entry.id)
                                             .padding(.horizontal, 5)
@@ -531,7 +589,7 @@ struct SidebarPanelsView: View {
                                             }
                                     } else {
                                         Text(lbl.title.isEmpty ? "Marker" : lbl.title)
-                                            .font(.system(size: 11.5, weight: .medium))
+                                            .font(StudioTheme.captionFont)
                                             .foregroundStyle(StudioTheme.textPrimary)
                                             .lineLimit(1)
                                     }
@@ -540,7 +598,7 @@ struct SidebarPanelsView: View {
                                         ? "\(store.formatTime(lbl.t0)) – \(store.formatTime(lbl.t1))"
                                         : store.formatTime(lbl.t0)
                                     Text(timeStr)
-                                        .font(.system(size: 10, design: .monospaced))
+                                        .font(StudioTheme.scaleFont)
                                         .foregroundStyle(StudioTheme.textMuted)
                                         .lineLimit(1)
                                 }
@@ -617,12 +675,6 @@ struct SidebarPanelsView: View {
                 .padding(10)
             }
         }
-        .onChange(of: store.rackTargetMaster) { _, _ in
-            store.selectedRackSlotIndex = nil
-        }
-        .onChange(of: store.selectedTrackId) { _, _ in
-            store.selectedRackSlotIndex = nil
-        }
     }
 
     // ========================================================================
@@ -649,11 +701,11 @@ struct SidebarPanelsView: View {
                         let isFuture = item.index > store.snapshot.historyIndex
                         HStack(spacing: 8) {
                             Text("\(item.index + 1)")
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(StudioTheme.scaleFont)
                                 .foregroundStyle(isCurrent ? .white.opacity(0.8) : StudioTheme.textMuted)
                                 .frame(width: 24, alignment: .trailing)
                             Text(item.label.isEmpty ? "Initial State" : item.label)
-                                .font(.system(size: 11.5, weight: isCurrent ? .semibold : .regular))
+                                .font(StudioTheme.labelFont.weight(isCurrent ? .semibold : .regular))
                                 .foregroundStyle(isCurrent ? .white : (isFuture ? StudioTheme.textMuted : StudioTheme.textPrimary))
                                 .lineLimit(1)
                             Spacer()
@@ -671,140 +723,12 @@ struct SidebarPanelsView: View {
                 .padding(10)
             }
         }
-        .onChange(of: store.rackTargetMaster) { _, _ in
-            store.selectedRackSlotIndex = nil
-        }
-        .onChange(of: store.selectedTrackId) { _, _ in
-            store.selectedRackSlotIndex = nil
-        }
-    }
-
-    // ========================================================================
-    // 5. LIGHTROOM-STYLE CLIP & SESSION INSPECTOR
-    // ========================================================================
-
-    private var propertiesPanel: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                if let track = store.selectedTrack, let clip = store.selectedClip {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("AUDIO CLIP")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .tracking(0.6)
-                                .foregroundStyle(StudioTheme.textMuted)
-                            Spacer()
-                            Text(clip.name)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(StudioTheme.textPrimary)
-                                .lineLimit(1)
-                        }
-
-                        let clipSyncKey = "\(track.id)_\(clip.id)_\(clip.version)_\(String(format: "%.4f", clip.stretchRatio))_\(clip.centShift)"
-                        VStack(spacing: 6) {
-                            inspectorRow("Start", store.formatTime(clip.start))
-                            inspectorRow("Duration", store.formatTime(clip.duration))
-                        }
-
-                        Rectangle().fill(StudioTheme.borderSubtle).frame(height: 1)
-
-                        // Staged in local @State and committed once on release -> ZERO undo-history spam!
-                        LightroomSlider(
-                            title: "Time Stretch",
-                            value: $draftClipStretch,
-                            range: 0.25...4.0,
-                            defaultValue: 1.0,
-                            accent: StudioTheme.auditionBlue,
-                            valueFormatter: { String(format: "%.0f%%", $0 * 100) },
-                            onEditingEnd: {
-                                if abs(draftClipStretch - clip.stretchRatio) > 0.005 {
-                                    store.setClipStretch(trackId: track.id, clipId: clip.id, ratio: draftClipStretch)
-                                    if let updated = store.selectedClip, updated.id == clip.id {
-                                        draftClipStretch = updated.stretchRatio
-                                    }
-                                }
-                            }
-                        )
-
-                        LightroomSlider(
-                            title: "Pitch Shift",
-                            value: $draftClipPitch,
-                            range: -1200...1200,
-                            defaultValue: 0.0,
-                            accent: StudioTheme.auditionCyan,
-                            valueFormatter: { String(format: "%+.2f st", $0 / 100.0) },
-                            onEditingEnd: {
-                                let target = Int(draftClipPitch.rounded())
-                                if target != clip.centShift {
-                                    store.setClipPitch(trackId: track.id, clipId: clip.id, cents: target)
-                                    if let updated = store.selectedClip, updated.id == clip.id {
-                                        draftClipPitch = Double(updated.centShift)
-                                    }
-                                }
-                            }
-                        )
-                        .onChange(of: clipSyncKey, initial: true) { _, newKey in
-                            if syncedInspectorClipKey != newKey {
-                                syncedInspectorClipKey = newKey
-                                draftClipStretch = clip.stretchRatio
-                                draftClipPitch = Double(clip.centShift)
-                            }
-                        }
-
-                        HStack(spacing: 6) {
-                            Button("Fade In 0.5s") {
-                                store.applyClipFadeIn(trackId: track.id, clipId: clip.id, duration: 0.5, curve: 1)
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-                            Button("Fade Out 0.5s") {
-                                store.applyClipFadeOut(trackId: track.id, clipId: clip.id, duration: 0.5, curve: 1)
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11, weight: .medium))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 5)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        }
-                    }
-                    .padding(12)
-                    .background(StudioTheme.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
-                } else {
-                    Text("Select a clip in the timeline to adjust Time-Stretch, Pitch Shift, and Fades.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(StudioTheme.textMuted)
-                        .padding(12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(StudioTheme.bgVoid.opacity(0.5), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("SESSION FORMAT")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .tracking(0.6)
-                        .foregroundStyle(StudioTheme.textMuted)
-                    inspectorRow("Sample Rate", "\(Int(store.snapshot.sampleRate)) Hz")
-                    inspectorRow("Tempo", "\(Int(store.snapshot.tempo)) BPM (\(store.snapshot.timeSigUpper)/\(store.snapshot.timeSigLower))")
-                    inspectorRow("Noise Print", store.snapshot.hasNoiseProfile ? "Captured" : "None",
-                                 valueColor: store.snapshot.hasNoiseProfile ? StudioTheme.meterGreen : StudioTheme.textMuted)
-                }
-                .padding(12)
-                .background(StudioTheme.bgElevated.opacity(0.65), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(StudioTheme.borderSubtle, lineWidth: 0.5))
-            }
-            .padding(10)
-        }
     }
 
     private func sectionBar<Trailing: View>(title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack {
             Text(title)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(StudioTheme.badgeFont)
                 .tracking(0.6)
                 .foregroundStyle(StudioTheme.textMuted)
             Spacer()
@@ -816,18 +740,6 @@ struct SidebarPanelsView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
     }
 
-    private func inspectorRow(_ key: String, _ val: String, valueColor: Color = StudioTheme.textPrimary) -> some View {
-        HStack {
-            Text(key)
-                .font(.system(size: 11.5))
-                .foregroundStyle(StudioTheme.textSecondary)
-            Spacer()
-            Text(val)
-                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-                .monospacedDigit()
-                .foregroundStyle(valueColor)
-        }
-    }
 }
 
 // ============================================================================
@@ -855,7 +767,7 @@ private struct InlineRackEffectInspector: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(slot.name.uppercased())
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(StudioTheme.badgeFont)
                     .tracking(0.6)
                     .foregroundStyle(StudioTheme.auditionCyan)
                     .lineLimit(1)
@@ -864,7 +776,7 @@ private struct InlineRackEffectInspector: View {
                     store.openEffectEditor(slot.pluginId, trackId: trackId, slotIndex: slot.index)
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(StudioTheme.detailFont)
                 .foregroundStyle(StudioTheme.textPrimary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
@@ -874,7 +786,7 @@ private struct InlineRackEffectInspector: View {
             let params = visibleParams
             if params.isEmpty {
                 Text("Open Full UI to adjust native AudioUnit / VST3 controls.")
-                    .font(.system(size: 11))
+                    .font(StudioTheme.captionFont)
                     .foregroundStyle(StudioTheme.textMuted)
             } else {
                 ForEach(params.prefix(8)) { p in
@@ -889,19 +801,19 @@ private struct InlineRackEffectInspector: View {
                         ))
                         .toggleStyle(.switch)
                         .controlSize(.small)
-                        .font(.system(size: 11))
+                        .font(StudioTheme.captionFont)
 
                     case "enum":
                         HStack(spacing: 6) {
                             Text(p.displayName)
-                                .font(.system(size: 10, weight: .medium))
+                                .font(StudioTheme.detailFont)
                                 .foregroundStyle(StudioTheme.textSecondary)
                                 .lineLimit(1)
                             Spacer(minLength: 4)
                             let opts = p.options ?? []
                             if opts.isEmpty {
                                 Text("—")
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(StudioTheme.scaleFont)
                                     .foregroundStyle(StudioTheme.textMuted)
                             } else {
                                 Picker("", selection: Binding(
@@ -921,7 +833,7 @@ private struct InlineRackEffectInspector: View {
                     case "string":
                         HStack(spacing: 6) {
                             Text(p.displayName)
-                                .font(.system(size: 10, weight: .medium))
+                                .font(StudioTheme.detailFont)
                                 .foregroundStyle(StudioTheme.textSecondary)
                                 .lineLimit(1)
                             TextField("", text: Binding(
@@ -947,7 +859,7 @@ private struct InlineRackEffectInspector: View {
                             accent: StudioTheme.auditionBlue,
                             valueFormatter: { "\(Int($0.rounded())) \(p.unit ?? "")".trimmingCharacters(in: .whitespaces) },
                             compact: true,
-                            onEditingEnd: { store.flushRealtimeParams(trackId: trackId, slotIndex: slot.index) }
+                            step: 1, onEditingEnd: { store.flushRealtimeParams(trackId: trackId, slotIndex: slot.index) }
                         )
 
                     default:
@@ -974,7 +886,7 @@ private struct InlineRackEffectInspector: View {
                         store.openEffectEditor(slot.pluginId, trackId: trackId, slotIndex: slot.index)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(StudioTheme.detailFont)
                     .foregroundStyle(StudioTheme.auditionCyan)
                     .padding(.top, 2)
                 }
@@ -1058,7 +970,7 @@ private struct EffectLibraryPopoverView: View {
                         .foregroundStyle(StudioTheme.textMuted)
                     TextField("Search \(store.effects.count) effects, AU, VST3, Nyquist…", text: $search)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
+                        .font(StudioTheme.controlFont)
                     if !search.isEmpty {
                         Button { search = "" } label: {
                             Image(systemName: "xmark.circle.fill")
@@ -1079,7 +991,7 @@ private struct EffectLibraryPopoverView: View {
                             let active = selectedGroup == g
                             Button(g) { selectedGroup = g }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                                .font(StudioTheme.badgeFont.weight(active ? .semibold : .medium))
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
                                 .foregroundStyle(active ? .white : StudioTheme.textSecondary)
@@ -1103,7 +1015,7 @@ private struct EffectLibraryPopoverView: View {
                                 .font(.system(size: 20, weight: .light))
                                 .foregroundStyle(StudioTheme.textMuted)
                             Text("No matching effects")
-                                .font(.system(size: 12, weight: .medium))
+                                .font(StudioTheme.controlFont)
                                 .foregroundStyle(StudioTheme.textSecondary)
                             if !search.isEmpty || selectedGroup != "All" {
                                 Button("Clear Filter") {
@@ -1121,7 +1033,7 @@ private struct EffectLibraryPopoverView: View {
                     ForEach(cats, id: \.self) { cat in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(cat.uppercased())
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(StudioTheme.badgeFont)
                                 .tracking(0.6)
                                 .foregroundStyle(StudioTheme.textMuted)
                                 .padding(.horizontal, 6)
@@ -1131,11 +1043,11 @@ private struct EffectLibraryPopoverView: View {
                                 HStack(spacing: 8) {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(fx.name)
-                                            .font(.system(size: 12, weight: .medium))
+                                            .font(StudioTheme.controlFont)
                                             .foregroundStyle(StudioTheme.textPrimary)
                                             .lineLimit(1)
                                         Text(fx.vendor)
-                                            .font(.system(size: 10))
+                                            .font(StudioTheme.detailFont)
                                             .foregroundStyle(StudioTheme.textMuted)
                                             .lineLimit(1)
                                     }
@@ -1146,7 +1058,7 @@ private struct EffectLibraryPopoverView: View {
                                             isPresented = false
                                         }
                                         .buttonStyle(.plain)
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(StudioTheme.badgeFont)
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3.5)
@@ -1161,7 +1073,7 @@ private struct EffectLibraryPopoverView: View {
                                             }
                                         }
                                         .buttonStyle(.plain)
-                                        .font(.system(size: 10.5, weight: .medium))
+                                        .font(StudioTheme.detailFont)
                                         .foregroundStyle(StudioTheme.textSecondary)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 3.5)

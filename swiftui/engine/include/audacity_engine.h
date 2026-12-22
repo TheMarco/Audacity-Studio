@@ -62,6 +62,9 @@ char* au_state_snapshot_json(void);
 
 /// Import audio file (WAV, AIFF, FLAC, MP3, OGG, Opus, WavPack, FFmpeg M4A/MP4/etc.)
 bool  au_import_file(const char* path, int64_t target_track_id, double insert_time);
+/// Import 1-24 mono/stereo files as stems: decode all first, then attach one
+/// wave track per file named `names[i]` with all clips aligned to insert_time.
+bool  au_import_stems(const char* const* paths, const char* const* names, int count, double insert_time);
 bool  au_import_raw(const char* path, int channels, double sample_rate, int encoding_bits, bool is_float, bool big_endian, int64_t byte_offset);
 bool  au_import_labels(const char* path);
 
