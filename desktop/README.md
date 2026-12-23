@@ -1,4 +1,4 @@
-# Audacity Studio Desktop Preview 0.4.0
+# Audacity Studio Desktop Preview 0.4.1
 
 The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
@@ -6,12 +6,12 @@ The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker b
 
 ## Install the preview
 
-Sign in to GitHub and choose a [Windows or Linux preview ZIP](https://themarco.github.io/Audacity-Studio/#preview-downloads). The [0.4.0 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587) passed the Windows and Linux installer checks. If an archive has expired, open **Artifacts** in a recent successful [desktop workflow](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml) and download the **studio-desktop** archive for your OS. The **studio-engine** archives are components for the build system.
+Choose a [Windows or Linux installer](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.1). The [0.4.1 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51384196894) passed the Windows and Linux installer checks. [SHA-256 checksums](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/SHA256SUMS.txt) are available for all four packages.
 
-- **Windows x64** — Extract the ZIP and run the setup EXE or MSI. Use one installer. WebView2 is required.
-- **Linux x64** — Extract the ZIP. On Ubuntu 24.04, install the .deb with your package manager, or make the AppImage executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
+- **Windows x64** — Run the [setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_x64-setup.exe) or [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_x64_en-US.msi). Use one installer. WebView2 is required.
+- **Linux x64** — On Ubuntu 24.04, install the [.deb](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_amd64.deb) with your package manager, or make the [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_amd64.AppImage) executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
 
-These are unsigned preview builds. Keep original projects and save test sessions to separate files.
+The preview installers are unsigned. Studio verifies signed update manifests for the EXE, MSI and AppImage. Keep original projects and save test sessions to separate files.
 
 ## Try it
 
@@ -53,9 +53,9 @@ Choose **Export → WAV → All tracks as stems** for a ZIP of numbered, aligned
 
 ### Restore audio
 
-**Desktop Preview 0.4.0** has individual tools. Select a clip or range and press **E** for **Effects**. Search for **Clip Fix**, **Click Removal** or **Repair**. Use **Spectrum** (**B**) to capture a noise print or edit a frequency band. [Follow the Windows and Linux instructions](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration).
+**Desktop Preview 0.4.1** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
 
-**Development builds with the engine** have a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
+**Desktop Preview 0.4.0** has individual tools. Select a clip or range and press **E** for **Effects**. Search for **Clip Fix**, **Click Removal** or **Repair**. Use **Spectrum** (**B**) to capture a noise print or edit a frequency band. [Follow the Windows and Linux instructions](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration).
 
 - **Clipping** scans for runs of three or more full-scale samples in either channel. Step through the first 256 results without changing the edit range. Include clean audio around a damaged peak. Start with a **Clip threshold** of 95% of the peak level. **Clip Fix** lowers the whole edit range by the chosen headroom (9 dB by default) and estimates the missing peaks. A recording that was turned down after clipping may still sound distorted after a clean scan.
 - **Noise Reduction** learns from a short selection of background noise alone. Choose **Capture Noise Print** with at least 2,048 samples, then select the passage to clean or click **Entire clip**. The print stays available for other clips in this session.

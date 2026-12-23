@@ -8,7 +8,7 @@ The Windows and Linux preview screenshot shows the shared Desktop Preview 0.4.0 
 
 ## Restoration example
 
-The four-second keys phrase in `assets/restore` is an original synthesis, deliberately clipped at full scale and saved as 48 kHz mono 16-bit PCM. Studio’s Audacity engine rendered `repaired-keys.wav` using Nyquist Clip Fix with a 95% threshold and −9 dB gain. The player matches the RMS levels at playback only. The two plots use samples 3,200 through 3,752 of the first note, scaled independently to show the change in shape. The waveform in the manual’s layout diagrams shows the peak envelope of the clipped take. These diagrams illustrate the development controls.
+The four-second keys phrase in `assets/restore` is an original synthesis, deliberately clipped at full scale and saved as 48 kHz mono 16-bit PCM. Studio’s Audacity engine rendered `repaired-keys.wav` using Nyquist Clip Fix with a 95% threshold and −9 dB gain. The player matches the RMS levels at playback only. The two plots use samples 3,200 through 3,752 of the first note, scaled independently to show the change in shape. The waveform in the manual’s layout diagrams shows the peak envelope of the clipped take. These diagrams illustrate Restore in Mac 4.0.7 and Desktop Preview 0.4.1.
 
 ## Headphone artwork prompt
 

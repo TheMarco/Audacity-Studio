@@ -9,7 +9,7 @@
   &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.7">Release notes</a>
 </p>
 
-**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.4.0](https://themarco.github.io/Audacity-Studio/#desktop).
+**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.4.1](https://themarco.github.io/Audacity-Studio/#desktop).
 
 **Audacity engine updates** · We review changes to Audacity’s C++ engine and bring relevant fixes into Studio. GitHub’s “behind” count includes changes across all of Audacity, even fixes we’ve applied independently. [See the fixes and test results in 4.0.5](docs/engine-updates.md).
 
@@ -44,7 +44,7 @@ Studio also works as an **MCP client**. Direct a voiceover with ElevenLabs, expl
 
 ## Listen closely
 
-**Repair a recording.** [Hear the same take before and after Clip Fix](https://themarco.github.io/Audacity-Studio/#restoration). It estimates the curves of flattened peaks. Heavy distortion can remain. Mac 4.0.7 brings these tools together in **Restore**. The Windows and Linux panel is coming in Preview 0.4.1. On [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration), work beside the timeline in a sidebar. On [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration), Preview 0.4.0 has individual effects.
+**Repair a recording.** [Hear the same take before and after Clip Fix](https://themarco.github.io/Audacity-Studio/#restoration). It estimates the curves of flattened peaks. Heavy distortion can remain. Open **Restore** to fix clipped peaks, reduce hiss, remove clicks and edit a frequency band. On [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration), work beside the timeline in a sidebar. On [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration), a separate window lets you preview a repair before applying it.
 
 Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whistle without cutting time, [select its frequency range in the spectrogram](https://themarco.github.io/Audacity-Studio/manual/#waveform) and use Band EQ or Spectral Delete. Mac supports Audio Units, VST3 and Nyquist. On Windows and Linux, open **Source FX** to render compatible VST3 effects. Check loudness, stereo phase and true peak before [exporting the mix](https://themarco.github.io/Audacity-Studio/manual/#export).
 
@@ -55,10 +55,12 @@ Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whis
 | Edition | Availability |
 | --- | --- |
 | **Mac · 4.0.7** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.7/Audacity-Studio-4.0.7-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.7/Audacity-Studio-4.0.7-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
-| **Windows x64 · Preview 0.4.0** | [Setup EXE and MSI](https://themarco.github.io/Audacity-Studio/#preview-downloads) · Requires WebView2 |
-| **Linux x64 · Preview 0.4.0** | [Debian package and AppImage](https://themarco.github.io/Audacity-Studio/#preview-downloads) · Tested on Ubuntu 24.04 |
+| **Windows x64 · Preview 0.4.1** | [Setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_x64-setup.exe) · [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_x64_en-US.msi) · Requires WebView2 |
+| **Linux x64 · Preview 0.4.1** | [Debian package](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_amd64.deb) · [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_amd64.AppImage) · Tested on Ubuntu 24.04 |
 
-Sign in to GitHub to download the unsigned preview ZIPs. Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, aligned stem export, AI Studio and 28 local MCP tools. Keep your original projects and save preview sessions as .asdp. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#desktop) · [Preview guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587)
+Choose one x64 package. The preview installers are unsigned. [Release notes](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.1) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/SHA256SUMS.txt)
+
+Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, aligned stem export, AI Studio and 28 local MCP tools. Keep your original projects and save preview sessions as .asdp. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#desktop) · [Preview guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51384196894)
 
 Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upgrading from 4.0.4 or earlier, save your work and quit Studio first. Starting with 4.0.5, choose **Audacity Studio → Check for Updates…** to manage automatic updates.
 

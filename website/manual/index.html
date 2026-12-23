@@ -52,7 +52,7 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Mac 4.0.7 · Desktop Preview 0.4.0</p>
+      <p class="eyebrow">Mac 4.0.7 · Desktop Preview 0.4.1</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Follow the instructions for your editor, or choose <strong>Both</strong> to compare layouts. Click a screenshot to see the full workspace.</p>
 <section id="install" data-exclusive="mac">
@@ -71,11 +71,11 @@
 
 <section id="desktop" data-exclusive="desktop">
 <h2>Install on Windows and Linux</h2>
-<p>Desktop Preview 0.4.0 is an unsigned x64 build. It includes the Audacity C++ engine and has its own interface. Keep a copy of your original projects.</p>
+<p>Desktop Preview 0.4.1 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
 <h3>Install the preview</h3>
-<p>Sign in to GitHub, choose your <a href="../#preview-downloads">preview ZIP</a> and extract it. If the link has expired, open a recent successful <a href="https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml">desktop build</a>. Under <strong>Artifacts</strong>, choose the <strong>studio-desktop</strong> archive for your system. The separate studio-engine archives are build components.</p>
+<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.1">preview release</a>.</p>
 <ul>
-<li><strong>Windows x64</strong> requires WebView2. Open the nsis folder and run the setup EXE, or use the MSI in the msi folder. Install only one.</li>
+<li><strong>Windows x64</strong> requires WebView2. Run the setup EXE or choose the MSI if you use Windows Installer. Install only one.</li>
 <li><strong>Linux x64</strong> was tested on Ubuntu 24.04. Open the .deb in your package manager, or make the AppImage executable and run it. The AppImage needs GTK 3, WebKitGTK 4.1 and the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/src-tauri/engine.conf.json">listed audio libraries</a>.</li>
 </ul>
 <h3>Update Desktop Preview</h3>
@@ -206,7 +206,7 @@
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
 <p>Click the clip and press <kbd>W</kbd> to focus its track. Drag over the waveform to select time. Drag the title to move the clip. Press <kbd>Escape</kbd> to clear a selection. Press <kbd>W</kbd> again to return to Multitrack.</p>
-<h4>Reduce a whistle or hiss in Desktop Preview 0.4.0</h4>
+<h4>Reduce a whistle or hiss in Spectrum</h4>
 <figure class="guide-detail" style="--x:505;--y:59;--w:119;--h:38">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Spectrum and Effects buttons side by side"></a>
 <figcaption>Windows and Linux · Choose Spectrum for a frequency edit. Effects opens the processor list.</figcaption>
@@ -222,7 +222,7 @@
 
 <section id="restoration" data-keywords="declip de-clip declipping de-clipping clipfix denoise de-noise declick de-click crackle distortion">
 <h2>Restore audio</h2>
-<p class="build-note"><strong>Which version do I have?</strong> The Restore sidebar is available in Mac 4.0.7. The Windows and Linux window is in development for Preview 0.4.1. Older releases have individual effects.</p>
+<p class="build-note"><strong>Which version do I have?</strong> The Restore sidebar is available in Mac 4.0.7. Windows and Linux have a separate Restore Audio window in Preview 0.4.1. Older releases have individual effects.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p><strong>In Mac 4.0.7</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
@@ -237,8 +237,7 @@
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<p><strong>In Preview 0.4.0</strong>, select a clip or time range, press <kbd>E</kbd> for <strong>Effects</strong> and search for <strong>Clip Fix</strong>, <strong>Click Removal</strong> or <strong>Repair</strong>. For hiss or a whistle, use <a href="#waveform">Spectrum</a>.</p>
-<p><strong>In development builds</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
+<p><strong>In Preview 0.4.1</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
 <figure>
   <div class="restore-map desktop-map" aria-hidden="true">
     <strong>Restore Audio</strong>
@@ -247,8 +246,9 @@
     <div class="map-controls"><strong>Scan for Clipping</strong><span>Clip threshold</span><span>Headroom</span></div>
     <div class="map-actions"><span>Play Original</span><span>Preview</span><b>Clip Fix</b></div>
   </div>
-  <figcaption>Windows and Linux layout guide · In the development build, select audio at the top of the Restore Audio window. Choose a tool on the left, then compare and apply at the bottom.</figcaption>
+  <figcaption>Windows and Linux layout guide · Select audio at the top of the Restore Audio window. Choose a tool on the left, then compare and apply at the bottom.</figcaption>
 </figure>
+<p><strong>In Preview 0.4.0</strong>, select a clip or time range, press <kbd>E</kbd> for <strong>Effects</strong> and search for <strong>Clip Fix</strong>, <strong>Click Removal</strong> or <strong>Repair</strong>. For hiss or a whistle, use <a href="#waveform">Spectrum</a>.</p>
 </div>
 <h3 id="clip-fix">Fix clipped audio</h3>
 <p>When a loud note hits the recording limit, the tops of the peaks can flatten and sound raspy. Clip Fix estimates the missing curves from nearby samples. Severe distortion may remain. If the recording itself is clean and only the mix overloads, turn down the tracks or master instead.</p>
@@ -574,7 +574,7 @@
 <tr><td>Turn the volume envelope on or off</td><td><kbd>V</kbd></td></tr>
 <tr><td>Switch between Waveform and Multitrack</td><td><kbd>W</kbd></td></tr>
 <tr><td>Open the Spectrum view</td><td><kbd>B</kbd></td></tr>
-<tr><td>Open Restore (development builds)</td><td><kbd>H</kbd></td></tr>
+<tr><td>Open Restore (Preview 0.4.1 and later)</td><td><kbd>H</kbd></td></tr>
 <tr><td>Open Effects for the selected clip</td><td><kbd>E</kbd></td></tr>
 <tr><td>Turn snapping on or off</td><td><kbd>G</kbd></td></tr>
 <tr><td>Mark the cursor or the selected range</td><td><kbd>M</kbd></td></tr>
@@ -626,9 +626,9 @@
 <h4>No sound or delayed recording</h4>
 <p>Open <strong>Audio</strong> in the footer. Check the input and output pairs, microphone permission and Mute or Solo. Try automatic rates and buffer size. If the device won’t open, try Compatibility. For overdubbing, switch back to native audio.</p>
 <h4>Restore is missing or won’t apply</h4>
-<p>Desktop Preview 0.4.0 has <strong>Effects</strong> and <strong>Spectrum</strong>. The <a href="#restoration">Restore window</a> needs a newer development build with the audio engine. Select a clip and stop recording. If Source FX is active, open the track inspector and choose <strong>Keep current sound</strong> or <strong>Restore original</strong> first.</p>
+<p>Desktop Preview 0.4.0 has <strong>Effects</strong> and <strong>Spectrum</strong>. The <a href="#restoration">Restore window</a> requires Desktop Preview 0.4.1 or later with the audio engine. Select a clip and stop recording. If Source FX is active, open the track inspector and choose <strong>Keep current sound</strong> or <strong>Restore original</strong> first.</p>
 <h4>Missing plug-in, installer or panel</h4>
-<p>Install a compatible VST3 and reopen Source FX. If an installer link has expired, use the <a href="#desktop">latest successful build</a>. To bring back panels, choose a layout from <strong>Audacity Studio ▾</strong>.</p>
+<p>Install a compatible VST3 and reopen Source FX. For another installer, see the <a href="#desktop">download guide</a>. To bring back panels, choose a layout from <strong>Audacity Studio ▾</strong>.</p>
 </div>
 </section>
       <a class="detail-link" href="#top">Back to top ↑</a>
