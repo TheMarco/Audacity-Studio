@@ -242,12 +242,11 @@ struct SidebarPanelsView: View {
 
     private var effectsRackPanel: some View {
         let hasWaveTrack = store.selectedTrack != nil
-        let effectiveMaster = store.rackTargetMaster || !hasWaveTrack
-        let targetTrackId: Int64 = effectiveMaster ? -1 : (store.selectedTrack?.id ?? -1)
+        let effectiveMaster = store.rackTargetMaster
         let rack: RealtimeRackModel = effectiveMaster
             ? store.snapshot.masterRack
-            : (store.selectedTrack?.rack ?? store.snapshot.masterRack)
-        let targetTitle = effectiveMaster ? "Master Bus" : (store.selectedTrack?.name ?? "Master Bus")
+            : (store.selectedTrack?.rack ?? RealtimeRackModel())
+        let targetTitle = effectiveMaster ? "Master Bus" : (store.selectedTrack?.name ?? "Track")
 
         return VStack(spacing: 0) {
             // Track / Master Segmented Switch + Rack Power
@@ -295,15 +294,32 @@ struct SidebarPanelsView: View {
                     iconSize: 11,
                     helpText: "Bypass / Enable Entire Rack"
                 ) {
+                    guard let targetTrackId = store.realtimeRackTargetId else { return }
                     store.toggleRealtimeRackActive(trackId: targetTrackId, active: !rack.active)
                 }
+                .disabled(store.realtimeRackTargetId == nil)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(StudioTheme.bgHeader.opacity(0.65))
             .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
 
-            // Chain Header + `+ Add Effect` Popover Trigger
+            if let targetTrackId = store.realtimeRackTargetId {
+                rackContents(targetTrackId: targetTrackId, rack: rack, targetTitle: targetTitle)
+            } else {
+                ContentUnavailableView {
+                    Label("No track selected", systemImage: "waveform")
+                } description: {
+                    Text("Select an audio track for Track FX or choose Master Bus to process the mix.")
+                } actions: {
+                    Button("Add Audio Track") { store.addWaveTrack() }
+                }
+            }
+        }
+    }
+
+    private func rackContents(targetTrackId: Int64, rack: RealtimeRackModel, targetTitle: String) -> some View {
+        VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text(targetTitle)
                     .font(StudioTheme.labelFont)

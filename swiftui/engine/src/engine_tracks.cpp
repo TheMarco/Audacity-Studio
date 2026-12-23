@@ -1074,15 +1074,25 @@ bool au_selection_set(double t0, double t1, double f0, double f1) {
     } AU_CATCH_ALL_RET(false)
 }
 
-static std::vector<WaveTrack*> targetWaveTracks(EngineState& st) {
+static std::vector<WaveTrack*> selectedWaveTracks(EngineState& st) {
     std::vector<WaveTrack*> out;
     if (!st.project) return out;
     auto& list = TrackList::Get(*st.project);
     for (WaveTrack* wt : list.Selected<WaveTrack>()) out.push_back(wt);
-    if (out.empty()) {
-        for (WaveTrack* wt : list.Any<WaveTrack>()) out.push_back(wt);
-    }
     return out;
+}
+
+static std::vector<WaveTrack*> rangeEditTargets(EngineState& st, bool stopTransport = true) {
+    // Reject an empty selection before interrupting playback or a take.
+    // Finishing a take can remove an empty track, so only keep pointers
+    // obtained after the transport has stopped.
+    if (!TrackList::Get(*st.project).Selected<WaveTrack>().empty()) {
+        if (stopTransport) stopStreamAndReset(st);
+        auto targets = selectedWaveTracks(st);
+        if (!targets.empty()) return targets;
+    }
+    st.setError("Select an audio track before editing the time range.");
+    return {};
 }
 
 static std::shared_ptr<WaveTrack> adaptTrackChannels(const WaveTrack& src, size_t targetCh) {
@@ -1097,12 +1107,8 @@ static std::shared_ptr<WaveTrack> adaptTrackChannels(const WaveTrack& src, size_
 
 static bool copyOrCut(EngineState& st, double t0, double t1, bool cut, bool split) {
     if (!st.project || !std::isfinite(t0) || !std::isfinite(t1) || t1 <= t0) return false;
-    if (cut) stopStreamAndReset(st);
-    auto targets = targetWaveTracks(st);
-    if (targets.empty()) {
-        st.setError("No audio tracks to copy");
-        return false;
-    }
+    auto targets = rangeEditTargets(st, cut);
+    if (targets.empty()) return false;
     auto& history = ProjectHistory::Get(*st.project);
     if (cut) history.ModifyState(false);
     std::vector<Track::Holder> copied;
@@ -1154,7 +1160,7 @@ bool au_edit_paste_replacing(double t0, double t1) {
         stopStreamAndReset(st);
         const auto pasteStart = std::max(0.0, std::min(t0, t1));
         const auto pasteEnd = std::max(pasteStart, std::max(t0, t1));
-        auto targets = targetWaveTracks(st);
+        auto targets = selectedWaveTracks(st);
         auto& history = ProjectHistory::Get(*st.project);
         history.ModifyState(false);
         const auto color = st.nextColorIndex;
@@ -1204,9 +1210,10 @@ bool au_edit_delete(double t0, double t1, bool ripple) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!st.project || t1 <= t0) return false;
-        stopStreamAndReset(st);
-        for (WaveTrack* wt : targetWaveTracks(st)) {
+        if (!st.project || !std::isfinite(t0) || !std::isfinite(t1) || t1 <= t0) return false;
+        const auto targets = rangeEditTargets(st);
+        if (targets.empty()) return false;
+        for (WaveTrack* wt : targets) {
             if (ripple) wt->Clear(t0, t1, true);
             else wt->SplitDelete(t0, t1);
         }
@@ -1221,9 +1228,10 @@ bool au_edit_silence(double t0, double t1) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!st.project || t1 <= t0) return false;
-        stopStreamAndReset(st);
-        for (WaveTrack* wt : targetWaveTracks(st)) {
+        if (!st.project || !std::isfinite(t0) || !std::isfinite(t1) || t1 <= t0) return false;
+        const auto targets = rangeEditTargets(st);
+        if (targets.empty()) return false;
+        for (WaveTrack* wt : targets) {
             wt->Silence(t0, t1, [](double) {});
         }
         st.pushUndo("Silenced Selection", "Silence Audio");
@@ -1235,9 +1243,10 @@ bool au_edit_trim_to_selection(double t0, double t1) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        if (!st.project || t1 <= t0) return false;
-        stopStreamAndReset(st);
-        for (WaveTrack* wt : targetWaveTracks(st)) {
+        if (!st.project || !std::isfinite(t0) || !std::isfinite(t1) || t1 <= t0) return false;
+        const auto targets = rangeEditTargets(st);
+        if (targets.empty()) return false;
+        for (WaveTrack* wt : targets) {
             wt->Trim(t0, t1);
         }
         st.collapseSelectionAt(t0);
@@ -1251,8 +1260,9 @@ bool au_edit_insert_silence(double t0, double duration) {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !std::isfinite(t0) || !std::isfinite(duration) || t0 < 0 || duration <= 0) return false;
-        stopStreamAndReset(st);
-        for (WaveTrack* wt : targetWaveTracks(st)) {
+        const auto targets = rangeEditTargets(st);
+        if (targets.empty()) return false;
+        for (WaveTrack* wt : targets) {
             wt->InsertSilence(t0, duration);
         }
         st.collapseSelectionAt(t0 + duration);

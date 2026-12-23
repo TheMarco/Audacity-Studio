@@ -108,6 +108,19 @@ int main(int argc, char** argv) {
     // 3. Create Multitrack tracks & generate real audio
     int64_t t1 = au_track_add_wave("Lead Synth", 2, 48000.0);
     CHECK(t1 >= 0);
+    // Exercise a cold generator with no parameter visitor to set its endpoints.
+    CHECK(au_effect_apply_targeted("builtin:Tone", t1, 0, 1, -1, -1, nullptr));
+    std::vector<float> tail(4800 * 3);
+    CHECK(au_waveform_get_track_peaks(t1, 0, 0.9, 1.0, 4800, tail.data()));
+    int crossings = 0;
+    float peak = 0;
+    for (int i = 1; i < 4800; ++i) {
+        if (tail[3 * (i - 1)] <= 0 && tail[3 * i] > 0) ++crossings;
+        peak = std::max(peak, tail[3 * i]);
+    }
+    std::cout << "[TEST] Default Tone, last 100 ms: " << crossings << " cycles, peak " << peak << std::endl;
+    CHECK(crossings >= 43 && crossings <= 45 && std::abs(peak - 0.8f) < 0.001f);
+    CHECK(au_history_undo());
     CHECK(au_effect_apply_targeted("builtin:Tone", t1, 0.0, 4.0, -1.0, -1.0, "{\"Frequency\":440.0,\"Amplitude\":0.5}"));
 
     int64_t t2 = au_track_add_wave("Ambience Bed", 2, 48000.0);
@@ -175,6 +188,13 @@ int main(int argc, char** argv) {
     CHECK(au_rtfx_load_preset(t1, 0, "Factory Defaults"));
     CHECK(au_rtfx_load_preset(t1, 0, "SmokeTestPreset"));
     CHECK(au_effects_rescan_plugins()); // Must preserve existing factories without dangling!
+    if (hasOutputs) {
+        CHECK(au_master_set_gain_db(-24));
+        CHECK(au_transport_play(0, 1, false));
+        CHECK(waitForPlayheadAdvance(0, 750).playhead > 0);
+        CHECK(au_transport_stop());
+        CHECK(au_master_set_gain_db(0));
+    }
     CHECK(au_rtfx_set_slot_active(t1, 0, false));
     std::cout << "[TEST] Realtime FX rack flush, slot presets & rescan safety PASSED" << std::endl;
 
@@ -220,6 +240,7 @@ int main(int argc, char** argv) {
     CHECK(au_master_set_gain_db(-6.0f));
     CHECK(au_transport_set_speed(1.2));
     CHECK(au_transport_set_loop(true, 0.1, 0.7));
+    CHECK(au_track_set_selected(impTrackId, true));
     CHECK(au_edit_copy(0.0, 0.1));
     auto snapSurvive1 = parseAndFree(au_state_snapshot_json());
     CHECK(snapSurvive1["tracks"].Size() == 2);
@@ -421,6 +442,12 @@ int main(int argc, char** argv) {
         auto sp = parseAndFree(au_state_snapshot_json());
         int64_t cA = sp["tracks"][0]["clips"][0]["id"].GetInt64();
         int64_t cB = sp["tracks"][0]["clips"][1]["id"].GetInt64();
+        CHECK(!au_clip_set_stretch_ratio(sTrack, cA, 1.01));
+        CHECK(au_clip_duplicate(sTrack, cA, 1.0) >= 0);
+        auto duplicated = parseAndFree(au_state_snapshot_json());
+        CHECK(duplicated["tracks"][0]["clips"].Size() == 3);
+        CHECK(duplicated["tracks"][0]["clips"][2]["start"].GetDouble() == 4.0);
+        CHECK(au_history_undo());
         CHECK(au_clip_move(sTrack, cB, 4.0, sTrack));
 
         // Attempt moving cB onto cA [0..2] -> must clamp non-overlapping without deleting either clip!
@@ -448,6 +475,9 @@ int main(int argc, char** argv) {
         float curve[9]{};
         CHECK(au_envelope_sample_curve(sTrack, cA, fadeStart, fadeStart + 0.7, curve, 9));
         for (int i = 0; i <= 8; ++i) CHECK(std::abs(curve[i] - i / 8.0) < 0.002);
+        CHECK(au_clip_set_gain_db(sTrack, cA, -6.0206f));
+        CHECK(au_envelope_sample_curve(sTrack, cA, fadeStart, fadeStart + 0.7, curve, 9));
+        for (int i = 0; i <= 8; ++i) CHECK(std::abs(curve[i] - i / 16.0) < 0.002);
 
         // Timeline-preserving crossfade across split at 2.0s keeps exact 4.0s duration!
         int64_t cfTrack = au_track_add_wave("Crossfade Track", 2, 48000.0);
@@ -705,6 +735,19 @@ int main(int argc, char** argv) {
         CHECK(fastDelta > 0.50);
         CHECK(au_transport_set_speed(1.0));
         CHECK(au_transport_stop());
+
+        // Let a short playback finish without an explicit stop. Poll just
+        // as the UI does, including the transition back to the idle state.
+        CHECK(au_track_set_selected(calTrack, false));
+        CHECK(au_transport_play(0.0, 0.6, false));
+        auto shortPlay = waitForPlayheadAdvance(0.0, 600);
+        CHECK(shortPlay.playing && shortPlay.playhead > 0);
+        CHECK(!au_edit_delete(0.1, 0.2, true)); // Rejection must not stop playback.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (shortPlay.playing && std::chrono::steady_clock::now() < deadline)
+            shortPlay = pollFor(30);
+        CHECK(!shortPlay.playing && !shortPlay.paused && !shortPlay.recording);
+        CHECK(shortPlay.playhead > 0.5 && shortPlay.playhead < 0.7);
     }
 
     std::cout << "[TEST] ALL AUDACITY STUDIO ACCEPTANCE TESTS PASSED!" << std::endl;

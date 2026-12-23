@@ -41,12 +41,14 @@ struct NativePluginCocoaHostView: NSViewRepresentable {
             container.addSubview(hosted)
             let sz = CGSize(width: max(360, CGFloat(w)), height: max(220, CGFloat(h)))
             DispatchQueue.main.async {
+                guard handleBox.handle == handle else { return }
                 preferredSize = sz
                 loadFailed = false
             }
         } else {
             handleBox.handle = nil
             DispatchQueue.main.async {
+                guard handleBox.handle == nil else { return }
                 loadFailed = true
             }
         }
@@ -56,8 +58,9 @@ struct NativePluginCocoaHostView: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
-        coordinator.handleBox?.handle = nil
         if let h = coordinator.pluginHandle {
+            // SwiftUI can install a replacement before dismantling the old view.
+            if coordinator.handleBox?.handle == h { coordinator.handleBox?.handle = nil }
             au_plugin_ui_destroy_view(h)
             coordinator.pluginHandle = nil
         }
@@ -158,33 +161,13 @@ struct EffectStudioSheetView: View {
                 Spacer()
 
                 if descriptor?.hasNativeUI == true {
-                    Picker("", selection: $useNativeView) {
+                    Picker("", selection: Binding(get: { useNativeView }, set: switchEditor)) {
                         Text("Native UI").tag(true)
                         Text("Parameters").tag(false)
                     }
                     .pickerStyle(.segmented)
                     .frame(width: 150)
                     .controlSize(.small)
-                    .onChange(of: useNativeView) { wasNative, nowNative in
-                        if wasNative && !nowNative {
-                            if let handle = nativeHandleBox.handle {
-                                if let tid = sheet.trackId, let si = sheet.slotIndex {
-                                    _ = au_plugin_ui_commit_realtime_view(handle, tid, Int32(si))
-                                } else {
-                                    _ = sheet.pluginId.withCString { au_plugin_ui_commit_offline_view(handle, $0) }
-                                }
-                            }
-                            loadSchema()
-                        } else if !wasNative && nowNative {
-                            NSApp.keyWindow?.makeFirstResponder(nil)
-                            pushParamsToEngine()
-                            if let tid = sheet.trackId, let si = sheet.slotIndex {
-                                store.flushRealtimeParams(trackId: tid, slotIndex: si)
-                            }
-                            nativeUiFailed = false
-                            nativeViewReloadToken &+= 1
-                        }
-                    }
                 }
 
                 Button("Close") {
@@ -390,13 +373,14 @@ struct EffectStudioSheetView: View {
             HStack {
                 if !isRealtime && descriptor?.realtime == true {
                     Button {
-                        let target = store.rackTargetMaster ? -1 : (store.selectedTrack?.id ?? -1)
+                        guard let target = store.realtimeRackTargetId else { return }
                         store.addRealtimeEffect(trackId: target, pluginId: sheet.pluginId)
                         dismiss()
                     } label: {
-                        Label("Insert in Realtime Rack", systemImage: "plus.rectangle.on.rectangle")
+                        Label(store.rackTargetMaster ? "Insert on Master Bus" : "Insert in Track FX", systemImage: "plus.rectangle.on.rectangle")
                     }
                     .buttonStyle(.bordered)
+                    .disabled(store.realtimeRackTargetId == nil)
                 }
 
                 Spacer()
@@ -418,20 +402,14 @@ struct EffectStudioSheetView: View {
                     Button(descriptor?.effectType == 3 ? "Analyze" : "Apply to Audio") {
                         NSApp.keyWindow?.makeFirstResponder(nil)
                         sheetError = nil
-                        if isShowingNativeUI, let handle = nativeHandleBox.handle {
-                            _ = sheet.pluginId.withCString { au_plugin_ui_commit_offline_view(handle, $0) }
-                            if store.applyEffect(pluginId: sheet.pluginId, paramsJson: nil) {
-                                dismiss()
-                            } else {
-                                sheetError = store.errorMessage ?? "Effect could not be applied"
-                            }
+                        if isShowingNativeUI && !commitNativeSettings() {
+                            sheetError = "Couldn’t read the plug-in controls. No audio was changed."
+                            return
+                        }
+                        if store.applyEffect(pluginId: sheet.pluginId, paramsJson: isShowingNativeUI ? nil : buildParamsJson()) {
+                            dismiss()
                         } else {
-                            let json = buildParamsJson()
-                            if store.applyEffect(pluginId: sheet.pluginId, paramsJson: json) {
-                                dismiss()
-                            } else {
-                                sheetError = store.errorMessage ?? "Effect could not be applied"
-                            }
+                            sheetError = store.errorMessage ?? "Effect could not be applied"
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -462,6 +440,36 @@ struct EffectStudioSheetView: View {
         }
     }
 
+    private func commitNativeSettings() -> Bool {
+        guard let handle = nativeHandleBox.handle else { return false }
+        if let tid = sheet.trackId, let si = sheet.slotIndex {
+            return au_plugin_ui_commit_realtime_view(handle, tid, Int32(si))
+        }
+        return sheet.pluginId.withCString { au_plugin_ui_commit_offline_view(handle, $0) }
+    }
+
+    private func switchEditor(_ native: Bool) {
+        guard native != useNativeView else { return }
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        // Read the outgoing editor while it still owns its view. Build the
+        // incoming editor only after the engine has the new parameters.
+        if isShowingNativeUI {
+            guard commitNativeSettings() else {
+                sheetError = "Couldn’t read the plug-in controls."
+                return
+            }
+            loadSchema()
+        } else if native {
+            guard isRealtime ? commitCurrentRealtimeState() : pushParamsToEngine() else {
+                sheetError = "Couldn’t update the plug-in parameters."
+                return
+            }
+        }
+        sheetError = nil
+        nativeUiFailed = false
+        useNativeView = native
+    }
+
     private func loadPreset(_ name: String) {
         guard store.loadEffectPreset(pluginId: sheet.pluginId, preset: name, trackId: sheet.trackId, slotIndex: sheet.slotIndex) else {
             sheetError = "Couldn’t load the preset “\(name)”."
@@ -483,9 +491,7 @@ struct EffectStudioSheetView: View {
         if isRealtime {
             committed = commitCurrentRealtimeState()
         } else if isShowingNativeUI {
-            committed = nativeHandleBox.handle.map { handle in
-                sheet.pluginId.withCString { au_plugin_ui_commit_offline_view(handle, $0) }
-            } ?? false
+            committed = commitNativeSettings()
         } else {
             committed = pushParamsToEngine()
         }
@@ -503,9 +509,7 @@ struct EffectStudioSheetView: View {
     private func commitCurrentRealtimeState() -> Bool {
         guard let tid = sheet.trackId, let si = sheet.slotIndex else { return false }
         if isShowingNativeUI {
-            guard let handle = nativeHandleBox.handle else { return false }
-            // CRITICAL: Read native AU/VST3 edits INTO RealtimeEffectState (NEVER overwrite with stale Swift state!)
-            return au_plugin_ui_commit_realtime_view(handle, tid, Int32(si))
+            return commitNativeSettings()
         } else {
             return pushParamsToEngine() && store.flushRealtimeParams(trackId: tid, slotIndex: si)
         }
@@ -1297,9 +1301,6 @@ struct ExportStudioSheetView: View {
                let first = store.exportFormats.first {
                 selectedFormat = first.formatId
             }
-            if exportMode == 1 && !store.snapshot.selection.hasTimeRange {
-                exportMode = 0
-            }
         }
     }
 
@@ -1334,7 +1335,11 @@ struct ExportStudioSheetView: View {
             panel.nameFieldStringValue = "Mixdown.\(ext)"
             if panel.runModal() == .OK, let url = panel.url {
                 let sel = store.snapshot.selection
-                let selOnly = (exportMode == 1 && sel.hasTimeRange)
+                let selOnly = exportMode == 1
+                guard !selOnly || sel.hasTimeRange else {
+                    exportError = "Select a time range to export."
+                    return
+                }
                 let ok = url.path.withCString { p in
                     selectedFormat.withCString { f in
                         au_export_audio(p, f, rate, Int32(channels), selOnly, sel.t0, sel.t1, nil)

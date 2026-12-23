@@ -1231,7 +1231,7 @@ private struct TrackHeaderView: View {
         }
         .frame(height: height)
         .clipped()
-        .background(isDragHighlighted ? StudioTheme.auditionBlue.opacity(0.18) : (isSelected ? StudioTheme.bgElevated : StudioTheme.bgPanel))
+        .background(isDragHighlighted ? StudioTheme.auditionBlue.opacity(0.18) : (track.selected ? StudioTheme.bgElevated : StudioTheme.bgPanel))
         .contentShape(Rectangle())
         .onTapGesture {
             if track.isWave {
@@ -1382,7 +1382,7 @@ private struct WaveTrackLaneView: View {
                 .fill(
                     isDragTarget
                         ? StudioTheme.auditionBlue.opacity(0.14)
-                        : (store.selectedTrackId == track.id
+                        : (track.selected
                             ? Color.white.opacity(0.025)
                             : (isAlternate ? Color.white.opacity(0.01) : Color.clear))
                 )

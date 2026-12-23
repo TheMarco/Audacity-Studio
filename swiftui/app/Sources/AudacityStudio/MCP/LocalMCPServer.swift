@@ -739,9 +739,7 @@ final class LocalMCPServerManager {
             case "mute": ok = au_track_set_mute(tid, boolVal("value", true))
             case "solo": ok = au_track_set_solo(tid, boolVal("value", true))
             case "select":
-                let val = boolVal("value", true)
-                ok = au_track_set_selected(tid, val)
-                if ok && val { store.selectedTrackId = tid }
+                ok = store.setTrackSelected(tid, selected: boolVal("value", true))
             case "delete": ok = au_track_delete(tid)
             case "duplicate": ok = au_track_duplicate(tid) >= 0
             case "mix_to_mono": ok = au_track_mix_to_mono(tid)

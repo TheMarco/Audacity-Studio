@@ -145,6 +145,11 @@ final class StudioStore {
     var rackTargetMaster: Bool = false {
         didSet { if oldValue != rackTargetMaster { selectedRackSlotIndex = nil } }
     }
+    var realtimeRackTargetId: Int64? {
+        if rackTargetMaster { return -1 }
+        guard let track = selectedTrack, track.id == selectedTrackId, track.isWave, track.selected else { return nil }
+        return track.id
+    }
     var selectedRackSlotIndex: Int? = nil
     var rackParamsGeneration: Int = 0
     var lastAppliedEffectId: String? = nil
@@ -674,6 +679,12 @@ final class StudioStore {
         let polled = au_transport_poll_fast(&tSnap)
         let current: ProjectSnapshot? = fetchJSON(au_state_snapshot_json())
         if let snap = current {
+            // Preserve an explicit deselection across polls. New sessions
+            // and removal of a focused track can still pick an initial track.
+            let keepUnselected = selectedTrackId == nil && snapshot.tracks.contains(where: \.isWave)
+            // Clicking a gap clears clip focus. Don't silently retarget the
+            // next gain change to the first clip on a routine refresh.
+            let gapTrackId = selectedClipId == nil && selectedTrack?.clips?.isEmpty == false ? selectedTrackId : nil
             snapshot = snap
             if showingStartPage && (!snap.tracks.isEmpty || !snap.path.isEmpty) {
                 showingStartPage = false
@@ -692,7 +703,7 @@ final class StudioStore {
                 if !waveTracks.contains(where: { $0.id == selectedTrackId && $0.selected }) {
                     selectedTrackId = selected.id
                 }
-            } else if !waveTracks.contains(where: { $0.id == selectedTrackId }) {
+            } else if !keepUnselected && !waveTracks.contains(where: { $0.id == selectedTrackId }) {
                 selectedTrackId = waveTracks.first?.id
             }
             if !waveTracks.contains(where: { $0.selected }), let id = selectedTrackId,
@@ -700,7 +711,7 @@ final class StudioStore {
                au_track_set_selected(id, true) {
                 snapshot.tracks[index].selected = true
             }
-            if let stId = selectedTrackId,
+            if let stId = selectedTrackId, stId != gapTrackId,
                let tr = snap.tracks.first(where: { $0.id == stId }),
                (selectedClipId == nil || !(tr.clips ?? []).contains(where: { $0.id == selectedClipId })) {
                 selectedClipId = tr.clips?.first?.id
@@ -719,7 +730,7 @@ final class StudioStore {
                 }
             }
             // Keep selectedRackSlotIndex in bounds
-            let activeRack = rackTargetMaster ? snap.masterRack : (selectedTrack?.rack ?? snap.masterRack)
+            let activeRack = rackTargetMaster ? snap.masterRack : (selectedTrack?.rack ?? RealtimeRackModel())
             if let si = selectedRackSlotIndex, si >= activeRack.slots.count {
                 selectedRackSlotIndex = activeRack.slots.isEmpty ? nil : activeRack.slots.count - 1
             }
@@ -800,6 +811,7 @@ final class StudioStore {
     func resetWorkspaceUIState() {
         showingStartPage = false
         clearLoudnessDisplay()
+        snapshot = ProjectSnapshot()
         selectedTrackId = nil
         selectedClipId = nil
         armedTrackIds.removeAll()
@@ -1129,6 +1141,16 @@ final class StudioStore {
         if target.clips?.contains(where: { $0.id == selectedClipId }) != true {
             selectedClipId = target.clips?.first?.id
         }
+    }
+
+    func setTrackSelected(_ id: Int64, selected: Bool) -> Bool {
+        guard let index = snapshot.tracks.firstIndex(where: { $0.id == id }),
+              au_track_set_selected(id, selected) else { return false }
+        snapshot.tracks[index].selected = selected
+        if snapshot.tracks[index].isWave && (selected || selectedTrackId == id) {
+            selectedTrackId = selected ? id : nil
+        }
+        return true
     }
 
     func selectAll() {
@@ -1807,6 +1829,36 @@ final class StudioStore {
 
     // MARK: - Range Editing, Automation, Markers & History
 
+    func focusWaveform(at time: Double) {
+        selectedClipId = selectedTrack?.clips?.first { $0.start <= time && time < $0.end }?.id
+        setSelection(t0: time, t1: time)
+    }
+
+    /// The preview and Apply must address the same audio, even when the
+    /// waveform editor shows several clips and the gaps between them.
+    var waveformGainRange: Range<Double>? {
+        guard let track = selectedTrack, let clips = track.clips else { return nil }
+        let sel = snapshot.selection
+        if sel.hasTimeRange {
+            guard clips.contains(where: { $0.start < sel.t1 && $0.end > sel.t0 }) else { return nil }
+            return sel.t0..<sel.t1
+        }
+        guard let clip = clips.first(where: { $0.id == selectedClipId }), clip.end > clip.start else { return nil }
+        return clip.start..<clip.end
+    }
+
+    func applyWaveformGain(_ gainDB: Double) -> Bool {
+        guard let track = selectedTrack, let range = waveformGainRange else {
+            statusMessage = "Click a clip or select audio to adjust its gain."
+            return false
+        }
+        if snapshot.selection.hasSpectralRange { return editSpectralBand(gainDB: gainDB) }
+        let ratio = pow(10.0, gainDB / 20.0)
+        return applyEffectTargeted(pluginId: "builtin:Amplify", trackId: track.id,
+                                   t0: range.lowerBound, t1: range.upperBound,
+                                   paramsJson: #"{"Ratio":\#(ratio),"AllowClipping":true}"#)
+    }
+
     /// A spectral edit must never fall back to processing all tracks or the
     /// entire time range. Keep the same target for the keyboard, menus and HUD.
     @discardableResult
@@ -2467,16 +2519,13 @@ final class StudioStore {
     // MARK: - Active Selected Track / Clip Helpers
 
     var selectedTrack: TrackModel? {
-        guard let id = selectedTrackId else { return snapshot.tracks.first(where: { $0.isWave }) }
-        return snapshot.tracks.first(where: { $0.id == id })
+        guard let id = selectedTrackId else { return nil }
+        return snapshot.tracks.first(where: { $0.id == id && $0.isWave })
     }
 
     var selectedClip: ClipModel? {
-        guard let tr = selectedTrack, let clips = tr.clips else { return nil }
-        if let cid = selectedClipId, let found = clips.first(where: { $0.id == cid }) {
-            return found
-        }
-        return clips.first
+        guard let id = selectedClipId else { return nil }
+        return selectedTrack?.clips?.first(where: { $0.id == id })
     }
 
     var totalTimelineDuration: Double {

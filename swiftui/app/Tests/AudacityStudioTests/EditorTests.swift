@@ -260,6 +260,10 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(lowPass.params?.first?.numericText, true)
         XCTAssertEqual(lowPass.params?.last?.options?.count, 5)
         XCTAssertTrue(store.refreshSnapshot())
+        XCTAssertNil(store.realtimeRackTargetId)
+        store.rackTargetMaster = true
+        XCTAssertEqual(store.realtimeRackTargetId, -1)
+        store.rackTargetMaster = false
         store.seek(to: 1.125)
         XCTAssertTrue(store.applyEffect(pluginId: "builtin:Tone", paramsJson: #"{"__duration":0.25}"#))
         let generated = try XCTUnwrap(store.snapshot.tracks.first?.clips?.first)
@@ -311,6 +315,13 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(target.selected)
         XCTAssertEqual(store.selectedTrackId, target.id)
         XCTAssertEqual(store.selectedClipId, target.clips?.first?.id)
+        XCTAssertEqual(store.realtimeRackTargetId, target.id)
+        XCTAssertTrue(store.setTrackSelected(target.id, selected: false))
+        XCTAssertTrue(store.refreshSnapshot())
+        XCTAssertNil(store.selectedTrack)
+        XCTAssertNil(store.realtimeRackTargetId)
+        XCTAssertFalse(store.snapshot.tracks.contains(where: \.selected))
+        store.selectOnlyWaveTrack(target.id)
         XCTAssertFalse(store.snapshot.canUndo)
         let metadata = ["Artist": "Ana", "Custom tag": "🎵"]
         XCTAssertTrue(store.saveMetadata(metadata))
@@ -348,6 +359,25 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(au_import_raw(raw.path, 1, 8192, 32, true, false, 0))
         XCTAssertTrue(store.refreshSnapshot(invalidateWaveforms: true))
         let track = try XCTUnwrap(store.selectedTrack)
+        // A view may request its last snapshot during a track change. A
+        // successful retry must replace the failed read's blank Metal buffer.
+        let pulse = try XCTUnwrap(track.clips?.first)
+        XCTAssertTrue(au_track_delete(track.id))
+        let unavailable = store.fetchWaveformSlice(trackId: track.id, clip: pulse, channel: 0, columns: 16)
+        let missingTrack = store.fetchTrackWaveformSlice(track: track, channel: 0, t0: 0, t1: pulse.end, columns: 16)
+        let missingSpectrum = store.fetchSpectrogramSlice(trackId: track.id, clip: pulse,
+            t0: 0, t1: pulse.end, width: 16, height: 32)
+        XCTAssertTrue(au_history_undo())
+        let restored = store.fetchWaveformSlice(trackId: track.id, clip: pulse, channel: 0, columns: 16)
+        let restoredTrack = store.fetchTrackWaveformSlice(track: track, channel: 0, t0: 0, t1: pulse.end, columns: 16)
+        let restoredSpectrum = store.fetchSpectrogramSlice(trackId: track.id, clip: pulse,
+            t0: 0, t1: pulse.end, width: 16, height: 32)
+        XCTAssertEqual(missingSpectrum.revision, 0)
+        XCTAssertNotEqual(restoredSpectrum.revision, 0)
+        XCTAssertNotEqual(unavailable.peaks, restored.peaks)
+        XCTAssertNotEqual(unavailable.revision, restored.revision)
+        XCTAssertNotEqual(missingTrack.peaks, restoredTrack.peaks)
+        XCTAssertNotEqual(missingTrack.revision, restoredTrack.revision)
         let slice = store.tileCache.trackWaveformSlice(track: track, channel: 0, t0: 1.0 / 512,
             t1: 33.0 / 512, targetColumns: 16, generation: 1)
         XCTAssertEqual(slice.peaks.count, 48)
@@ -356,6 +386,9 @@ final class EditorTests: XCTestCase {
         let input = dir.appendingPathComponent("Voice 🎵.wav")
         XCTAssertTrue(au_export_audio(input.path, "WAV", 8192, 1, false, 0, 0, nil))
         let batch = #"[{"command":"builtin:Invert"},{"command":"ExportWAV"}]"#
+        // Undo advances the clip version. Capture the current state for the batch test.
+        XCTAssertTrue(store.refreshSnapshot())
+        let tracksBeforeBatch = store.snapshot.tracks
         let before = store.snapshot.historyIndex
         XCTAssertTrue(store.runMacroSteps(batch, batchFile: "").first?.hasPrefix("FAILED") == true)
         let messages = store.runMacroSteps(batch, batchFile: input.path)
@@ -363,7 +396,7 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(messages.allSatisfy { $0.hasPrefix("OK") })
         XCTAssertTrue(store.refreshSnapshot())
         XCTAssertEqual(store.snapshot.historyIndex, before)
-        XCTAssertEqual(store.snapshot.tracks, [track])
+        XCTAssertEqual(store.snapshot.tracks, tracksBeforeBatch)
         XCTAssertTrue(au_project_new(48000))
         XCTAssertTrue(au_import_file(dir.appendingPathComponent("Voice 🎵_processed.wav").path, -1, 0))
         XCTAssertTrue(store.refreshSnapshot())
@@ -421,6 +454,37 @@ final class EditorTests: XCTestCase {
         store.setSelection(t0: 1, t1: 2)
         store.deleteSelectionOrSelectedClip(ripple: true)
         XCTAssertEqual(store.trackEndTime(try XCTUnwrap(store.selectedTrack)), 2, accuracy: 0.0001)
+
+        // Click in the second clip, then apply gain without a time selection.
+        // The first clip and the unselected parts of a range must survive.
+        XCTAssertTrue(au_project_new(48000))
+        let takes = au_track_add_wave("Gain targets", 1, 48000)
+        XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", takes, 0, 1, -1, -1,
+                                               #"{"Frequency":440,"Amplitude":0.5}"#))
+        XCTAssertTrue(au_clip_split_at(takes, 0.5))
+        XCTAssertTrue(store.refreshSnapshot())
+        store.selectOnlyWaveTrack(takes)
+        func peakAt(_ t: Double) -> Float {
+            var samples = [Float](repeating: 0, count: 3)
+            XCTAssertTrue(au_waveform_get_track_peaks(takes, 0, t, t + 0.05, 1, &samples))
+            return samples[1]
+        }
+        store.focusWaveform(at: 0.5)
+        XCTAssertEqual(store.waveformGainRange, 0.5..<1)
+        XCTAssertTrue(store.applyWaveformGain(-6.0206))
+        XCTAssertEqual(peakAt(0.2), 0.5, accuracy: 0.001)
+        XCTAssertEqual(peakAt(0.7), 0.25, accuracy: 0.001)
+        store.undo()
+        store.setSelection(t0: 0.2, t1: 0.3)
+        XCTAssertTrue(store.applyWaveformGain(-6.0206))
+        XCTAssertEqual(peakAt(0.2), 0.25, accuracy: 0.001)
+        XCTAssertEqual(peakAt(0.4), 0.5, accuracy: 0.001)
+        XCTAssertEqual(peakAt(0.7), 0.5, accuracy: 0.001)
+        store.focusWaveform(at: 1.1)
+        XCTAssertTrue(store.refreshSnapshot())
+        XCTAssertNil(store.selectedClip)
+        XCTAssertNil(store.waveformGainRange)
+        XCTAssertFalse(store.applyWaveformGain(-6))
 
         // Moving one of two clips must not redirect Delete to its neighbor.
         XCTAssertTrue(au_project_new(48000))

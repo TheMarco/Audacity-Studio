@@ -173,6 +173,9 @@ final class AudioTileCache {
                 }
                 if ok {
                     storeWaveTile(key: key, data: fetched)
+                } else {
+                    // A retry may return real samples for this same key.
+                    revHasher.combine(false)
                 }
                 buf = fetched
             }
@@ -284,6 +287,8 @@ final class AudioTileCache {
                 }
                 if ok {
                     storeWaveTile(key: key, data: fetched)
+                } else {
+                    revHasher.combine(false)
                 }
                 buf = fetched
             }

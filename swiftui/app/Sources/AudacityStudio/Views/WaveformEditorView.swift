@@ -494,8 +494,8 @@ struct WaveformEditorView: View {
                         let verticalScale = store.waveformMagnification.scale(
                             zoom: store.waveformTimeZoom,
                             left: sliceL, right: sliceR)
-                        let previewScale = store.snapshot.selection.hasSpectralRange
-                            ? verticalScale : verticalScale * Float(pow(10.0, hudGainDb / 20.0))
+                        let gainTarget = store.waveformGainRange
+                        let preview = gainPreview(target: gainTarget, start: viewT0, duration: viewDur)
                         HStack(spacing: 0) {
                             ZStack(alignment: .topLeading) {
                                 VStack(spacing: 1) {
@@ -504,7 +504,8 @@ struct WaveformEditorView: View {
                                         revision: sliceL.revision,
                                         accentColor: accent,
                                         backgroundColor: StudioTheme.bgVoid,
-                                        gainScale: previewScale
+                                        gainScale: verticalScale,
+                                        preview: preview
                                     )
                                     if let sliceR {
                                         MetalWaveformView(
@@ -512,7 +513,8 @@ struct WaveformEditorView: View {
                                             revision: sliceR.revision,
                                             accentColor: accent,
                                             backgroundColor: StudioTheme.bgVoid,
-                                            gainScale: previewScale
+                                            gainScale: verticalScale,
+                                            preview: preview
                                         )
                                     }
                                 }
@@ -569,7 +571,7 @@ struct WaveformEditorView: View {
                                                         let anchor = sel.hasTimeRange ? (abs(tB - sel.t0) < abs(tB - sel.t1) ? sel.t1 : sel.t0) : prevPh
                                                         store.setSelection(t0: anchor, t1: tB)
                                                     } else {
-                                                        store.setSelection(t0: tB, t1: tB)
+                                                        store.focusWaveform(at: tB)
                                                     }
                                                     store.seek(to: tB, coalesced: false)
                                                 }
@@ -664,7 +666,8 @@ struct WaveformEditorView: View {
 
                                 // Contextual Draggable Floating Gain HUD (.global coordinate space = ZERO oscillation!)
                                 let hudW: CGFloat = abs(hudGainDb) > 0.05 ? 290 : 210
-                                floatingGainHud(track: track, fullDur: fullDur, defaultOffset: defaultHudOffset, maxW: canvasW, maxH: waveH)
+                                floatingGainHud(canApply: gainTarget?.overlaps(viewT0..<viewT1) == true,
+                                                defaultOffset: defaultHudOffset, maxW: canvasW, maxH: waveH)
                                     .offset(x: max(8, min(max(8, canvasW - hudW), curHudOffset.width)),
                                             y: max(8, min(max(8, waveH - 44), curHudOffset.height)))
                             }
@@ -783,7 +786,7 @@ struct WaveformEditorView: View {
                                             if abs(val.translation.width) < 4 && abs(val.translation.height) < 4 {
                                                 let u = max(0, min(1, Double(val.location.x / max(1, canvasW))))
                                                 let clickT = viewT0 + u * viewDur
-                                                store.setSelection(t0: clickT, t1: clickT)
+                                                store.focusWaveform(at: clickT)
                                                 store.seek(to: clickT, coalesced: false)
                                             }
                                         }
@@ -851,7 +854,15 @@ struct WaveformEditorView: View {
 
     // MARK: - Targeted Draggable Floating Gain HUD
 
-    private func floatingGainHud(track: TrackModel, fullDur: Double, defaultOffset: CGSize, maxW: CGFloat, maxH: CGFloat) -> some View {
+    private func gainPreview(target: Range<Double>?, start: Double, duration: Double) -> (range: Range<Float>, gain: Float)? {
+        guard !store.snapshot.selection.hasSpectralRange, abs(hudGainDb) > 0.05,
+              let target, target.overlaps(start..<(start + duration)) else { return nil }
+        let lo = Float(max(0, (target.lowerBound - start) / duration))
+        let hi = Float(min(1, (target.upperBound - start) / duration))
+        return (lo..<hi, Float(pow(10.0, hudGainDb / 20.0)))
+    }
+
+    private func floatingGainHud(canApply: Bool, defaultOffset: CGSize, maxW: CGFloat, maxH: CGFloat) -> some View {
         let hudW: CGFloat = abs(hudGainDb) > 0.05 ? 290 : 210
         return HStack(spacing: 8) {
             Image(systemName: "line.3.horizontal")
@@ -874,7 +885,7 @@ struct WaveformEditorView: View {
                         .onEnded { _ in hudDragStartOffset = nil }
                 )
 
-            Text(store.snapshot.selection.hasSpectralRange ? "Band EQ" : "Gain")
+            Text(store.snapshot.selection.hasSpectralRange ? "Band EQ" : (store.snapshot.selection.hasTimeRange ? "Range Gain" : "Clip Gain"))
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(StudioTheme.textPrimary)
 
@@ -895,28 +906,16 @@ struct WaveformEditorView: View {
 
             if abs(hudGainDb) > 0.05 {
                 Button("Apply") {
-                    let sel = store.snapshot.selection
-                    if sel.hasSpectralRange {
-                        if store.editSpectralBand(gainDB: hudGainDb) { hudGainDb = 0 }
-                        return
-                    }
-                    let t0 = sel.hasTimeRange ? sel.t0 : 0.0
-                    let t1 = sel.hasTimeRange ? sel.t1 : fullDur
-                    let ok = store.applyEffectTargeted(
-                        pluginId: "builtin:Amplify",
-                        trackId: track.id,
-                        t0: t0,
-                        t1: t1,
-                        paramsJson: String(format: "{\"Ratio\":%.5f,\"AllowClipping\":true}", pow(10.0, hudGainDb / 20.0))
-                    )
-                    if ok { hudGainDb = 0 }
+                    if store.applyWaveformGain(hudGainDb) { hudGainDb = 0 }
                 }
                 .buttonStyle(.plain)
+                .disabled(!canApply)
+                .help(canApply ? "Apply to the highlighted audio" : "Click a visible clip or select audio first")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 9)
                 .padding(.vertical, 3.5)
-                .background(StudioTheme.auditionBlue, in: Capsule())
+                .background(canApply ? StudioTheme.auditionBlue : StudioTheme.textMuted, in: Capsule())
 
                 Button { hudGainDb = 0 } label: {
                     Image(systemName: "xmark")

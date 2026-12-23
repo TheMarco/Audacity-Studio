@@ -822,6 +822,51 @@ static int checkTempoAutomation(const fs::path& dir) {
     return 0;
 }
 
+static int checkRangeTargets(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    const auto a = au_track_add_wave("Take", 1, 48000);
+    const auto b = au_track_add_wave("Take", 1, 48000);
+    for (auto id : {a, b}) {
+        CHECK(au_effect_apply_targeted("builtin:Tone", id, 0, 1, -1, -1,
+                                       R"({"Frequency":440,"Amplitude":0.1})"));
+        CHECK(au_track_set_selected(id, false));
+    }
+    CHECK(au_selection_set(0.25, 0.75, -1, -1));
+    auto before = snapshot();
+    CHECK(!au_edit_delete(0.25, 0.75, true));
+    CHECK(!au_edit_delete(0.25, 0.75, false));
+    CHECK(!au_edit_cut(0.25, 0.75, false));
+    CHECK(!au_edit_copy(0.25, 0.75));
+    CHECK(!au_edit_silence(0.25, 0.75));
+    CHECK(!au_edit_trim_to_selection(0.25, 0.75));
+    CHECK(!au_edit_insert_silence(0.25, 0.5));
+    auto after = snapshot();
+    CHECK(after["tracks"] == before["tracks"] && after["selection"] == before["selection"]);
+    CHECK(after["historyIndex"] == before["historyIndex"]);
+    CHECK(au_track_set_selected(a, true) && au_edit_copy(0.25, 0.75));
+    CHECK(au_track_set_selected(a, false) && au_edit_paste_replacing(0.25, 0.75));
+    auto pasted = snapshot();
+    CHECK(pasted["tracks"].Size() == 3 && pasted["tracks"][2]["clips"][0]["start"] == 0.25);
+    CHECK(au_history_undo());
+    for (auto id : {a, b}) {
+        float peaks[3]{};
+        CHECK(au_waveform_get_track_peaks(id, 0, 0.3, 0.7, 1, peaks));
+        CHECK(std::abs(peaks[1] - 0.1) < 0.001);
+    }
+    CHECK(!au_export_audio((dir / "missing-folder" / "test.wav").c_str(), "WAV", 48000, 1, false, 0, 0, nullptr));
+    CHECK(!au_export_audio((dir / "empty-range.wav").c_str(), "WAV", 48000, 1, true, 0.5, 0.5, nullptr));
+    CHECK(!fs::exists(dir / "empty-range.wav"));
+    CHECK(au_export_multiple_by_tracks(dir.c_str(), "WAV", 48000, nullptr));
+    CHECK(fs::exists(dir / "Take.wav") && fs::exists(dir / "Take_2.wav"));
+    CHECK(au_track_set_mute(b, true));
+    CHECK(au_master_set_gain_db(12));
+    const auto boosted = dir / "boosted.wav";
+    CHECK(au_export_audio(boosted.c_str(), "WAV", 48000, 1, false, 0, 0, nullptr));
+    CHECK(au_project_new(48000) && au_import_file(boosted.c_str(), -1, 0));
+    CHECK(checkAudio(0.1 * std::pow(10.0, 12.0 / 20.0)));
+    return 0;
+}
+
 static int checkTrackEdits(const fs::path& dir) {
     CHECK(au_project_new(48000));
     const auto left = au_track_add_wave("Left", 1, 48000);
@@ -993,6 +1038,10 @@ int main(int argc, char** argv) {
     CHECK(std::string(snapshot()["tracks"][0]["name"].GetString()) == "Voice");
 
     const auto loaded = snapshot()["tracks"][0]["id"].GetInt64();
+    CHECK(au_track_set_gain_db(loaded, -3) && snapshot()["dirty"].GetBool());
+    CHECK(au_history_undo() && !snapshot()["dirty"].GetBool());
+    CHECK(au_track_set_mute(loaded, true) && snapshot()["dirty"].GetBool());
+    CHECK(au_history_undo() && !snapshot()["dirty"].GetBool());
     CHECK(au_track_delete(loaded));
     CHECK(au_project_new(48000));
     CHECK(au_project_open(original.c_str()));
@@ -1128,6 +1177,7 @@ int main(int argc, char** argv) {
     CHECK(au_export_audio(opus.c_str(), "Opus", 8000, 1, false, 0, 0, nullptr));
     CHECK(au_project_new(48000) && au_import_file(opus.c_str(), -1, 0));
     CHECK(std::abs(snapshot()["duration"].GetDouble() - 0.4) < 1e-6);
+    CHECK(checkRangeTargets(dir) == 0);
     CHECK(checkTrackEdits(dir) == 0);
     CHECK(checkTempoAutomation(dir) == 0);
     CHECK(checkRenderedClip(dir) == 0);

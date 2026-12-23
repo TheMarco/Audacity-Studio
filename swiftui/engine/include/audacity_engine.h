@@ -150,6 +150,8 @@ bool    au_clip_crossfade(int64_t track_id, double t0, double t1, bool equal_pow
 // ============================================================================
 
 bool   au_selection_set(double t0, double t1, double f0, double f1);
+/// Range edits require selected audio tracks. With none selected, paste
+/// creates new tracks and leaves all existing audio untouched.
 bool   au_edit_cut(double t0, double t1, bool split_cut);
 bool   au_edit_copy(double t0, double t1);
 bool   au_edit_paste(double t0);

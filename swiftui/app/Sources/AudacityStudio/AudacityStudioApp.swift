@@ -1,8 +1,58 @@
 import SwiftUI
 import AppKit
 
-final class StudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    var onShouldTerminate: (() -> Bool)?
+// SwiftUI already owns the window delegate. Intercept Close before the
+// workspace disappears, forwarding the other callbacks to SwiftUI.
+private final class WorkspaceCloseDelegate: NSObject, NSWindowDelegate {
+    weak var original: NSWindowDelegate?
+    weak var appDelegate: StudioAppDelegate?
+
+    override func responds(to selector: Selector!) -> Bool {
+        super.responds(to: selector) || original?.responds(to: selector) == true
+    }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard original?.windowShouldClose?(sender) != false else { return false }
+        return appDelegate?.confirmWorkspaceClose(sender) ?? true
+    }
+}
+
+private struct WorkspaceWindow: NSViewRepresentable {
+    let appDelegate: StudioAppDelegate
+
+    final class Anchor: NSView {
+        let closeDelegate = WorkspaceCloseDelegate()
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, window.delegate !== closeDelegate else { return }
+            closeDelegate.original = window.delegate
+            window.delegate = closeDelegate
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if let window, window.delegate === closeDelegate {
+                window.delegate = closeDelegate.original
+            }
+            super.viewWillMove(toWindow: newWindow)
+        }
+    }
+
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.closeDelegate.appDelegate = appDelegate
+        return anchor
+    }
+
+    func updateNSView(_ nsView: Anchor, context: Context) {}
+}
+
+final class StudioAppDelegate: NSObject, NSApplicationDelegate {
+    var onShouldTerminate: ((String) -> Bool)?
     var onTerminate: (() -> Void)?
     var keyMonitor: Any?
     var gestureMonitor: Any?
@@ -15,33 +65,37 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             // A bare SwiftPM executable has no Info.plist to supply its Dock icon.
             NSApp.applicationIconImage = StudioArtwork.pulse
         }
-        DispatchQueue.main.async { [weak self] in
+        DispatchQueue.main.async {
             for win in NSApp.windows {
                 win.titlebarAppearsTransparent = true
                 win.titleVisibility = .visible
                 win.styleMask.insert(.fullSizeContentView)
                 win.backgroundColor = NSColor(red: 0.082, green: 0.086, blue: 0.098, alpha: 1.0)
-                if win.delegate == nil {
-                    win.delegate = self
-                }
             }
         }
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if let check = onShouldTerminate, !check() {
-            return false
+    func confirmWorkspaceClose(_ window: NSWindow) -> Bool {
+        // All workspaces share one engine. Closing an additional window
+        // cannot grant permission to discard future edits on Quit.
+        if NSApp.windows.contains(where: {
+            $0 !== window && $0.delegate is WorkspaceCloseDelegate && ($0.isVisible || $0.isMiniaturized)
+        }) {
+            return true
         }
+        guard onShouldTerminate?("closing this window") != false else { return false }
         alreadyConfirmedClose = true
         return true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if alreadyConfirmedClose {
+        if alreadyConfirmedClose && !sender.windows.contains(where: {
+            $0.delegate is WorkspaceCloseDelegate && ($0.isVisible || $0.isMiniaturized)
+        }) {
             return .terminateNow
         }
-        if let check = onShouldTerminate, !check() {
+        if onShouldTerminate?("quitting Audacity Studio") == false {
             return .terminateCancel
         }
         return .terminateNow
@@ -107,11 +161,12 @@ struct AudacityStudioApp: App {
                 .navigationTitle(store.snapshot.projectName + (store.snapshot.dirty ? " — Edited" : ""))
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 740)
+                .background(WorkspaceWindow(appDelegate: appDelegate))
                 .onAppear {
                     updates.start()
-                    appDelegate.onShouldTerminate = { [store] in
+                    appDelegate.onShouldTerminate = { [store] action in
                         MainActor.assumeIsolated {
-                            store.confirmDiscardUnsavedChangesIfNeeded(actionName: "quitting Audacity Studio")
+                            store.confirmDiscardUnsavedChangesIfNeeded(actionName: action)
                         }
                     }
                     appDelegate.onTerminate = { [store, updates] in

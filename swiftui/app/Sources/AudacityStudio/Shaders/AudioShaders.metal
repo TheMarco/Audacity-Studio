@@ -18,6 +18,9 @@ struct WaveformUniforms {
     float  gainScale;
     float  fadeInFrac;
     float  fadeOutFrac;
+    float  previewStart;
+    float  previewEnd;
+    float  previewGain;
 };
 
 struct QuadOut {
@@ -69,9 +72,11 @@ fragment float4 waveform_fragment(
     uint idx1 = min(idx0 + 1, u.columnCount - 1);
     float frac = fx - float(idx0);
 
-    float mn  = mix(peaks[idx0 * 3 + 0], peaks[idx1 * 3 + 0], frac) * u.gainScale;
-    float mx  = mix(peaks[idx0 * 3 + 1], peaks[idx1 * 3 + 1], frac) * u.gainScale;
-    float rms = mix(peaks[idx0 * 3 + 2], peaks[idx1 * 3 + 2], frac) * u.gainScale;
+    float scale = u.gainScale;
+    if (in.uv.x >= u.previewStart && in.uv.x < u.previewEnd) scale *= u.previewGain;
+    float mn  = mix(peaks[idx0 * 3 + 0], peaks[idx1 * 3 + 0], frac) * scale;
+    float mx  = mix(peaks[idx0 * 3 + 1], peaks[idx1 * 3 + 1], frac) * scale;
+    float rms = mix(peaks[idx0 * 3 + 2], peaks[idx1 * 3 + 2], frac) * scale;
 
     // Live fade preview curve overlay while dragging fade handles
     float fadeMul = 1.0;

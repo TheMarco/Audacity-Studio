@@ -52,6 +52,7 @@
 #include "basstreble/basstrebleeffect.h"
 #include "changepitch/changepitcheffect.h"
 #include "clickremoval/clickremovaleffect.h"
+#include "common/generatoreffect.h"
 #include "dtmfgen/dtmfgenerator.h"
 #include "dynamics/compressor/compressoreffect.h"
 #include "dynamics/limiter/limitereffect.h"
@@ -1273,6 +1274,13 @@ bool au_effect_apply_targeted(const char* plugin_id, int64_t track_id, double t0
                 st.setError("Invalid parameters for " + id);
                 return false;
             }
+        }
+
+        // The AU4 generator editor normally does this. A headless invocation
+        // can skip parameter loading entirely, leaving Tone's end frequency
+        // and amplitude unset. Use the registry's long-lived settings.
+        if (auto* generator = dynamic_cast<au::effects::GeneratorEffect*>(plugin)) {
+            generator->init(&it->second->settings);
         }
 
         // Special case: Noise Reduction apply step uses captured profile

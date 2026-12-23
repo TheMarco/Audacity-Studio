@@ -84,6 +84,9 @@ private struct WaveformUniforms {
     var gainScale: Float
     var fadeInFrac: Float
     var fadeOutFrac: Float
+    var previewStart: Float = 0
+    var previewEnd: Float = 0
+    var previewGain: Float = 1
 }
 
 private struct SpectrogramUniforms {
@@ -112,6 +115,7 @@ struct MetalWaveformView: NSViewRepresentable {
     let accentColor: Color
     let backgroundColor: Color
     var gainScale: Float = 1.0
+    var preview: (range: Range<Float>, gain: Float)?
     var fadeInFraction: Float = 0.0
     var fadeOutFraction: Float = 0.0
 
@@ -133,6 +137,7 @@ struct MetalWaveformView: NSViewRepresentable {
             accent: accentColor,
             bg: backgroundColor,
             gain: gainScale,
+            preview: preview,
             fadeIn: fadeInFraction,
             fadeOut: fadeOutFraction
         )
@@ -147,6 +152,7 @@ struct MetalWaveformView: NSViewRepresentable {
             accent: accentColor,
             bg: backgroundColor,
             gain: gainScale,
+            preview: preview,
             fadeIn: fadeInFraction,
             fadeOut: fadeOutFraction
         ) {
@@ -172,7 +178,8 @@ struct MetalWaveformView: NSViewRepresentable {
         private var lastUniformHash: Int = 0
 
         @discardableResult
-        func update(peaks: [Float], revision: UInt64, accent: Color, bg: Color, gain: Float, fadeIn: Float, fadeOut: Float) -> Bool {
+        func update(peaks: [Float], revision: UInt64, accent: Color, bg: Color, gain: Float,
+                    preview: (range: Range<Float>, gain: Float)?, fadeIn: Float, fadeOut: Float) -> Bool {
             let base = colorToSIMD4(accent, alpha: 0.88)
             // Calm, subtly brighter RMS core (Logic Pro / Audition inspired)
             let rms = SIMD4<Float>(
@@ -188,6 +195,8 @@ struct MetalWaveformView: NSViewRepresentable {
             uHasher.combine(base.x.bitPattern); uHasher.combine(base.y.bitPattern); uHasher.combine(base.z.bitPattern)
             uHasher.combine(bgVec.x.bitPattern); uHasher.combine(bgVec.y.bitPattern); uHasher.combine(bgVec.z.bitPattern); uHasher.combine(cols)
             uHasher.combine(gain.bitPattern); uHasher.combine(fadeIn.bitPattern); uHasher.combine(fadeOut.bitPattern)
+            uHasher.combine(preview?.range)
+            uHasher.combine(preview?.gain)
             let uh = uHasher.finalize()
 
             var changed = false
@@ -198,6 +207,9 @@ struct MetalWaveformView: NSViewRepresentable {
                 uniforms.bgColor = bgVec
                 uniforms.zeroLineColor = SIMD4<Float>(1, 1, 1, 0.24)
                 uniforms.gainScale = gain
+                uniforms.previewStart = preview?.range.lowerBound ?? 0
+                uniforms.previewEnd = preview?.range.upperBound ?? 0
+                uniforms.previewGain = preview?.gain ?? 1
                 uniforms.fadeInFrac = fadeIn
                 uniforms.fadeOutFrac = fadeOut
                 uniforms.columnCount = cols
@@ -350,8 +362,8 @@ struct MetalSpectrogramView: NSViewRepresentable {
                 return changed
             }
 
-            if revision != lastRevision || texture == nil || texture?.width != w || texture?.height != h {
-                lastRevision = revision
+            // Zero marks an incomplete slice. Two retries can contain different tiles.
+            if revision == 0 || revision != lastRevision || texture == nil || texture?.width != w || texture?.height != h {
                 // Allocate fresh texture to avoid mutating a texture currently being sampled by an in-flight GPU pass!
                 let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: w, height: h, mipmapped: false)
                 desc.usage = [.shaderRead]
@@ -367,6 +379,10 @@ struct MetalSpectrogramView: NSViewRepresentable {
                         }
                     }
                     texture = tex
+                    lastRevision = revision
+                } else {
+                    texture = nil
+                    lastRevision = 0
                 }
                 changed = true
             }

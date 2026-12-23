@@ -52,6 +52,11 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
     assert len(state["tracks"]) == 1 and all(abs(x-6000)<5 for x in tones(reopened))
     inv, _ = job("effect", src, plugin="builtin:Invert")
     assert all(abs(x+6000)<5 for x in tones(inv))
+    # The desktop worker passes an empty parameter object as a null pointer.
+    # A fresh Tone must still have the same pitch and amplitude throughout.
+    generated, _ = job("effect", src, plugin="builtin:Tone")
+    fundamental, other = tones(generated)
+    assert abs(fundamental - 0.8 * 32768) < 5 and abs(other) < 5
     filtered, _ = job("effect", src, plugin="nyquist:spectral-delete", low=1900, high=2600, t0=.1, t1=.9)
     keep, remove = tones(filtered)
     print("Spectral repair 440/2200 Hz:", keep, remove)
