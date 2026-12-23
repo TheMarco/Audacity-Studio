@@ -13,6 +13,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: studio-engine-watch-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   review:
     if: github.repository == 'TheMarco/Audacity-Studio'
@@ -27,9 +31,50 @@ jobs:
         if: github.event_name != 'schedule'
         run: python3 -m unittest discover -s .github/engine-watch
       - name: Compare upstream master with the last reviewed revision
-        run: python3 .github/engine-watch/watch.py --fetch
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            python3 .github/engine-watch/watch.py --fetch
+          else
+            python3 .github/engine-watch/watch.py --fetch --verify-history
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: audacity-engine-review
-          path: engine-review.md
+          path: |
+            engine-review.md
+            engine-issue.md
           if-no-files-found: error
+
+  notify:
+    if: github.ref == 'refs/heads/main'
+    needs: review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: audacity-engine-review
+      - name: Maintain the public review issue
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const repo = context.repo
+            const body = require('fs').readFileSync('engine-issue.md', 'utf8')
+            const marker = '<!-- studio-engine-watch -->'
+            if (!body.startsWith(marker)) throw new Error('Missing review issue marker')
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              ...repo, creator: 'github-actions[bot]', state: 'all', per_page: 100
+            })
+            const existing = issues.find(i => !i.pull_request && i.body?.startsWith(marker))
+            const title = 'Audacity engine updates to review'
+            let issue = existing
+            if (!existing) {
+              issue = (await github.rest.issues.create({...repo, title, body})).data
+            } else if (existing.body.trim() !== body.trim() || existing.state !== 'open' || existing.title !== title) {
+              issue = (await github.rest.issues.update({
+                ...repo, issue_number: existing.number, title, body, state: 'open'
+              })).data
+            }
+            core.info(issue.html_url)

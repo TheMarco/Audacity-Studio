@@ -57,3 +57,22 @@ class EngineWatchTests(unittest.TestCase):
             self.assertEqual(watch.category(path), "Engine")
         self.assertEqual(watch.category("muse_deps"), "Build")
         self.assertIsNone(watch.category("share/locale/audacity_fr.ts"))
+
+    def test_studio_equivalents(self):
+        for folder in ("importexport", "effects/effects_base", "trackedit", "record"):
+            self.assertEqual(watch.category(f"src/{folder}/internal/service.cpp"), "Integration")
+            self.assertIsNone(watch.category(f"src/{folder}/Dialog.qml"))
+
+    def test_issue_preserves_unfinished_work_with_no_new_commits(self):
+        rows = {self.base: ("Partial", "Finish the project load guards.")}
+        body = watch.issue_body([], rows)
+        self.assertIn("Finish the project load guards.", body)
+        self.assertIn("New changes to review (0)", body)
+        rows[self.base] = ("Ported", "Done.")
+        item = (self.base, "@mention", {"Integration": []})
+        body = watch.issue_body([item] * 1000, rows)
+        self.assertNotIn("@mention", body)
+        self.assertNotIn("Done.", body)
+        self.assertIn("New changes to review (1000)", body)
+        self.assertIn("complete list", body)
+        self.assertLess(len(body), 65536)

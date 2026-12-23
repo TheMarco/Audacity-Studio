@@ -11,6 +11,9 @@ import subprocess
 UPSTREAM = "https://github.com/audacity/audacity"
 BASE = "7472497768314bcd4c641ef6dc91e366d92b2fcc"  # Audacity-4.0.2
 REVIEWED = Path(__file__).with_name("reviewed.txt")
+HISTORY = Path(__file__).with_name("history.md")
+START = "35d2c6ffd6befa67182e16a4cbf0afd143893851"  # First parent before the 4.0.2 review window
+STUDIO = "https://github.com/TheMarco/Audacity-Studio"
 DEPENDENCIES = {"muse": "musescore/muse_framework", "muse_deps": "musescore/muse_deps"}
 
 
@@ -47,7 +50,8 @@ def category(path):
         return "Build"
     # Studio replaces these callers. Their fixes may require a bridge equivalent.
     if path.startswith(("src/au3wrap/", "src/au3audio/", "src/projectrecovery/",
-                        "src/project/internal/", "src/project/tests/")):
+                        "src/project/internal/", "src/project/tests/", "src/importexport/",
+                        "src/effects/effects_base/", "src/trackedit/", "src/record/")):
         return "Integration"
     return None
 
@@ -128,18 +132,82 @@ def report(since, head, studio, total, items):
     return "\n".join(lines) + "\n"
 
 
+def decisions():
+    rows = {}
+    for line in HISTORY.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("| ["):
+            continue
+        match = re.fullmatch(
+            r"\| \[([a-f0-9]{9})\]\(" + re.escape(UPSTREAM) + r"/commit/([a-f0-9]{40})\) "
+            r"\| (Open|Partial|Covered|Ported|Adapted|Skip) \| (.+) \|", line)
+        if not match:
+            raise SystemExit(f"Invalid history entry: {line}")
+        short, sha, decision, reason = match.groups()
+        if not sha.startswith(short) or sha in rows:
+            raise SystemExit(f"Invalid or duplicate history SHA: {sha}")
+        rows[sha] = (decision, reason)
+    if not rows:
+        raise SystemExit("Missing engine review history")
+    return rows
+
+
+def issue_body(items, rows):
+    # Only include validated commit IDs and our own text in the public issue.
+    pending = [(sha, status, reason) for sha, (status, reason) in rows.items()
+               if status in ("Open", "Partial")]
+    lines = [
+        "<!-- studio-engine-watch -->",
+        "This issue tracks Audacity changes that may affect Studio. The daily check replaces this description. "
+        "Use comments for discussion.",
+        "",
+        f"[Latest reports]({STUDIO}/actions/workflows/studio-engine-watch.yml) · "
+        f"[Review decisions]({STUDIO}/blob/main/.github/engine-watch/history.md) · "
+        f"[Shipped fixes]({STUDIO}/blob/main/docs/engine-updates.md)",
+        "",
+        f"## Follow-up from earlier reviews ({len(pending)})",
+        "",
+    ]
+    entries = [f"- **{status}** [{sha[:9]}]({UPSTREAM}/commit/{sha}) — {reason}"
+               for sha, status, reason in pending]
+    entries.extend(["", f"## New changes to review ({len(items)})", ""])
+    entries.extend(f"- [{sha[:9]}]({UPSTREAM}/commit/{sha}) — {', '.join(sorted(groups))}"
+                   for sha, _, groups in items)
+    if not items:
+        entries.append("No new changes in watched paths.")
+    size = sum(len(line) + 1 for line in lines)
+    for entry in entries:
+        size += len(entry) + 1
+        if size > 60000:
+            lines.append("See the review decisions and latest report above for the complete list.")
+            break
+        lines.append(entry)
+    return "\n".join(lines) + "\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--since", help="Override the reviewed upstream commit for a local comparison")
     parser.add_argument("--until", default="upstream/master", help="Local upstream ref or commit")
     parser.add_argument("--fetch", action="store_true", help="Fetch shallow history in a disposable CI checkout")
+    parser.add_argument("--verify-history", action="store_true", help="Replay the decisions through reviewed.txt locally")
     args = parser.parse_args()
     checkpoint = REVIEWED.read_text().strip()
     if not re.fullmatch("[a-f0-9]{40}", checkpoint):
         parser.error("reviewed.txt must contain a full upstream commit SHA")
-    if args.fetch and (args.since or args.until != "upstream/master"):
+    if (args.fetch or args.verify_history) and (args.since or args.until != "upstream/master"):
         parser.error("Use local refs for custom comparisons")
-    head = fetch(checkpoint) if args.fetch else commit(args.until)
+    head = fetch(START if args.verify_history else checkpoint) if args.fetch else None
+    if args.verify_history:
+        total, items = scan(START, commit(checkpoint), set())
+        expected = [sha for sha, _, _ in items]
+        actual = list(decisions())
+        if expected != actual:
+            raise SystemExit(f"Review history mismatch. Check order, missing {set(expected)-set(actual)}, "
+                             f"unexpected {set(actual)-set(expected)}")
+        print(f"Verified {len(actual)} review decisions across {total} first-parent commits.")
+        if not args.fetch:
+            return
+    head = head or commit(args.until)
     since = commit(args.since or checkpoint)
     studio = commit("HEAD")
     total, items = scan(since, head, set(paths(BASE, studio)))
@@ -149,6 +217,7 @@ def main():
         print(body, end="")
         return
     Path("engine-review.md").write_text(body, encoding="utf-8")
+    Path("engine-issue.md").write_text(issue_body(items, decisions()), encoding="utf-8")
     if len(body.encode()) > 900_000:
         body = body.split("### ", 1)[0] + "Download the artifact for the full list.\n"
     with open(summary, "a", encoding="utf-8") as out:

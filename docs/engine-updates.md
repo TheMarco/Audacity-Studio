@@ -6,11 +6,18 @@ The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal inter
 
 The [daily engine check](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-engine-watch.yml) compares Audacity’s master branch with our [last reviewed revision](../.github/engine-watch/reviewed.txt). Open the latest run for the review list and a downloadable copy. The check flags changes by file path, including fixes whose titles never mention audio. It also watches integration code where Studio has its own implementation.
 
-We review each candidate, bring over applicable fixes and check the affected behavior in Studio. The workflow has read-only access. A successful run means the check completed. Only the release notes and entries marked **Released** below describe fixes available in a binary. [Maintainer instructions](../.github/engine-watch/README.md)
+The comparison job has read-only access. A separate job maintains the [public review issue](https://github.com/TheMarco/Audacity-Studio/issues?q=is%3Aissue+author%3Aapp%2Fgithub-actions+%22Audacity+engine+updates+to+review%22). It lists new candidates and unresolved findings from earlier reviews. A successful run means the check completed. Only the release notes and entries marked **Released** below describe fixes available in a binary. [Maintainer instructions](../.github/engine-watch/README.md)
 
 ### December 23, 2026 · Upstream review
 
-Reviewed [dbf07d358 through fe3b398a2](https://github.com/audacity/audacity/compare/dbf07d358b883b569557e0422de2123c002902ea...fe3b398a2bce240b02d5a8fc5d0090852f99d1a5). The nightly build update changed the Qt application, build jobs and dependency pins. One dependency includes a [Mac VST3 discovery fix](https://github.com/musescore/muse_deps/commit/8df948d2b7aeb68fc960e212085ac85b78d027bb) for the SDK’s directory scanner. Studio discovers plug-ins with [Audacity’s own directory traversal](../au3/libraries/au3-vst3/VST3EffectsModule.cpp). We kept the existing pins. No shared engine source changes required a backport in this interval.
+**In source, awaiting release.** We replayed 322 first-parent commits on Audacity master from the 4.0.2 window through [fe3b398a2](https://github.com/audacity/audacity/commit/fe3b398a2bce240b02d5a8fc5d0090852f99d1a5). Watching import and export, effect services, track editing and recording added 37 candidates to the original 119. The [decision for each of the 156 changes](../.github/engine-watch/history.md) includes work still open. The checkpoint records the end of that review, including deferred work.
+
+- **Plug-in discovery.** Our initial review missed the impact of a [VST3 SDK change](https://github.com/musescore/muse_deps/commit/8df948d2b7aeb68fc960e212085ac85b78d027bb). [Studio’s scanner](../au3/libraries/au3-vst3/VST3EffectsModule.cpp) also followed looping links. It now visits each resolved directory once per scan while retaining support for linked plug-in folders. The SDK pins are unchanged.
+- **Export length.** We adapted [2f46eb1c2](https://github.com/audacity/audacity/commit/2f46eb1c2) to Studio’s exporter. Automatic mix length follows the last audible track. [Project tests](../swiftui/engine/tests/project_test.cpp) check late markers, muted, solo and selected tracks, and explicit ranges that intentionally extend into silence.
+- **Recovery and recording.** We adapted the [cancelled compaction close guard](https://github.com/audacity/audacity/commit/b54cd7e81) and the [waveform cache fix after failed recording](https://github.com/audacity/audacity/commit/dbf07d358). Studio also retains pending audio for a second Stop after a disk write failure. [Recording tests](../swiftui/engine/tests/recording_test.cpp) limit the test database, restore space and compare both channels sample by sample after retry and Redo.
+- **Bass and Treble.** The Mac editor adapts [linked output compensation](https://github.com/audacity/audacity/commit/abc6ba5a4) when adjusting the tone or output sliders.
+
+See the [engine changes](https://github.com/TheMarco/Audacity-Studio/commit/53f84ad08a18058b6f1d0e0fc0af814d81d777e2) and [editor changes](https://github.com/TheMarco/Audacity-Studio/commit/2cee9dce8b68a3b5e385ed09a0436ba0cf42f406).
 
 ### Changes we maintain locally
 
@@ -26,14 +33,15 @@ GitHub counts commits across both projects. That includes changes to Audacity’
 
 ## December 22, 2026 · Mac 4.0.5
 
-**Released in [Studio 4.0.5](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.5).** [Studio commit 9b9f08a](https://github.com/TheMarco/Audacity-Studio/commit/9b9f08a0211b7fdcde601ca22403a094cb691969) adapts 21 upstream changes. If you use 4.0.4 or earlier, install 4.0.5 manually to get these fixes and enable future in-app updates.
+**Released in [Studio 4.0.5](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.5).** [Studio commit 9b9f08a](https://github.com/TheMarco/Audacity-Studio/commit/9b9f08a0211b7fdcde601ca22403a094cb691969) draws on 21 upstream changes, including the partial backport below. If you use 4.0.4 or earlier, install 4.0.5 manually to get these fixes and enable future in-app updates.
 
 We reviewed the changes between our common ancestor and [Audacity’s December 22 snapshot](https://github.com/audacity/audacity/commit/dbf07d358b883b569557e0422de2123c002902ea) against the files Studio builds. The links below credit the original Audacity work.
 
 | What changed in Studio | Upstream changes |
 | --- | --- |
 | Open Windows projects containing emoji and other characters that use UTF-16 surrogate pairs. | [Project text decoding](https://github.com/audacity/audacity/commit/810f4de786cea1c6df337643359dcf03bfba569e) |
-| Use the intended database page size when copying a project and keep the audio block count current while loading. | [Save As and compaction](https://github.com/audacity/audacity/commit/5200ce0818e85e58b918fd741011b4751cab0281) · [Block accounting](https://github.com/audacity/audacity/commit/2272563d8f02355d4ca055af39d2215b85517ea0) |
+| Use the intended database page size when copying a project. | [Save As and compaction](https://github.com/audacity/audacity/commit/5200ce0818e85e58b918fd741011b4751cab0281) |
+| **Partial.** Studio took only the `mBlockCount.store` update in Sequence.cpp. The remaining checks for damaged projects and guards against modifying them still need review. | [Damaged-project handling](https://github.com/audacity/audacity/commit/2272563d8f02355d4ca055af39d2215b85517ea0) |
 | Keep playback timestamps in order as the queue wraps and grows. Avoid unnecessary repositioning when looping is off. | [Queue wrap](https://github.com/audacity/audacity/commit/388afe3bc4e734cc5e3d9193be98a7f388f0f24b) · [Queue growth](https://github.com/audacity/audacity/commit/5c5a6e0ad3b9323a464871844e7b940863a0f8de) · [Playback stutter](https://github.com/audacity/audacity/commit/1cbaf4bf68da230a5ca8f3f256532cda441771f7) |
 | Keep the latest scrub position while the audio thread refills its buffers. | [Absolute seeks](https://github.com/audacity/audacity/commit/ca29da74fb81a9aaef96646cf849c2cf9bb5a7b8) · [Overlapping requests](https://github.com/audacity/audacity/commit/b03ace2831f1fc41cf2f90dc448b664157bad563) |
 | Place recording gaps using captured frames even if the playhead display falls behind. Keep the audio worker attached to its engine during shutdown. | [Recording dropouts](https://github.com/audacity/audacity/commit/7b412af875df130ae2d8de22acb9bba1e0344659) · [Worker lifetime](https://github.com/audacity/audacity/commit/9189b73dc4aad3cc3a49a6d864110c2416828def) |
