@@ -11,7 +11,7 @@
 
 **Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.4.1](https://themarco.github.io/Audacity-Studio/#desktop).
 
-**Audacity engine updates** · A [daily check](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-engine-watch.yml) flags upstream changes for review. We adapt relevant fixes and test them in Studio. See [what we reviewed](.github/engine-watch/history.md) and [which fixes have shipped](docs/engine-updates.md).
+**Audacity engine updates** · A [daily check](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-engine-watch.yml) flags upstream changes for review. We adapt relevant fixes and test them in Studio. See [open findings](https://github.com/TheMarco/Audacity-Studio/issues/1), [review decisions](.github/engine-watch/history.md) and [shipped fixes](docs/engine-updates.md).
 
 [![The multitrack editor with three aligned tracks, an inspector and a live mixer](website/assets/screens/multitrack.webp)](https://themarco.github.io/Audacity-Studio/#studio)
 

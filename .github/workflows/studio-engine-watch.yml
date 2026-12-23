@@ -60,21 +60,17 @@ jobs:
         uses: actions/github-script@v8
         with:
           script: |
-            const repo = context.repo
+            // Keep the issue URL stable, even if someone edits its title or closes it.
+            const target = {...context.repo, issue_number: 1}
             const body = require('fs').readFileSync('engine-issue.md', 'utf8')
             const marker = '<!-- studio-engine-watch -->'
             if (!body.startsWith(marker)) throw new Error('Missing review issue marker')
-            const issues = await github.paginate(github.rest.issues.listForRepo, {
-              ...repo, creator: 'github-actions[bot]', state: 'all', per_page: 100
-            })
-            const existing = issues.find(i => !i.pull_request && i.body?.startsWith(marker))
-            const title = 'Audacity engine updates to review'
-            let issue = existing
-            if (!existing) {
-              issue = (await github.rest.issues.create({...repo, title, body})).data
-            } else if (existing.body.trim() !== body.trim() || existing.state !== 'open' || existing.title !== title) {
-              issue = (await github.rest.issues.update({
-                ...repo, issue_number: existing.number, title, body, state: 'open'
-              })).data
+            const {data: existing} = await github.rest.issues.get(target)
+            if (existing.pull_request || existing.user?.login !== 'github-actions[bot]' || !existing.body?.startsWith(marker)) {
+              throw new Error('Review issue ownership or marker changed. Check issue #1 before updating.')
             }
-            core.info(issue.html_url)
+            const title = 'Audacity engine updates to review'
+            if (existing.body.trim() !== body.trim() || existing.state !== 'open' || existing.title !== title) {
+              await github.rest.issues.update({...target, title, body, state: 'open'})
+            }
+            core.info(existing.html_url)

@@ -6,7 +6,7 @@ The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal inter
 
 The [daily engine check](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-engine-watch.yml) compares Audacity’s master branch with our [last reviewed revision](../.github/engine-watch/reviewed.txt). Open the latest run for the review list and a downloadable copy. The check flags changes by file path, including fixes whose titles never mention audio. It also watches integration code where Studio has its own implementation.
 
-The comparison job has read-only access. A separate job maintains the [public review issue](https://github.com/TheMarco/Audacity-Studio/issues?q=is%3Aissue+author%3Aapp%2Fgithub-actions+%22Audacity+engine+updates+to+review%22). It lists new candidates and unresolved findings from earlier reviews. A successful run means the check completed. Only the release notes and entries marked **Released** below describe fixes available in a binary. [Maintainer instructions](../.github/engine-watch/README.md)
+The comparison job has read-only access. A separate job maintains the [public review issue](https://github.com/TheMarco/Audacity-Studio/issues/1). It lists new candidates and unresolved findings from earlier reviews. A successful run means the check completed. Only the release notes and entries marked **Released** below describe fixes available in a binary. [Maintainer instructions](../.github/engine-watch/README.md)
 
 ### December 23, 2026 · Upstream review
 
