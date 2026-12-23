@@ -1,4 +1,4 @@
-# Audacity Studio 4.0.6 for macOS
+# Audacity Studio 4.0.7 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
@@ -77,9 +77,9 @@ Studio places each part on a separate stereo track at the clip’s original star
 
 ### Restore audio
 
-**Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
+**Mac 4.0.7** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
 
-**Development builds** group the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
+**Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
 
 - **Clipping** finds runs of three or more full-scale samples in either channel. Inspect the first 256 regions without changing the selection. Leave some clean audio around the damage. Start with a **Clip threshold** of 95% of the peak level. **Apply Clip Fix** lowers the entire target range by the chosen headroom (9 dB by default) and estimates missing peaks. A clean scan can miss clipping in a recording that was later turned down.
 - **Noise Reduction** learns from a short selection of background noise alone. Choose **Capture Noise Print**, then select the passage to clean or click **Clear** for the entire track.

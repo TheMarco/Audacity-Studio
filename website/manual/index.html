@@ -52,7 +52,7 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Mac 4.0.6 · Desktop Preview 0.4.0</p>
+      <p class="eyebrow">Mac 4.0.7 · Desktop Preview 0.4.0</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Follow the instructions for your editor, or choose <strong>Both</strong> to compare layouts. Click a screenshot to see the full workspace.</p>
 <section id="install" data-exclusive="mac">
@@ -222,18 +222,18 @@
 
 <section id="restoration" data-keywords="declip de-clip declipping de-clipping clipfix denoise de-noise declick de-click crackle distortion">
 <h2>Restore audio</h2>
-<p class="build-note"><strong>Which version do I have?</strong> The new Restore controls are in development. If you have Mac 4.0.6 or Desktop Preview 0.4.0, use the individual tools listed below.</p>
+<p class="build-note"><strong>Which version do I have?</strong> The Restore sidebar is available in Mac 4.0.7. The Windows and Linux window is in development for Preview 0.4.1. Older releases have individual effects.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
-<p><strong>In 4.0.6</strong>, select the damaged audio and open <strong>Effects → Nyquist Plugins → Clip fix</strong>. For clipping markers, choose <strong>Analyze → Quick Clipping Scan (3 Samples)</strong>. See the <a href="#waveform">waveform guide</a> for Repair, noise prints and spectral editing.</p>
-<p><strong>In development builds</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
+<p><strong>In Mac 4.0.7</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
 <figure>
   <div class="restore-map mac-map" aria-hidden="true">
     <div class="map-tools"><strong>Restore</strong><b>⌄ Clipping</b><span>Scan for Clipping</span><span>Clip threshold</span><span>Headroom</span><b>Apply Clip Fix</b></div>
     <div class="map-editor"><strong>Waveform</strong><div class="map-sound"></div></div>
   </div>
-  <figcaption>Mac layout guide · In the development build, select audio in the main editor. Expand a tool on the left to change its settings.</figcaption>
+  <figcaption>Mac layout guide · Select audio in the main editor. Expand a tool on the left to change its settings.</figcaption>
 </figure>
+<p><strong>In 4.0.6</strong>, select the damaged audio and open <strong>Effects → Nyquist Plugins → Clip fix</strong>. For clipping markers, choose <strong>Analyze → Quick Clipping Scan (3 Samples)</strong>. See the <a href="#waveform">waveform guide</a> for Repair, noise prints and spectral editing.</p>
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
@@ -252,9 +252,9 @@
 </div>
 <h3 id="clip-fix">Fix clipped audio</h3>
 <p>When a loud note hits the recording limit, the tops of the peaks can flatten and sound raspy. Clip Fix estimates the missing curves from nearby samples. Severe distortion may remain. If the recording itself is clean and only the mix overloads, turn down the tracks or master instead.</p>
-<p>Using a published build? <a href="#restoration">Find Clip Fix in your editor</a> and start with a 95% threshold and a −9 dB gain change. The steps below use the new Restore controls.</p>
+<p>Using the individual effects in an older version? <a href="#restoration">Find Clip Fix in your editor</a> and start with a 95% threshold and a −9 dB gain change. The steps below use the new Restore controls.</p>
 <ol>
-<li>In a development build, open <strong>Restore → Clipping</strong> and select the passage with a little clean audio on both sides. Choose <strong>Scan for Clipping</strong>. This scan finds runs of at least three full-scale samples in either channel. It leaves the audio, history and markers alone.</li>
+<li>Open <strong>Restore → Clipping</strong> and select the passage with a little clean audio on both sides. Choose <strong>Scan for Clipping</strong>. This scan finds runs of at least three full-scale samples in either channel. It leaves the audio, history and markers alone.</li>
 <li>Use the arrows and time readout to inspect the peaks. Zooming keeps the edit range intact. You can visit the first 256 regions. For more, select a shorter passage and scan again.</li>
 <li>Start with <strong>Clip threshold</strong> at 95% and <strong>Headroom</strong> at 9 dB. The threshold is relative to the loudest peak in the range. Headroom lowers <em>all</em> of that range to give rebuilt peaks room. Listen across both boundaries for a jump in volume.</li>
 </ol>
@@ -337,7 +337,7 @@
 <li>Use Mix and Render to New Track to keep an editable version of the arrangement alongside a rendered mix. Solo the render so you hear it once.</li>
 </ol>
 <figure><a href="../assets/screens/mastering.webp"><img src="../assets/screens/mastering.webp" width="2920" height="1800" loading="lazy" alt="Mastering workspace with track spectrograms and the analysis dock"></a><figcaption>Mac · Mastering workspace with the analysis panel below the tracks.</figcaption></figure>
-<p>Press <kbd>⌘</kbd> <kbd>4</kbd> for Meters &amp; Scope. Watch the spectrum and stereo phase, then run Broadcast Loudness and True Peak before delivery. <strong>Analyze → Quick Clipping Scan (3 Samples)</strong> adds markers to the project. For a read-only scan in development builds, see <a href="#restoration">Restore audio</a>.</p>
+<p>Press <kbd>⌘</kbd> <kbd>4</kbd> for Meters &amp; Scope. Watch the spectrum and stereo phase, then run Broadcast Loudness and True Peak before delivery. <strong>Analyze → Quick Clipping Scan (3 Samples)</strong> adds markers to the project. For a read-only scan in Mac 4.0.7, see <a href="#restoration">Restore audio</a>.</p>
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
@@ -611,7 +611,7 @@
 <h4>No sound or no input</h4>
 <p>Check your cables and select the input and output in Audio Hardware and Preferences. For recording, check microphone access in System Settings and arm the track. Check for a muted track or another track in Solo.</p>
 <h4>Where is the Restore sidebar?</h4>
-<p>In a development build, choose <strong>Effects → Show Audio Restoration</strong>. Stop recording to enable the controls. If you have Mac 4.0.6, follow the <a href="#restoration">individual effect paths</a>.</p>
+<p>In Mac 4.0.7, choose <strong>Effects → Show Audio Restoration</strong>. Stop recording to enable the controls. If you have Mac 4.0.6, follow the <a href="#restoration">individual effect paths</a>.</p>
 <h4>Clicks at edit points</h4>
 <p>Zoom into the cut, press <kbd>Z</kbd> to find zero crossings and add short fades. For adjacent clips, try Equal Power Crossfade Clips.</p>
 <h4>Playback sounds too fast or slow</h4>
