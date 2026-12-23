@@ -2,15 +2,101 @@ import XCTest
 @testable import AudacityStudio
 
 final class MCPKeychainTests: XCTestCase {
-    func testProviderExpirationBounds() throws {
-        XCTAssertNil(try MCPOAuthEngine.expirationMilliseconds(nil))
-        XCTAssertNil(try MCPOAuthEngine.expirationMilliseconds(NSNull()))
-        XCTAssertEqual(try MCPOAuthEngine.expirationMilliseconds(3600, now: 23), 3_600_023)
-        XCTAssertEqual(try MCPOAuthEngine.expirationMilliseconds("60", now: 23), 60_023)
-        XCTAssertThrowsError(try MCPOAuthEngine.expirationMilliseconds(Int64.max))
-        XCTAssertThrowsError(try MCPOAuthEngine.expirationMilliseconds(UInt64.max))
-        XCTAssertThrowsError(try MCPOAuthEngine.expirationMilliseconds(1, now: Int64.max - 999))
-        XCTAssertThrowsError(try MCPOAuthEngine.expirationMilliseconds(-1))
+    func testProviderExpirationBounds() {
+        XCTAssertNil(MCPOAuthEngine.expirationMilliseconds(nil))
+        XCTAssertNil(MCPOAuthEngine.expirationMilliseconds(NSNull()))
+        XCTAssertEqual(MCPOAuthEngine.expirationMilliseconds(3600, now: 23), 3_600_023)
+        XCTAssertEqual(MCPOAuthEngine.expirationMilliseconds("60", now: 23), 60_023)
+        XCTAssertEqual(MCPOAuthEngine.expirationMilliseconds(3599.5, now: 23), 3_599_023)
+        XCTAssertEqual(MCPOAuthEngine.expirationMilliseconds("60.9", now: 23), 60_023)
+        XCTAssertEqual(MCPOAuthEngine.expirationMilliseconds(0.5, now: 23), 23)
+        let invalid: [Any] = [Int64.max, UInt64.max, -1, -0.1, true, "never", Double.infinity, Double.nan]
+        for value in invalid {
+            XCTAssertNil(MCPOAuthEngine.expirationMilliseconds(value))
+        }
+        XCTAssertNil(MCPOAuthEngine.expirationMilliseconds(1, now: Int64.max - 999))
+    }
+
+    func testTokenRotationWithMissingOrUnusableLifetime() throws {
+        let initial = try XCTUnwrap(MCPOAuthEngine.tokenState(
+            ["access_token": "first", "refresh_token": "original", "expires_in": 3599.5],
+            updating: MCPOAuthState(), now: 10))
+        XCTAssertEqual(initial.expiresAtMs, 3_599_010)
+        let saved = try JSONDecoder().decode(MCPOAuthState.self, from: JSONEncoder().encode(initial))
+        let rotated = try XCTUnwrap(MCPOAuthEngine.tokenState(
+            ["access_token": "second", "refresh_token": "rotated"], updating: saved, now: 4_000_000))
+        XCTAssertEqual(rotated.expiresAtMs, 7_599_000)
+        XCTAssertEqual(rotated.refreshToken, "rotated")
+        let next = try XCTUnwrap(MCPOAuthEngine.tokenState(
+            ["access_token": "third"], updating: rotated, now: 8_000_000))
+        XCTAssertEqual(next.expiresAtMs, 11_599_000)
+        XCTAssertEqual(next.refreshToken, "rotated")
+        let unknown = try XCTUnwrap(MCPOAuthEngine.tokenState(
+            ["access_token": "fourth", "refresh_token": "replacement", "expires_in": UInt64.max],
+            updating: next))
+        XCTAssertEqual(unknown.accessToken, "fourth")
+        XCTAssertEqual(unknown.refreshToken, "replacement")
+        XCTAssertNil(unknown.expiresAtMs)
+        XCTAssertNil(MCPOAuthEngine.tokenState(["refresh_token": "only"], updating: unknown))
+    }
+
+    @MainActor
+    func testUnknownLifetimeRefreshesOnceOnRejection() async throws {
+        var saved: String?
+        let vault = MCPServerVault(
+            read: { _ in saved.map(MCPKeychainVault.ReadResult.found) ?? .notFound },
+            write: { _, data in saved = data; return true },
+            delete: { _ in saved = nil; return true })
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var refreshes = 0
+        let client = MCPClientManager(vault: vault, file: file) { oauth in
+            refreshes += 1
+            await Task.yield()
+            return try XCTUnwrap(MCPOAuthEngine.tokenState(
+                ["access_token": "new-\(refreshes)", "refresh_token": "rotated-\(refreshes)"], updating: oauth))
+        }
+        let old = MCPOAuthState(accessToken: "old", refreshToken: "original", expiresAtMs: 0)
+        let legacy = try XCTUnwrap(MCPOAuthEngine.tokenState(["access_token": "first"], updating: old))
+        let config = MCPServerConfig(id: "suno", name: "Suno", url: "https://api.suno.com/mcp", oauth: legacy)
+        let raw = try XCTUnwrap(client.upsertServer(config))
+        let preview = file.appendingPathExtension("preview")
+        defer { try? FileManager.default.removeItem(at: preview) }
+        var authorizations: [String] = []
+        func response(_ request: URLRequest, _ status: Int) throws -> (URL, URLResponse) {
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.absoluteString, "https://api.suno.com/v0/audio/clip/stream")
+            XCTAssertEqual(request.httpMethod, "GET")
+            authorizations.append(try XCTUnwrap(request.value(forHTTPHeaderField: "Authorization")))
+            try Data().write(to: preview)
+            return (preview, try XCTUnwrap(HTTPURLResponse(url: url, statusCode: status,
+                                                          httpVersion: nil, headerFields: nil)))
+        }
+        let (_, result) = try await client.previewStream("clip", server: raw) { request in
+            try response(request, authorizations.isEmpty ? 401 : 200)
+        }
+        XCTAssertEqual((result as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertEqual(authorizations, ["Bearer first", "Bearer new-1"])
+        XCTAssertEqual(refreshes, 1)
+        client.loadServers()
+        let stored = try await client.authorizedServer(raw)
+        XCTAssertEqual(stored.oauth?.refreshToken, "rotated-1")
+        XCTAssertEqual(refreshes, 1)
+
+        authorizations = []
+        _ = try await client.previewStream("clip", server: raw) { try response($0, 403) }
+        XCTAssertEqual(authorizations, ["Bearer new-1"])
+        XCTAssertEqual(refreshes, 1)
+        authorizations = []
+        do {
+            _ = try await client.previewStream("clip", server: raw) { try response($0, 401) }
+            XCTFail("Repeated rejection must propagate")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Sign in"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: preview.path))
+        XCTAssertEqual(authorizations, ["Bearer new-1", "Bearer new-2"])
+        XCTAssertEqual(refreshes, 2)
     }
 
     @MainActor

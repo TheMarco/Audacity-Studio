@@ -18,6 +18,8 @@ struct MCPOAuthState: Codable, Equatable {
     var accessToken: String? = nil
     var refreshToken: String? = nil
     var expiresAtMs: Int64? = nil
+    // Older saved logins have only an absolute expiry.
+    var lifetimeSeconds: Int64? = nil
     var tokenEndpoint: String? = nil
     var clientId: String? = nil
     var clientSecret: String? = nil

@@ -437,25 +437,38 @@ enum MCPOAuthEngine {
         )
     }
 
-    static func expirationMilliseconds(_ raw: Any?, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> Int64? {
-        guard let raw, !(raw is NSNull) else { return nil }
-        let invalid = MCPOAuthError.tokenExchangeFailed("The provider returned an invalid sign-in lifetime.")
-        let seconds: Int64?
+    static func expirationMilliseconds(_ raw: Any?, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> Int64? {
+        let value: String
         if let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
-            seconds = Int64(exactly: number)
+            value = number.stringValue
+        } else if let text = raw as? String {
+            value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
-            seconds = (raw as? String).flatMap { Int64($0) }
+            return nil
         }
-        guard let seconds, seconds >= 0 else { throw invalid }
+        guard let seconds = Int64(value) ?? Double(value).flatMap({ Int64(exactly: $0.rounded(.down)) }),
+              seconds >= 0 else { return nil }
         let (duration, tooLong) = seconds.multipliedReportingOverflow(by: 1000)
         let (expiry, tooLate) = now.addingReportingOverflow(duration)
-        guard !tooLong, !tooLate else { throw invalid }
-        return expiry
+        return tooLong || tooLate ? nil : expiry
     }
 
-    static func refreshIfNeeded(_ oauth: MCPOAuthState) async throws -> MCPOAuthState {
-        guard oauth.isExpired,
-              let refresh = oauth.refreshToken, !refresh.isEmpty,
+    // Optional timing metadata must never invalidate a successful token rotation.
+    static func tokenState(_ response: [String: Any], updating previous: MCPOAuthState,
+                           now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> MCPOAuthState? {
+        guard let access = response["access_token"] as? String, !access.isEmpty else { return nil }
+        var state = previous
+        state.accessToken = access
+        if let refresh = response["refresh_token"] as? String, !refresh.isEmpty { state.refreshToken = refresh }
+        // When omitted, start the prior duration again from this response, never the old deadline.
+        let lifetime: Any? = response["expires_in"] ?? previous.lifetimeSeconds
+        state.expiresAtMs = expirationMilliseconds(lifetime, now: now)
+        state.lifetimeSeconds = state.expiresAtMs.flatMap { $0 > now ? ($0 - now) / 1000 : nil }
+        return state
+    }
+
+    static func refresh(_ oauth: MCPOAuthState) async -> MCPOAuthState {
+        guard let refresh = oauth.refreshToken, !refresh.isEmpty,
               let tokEp = oauth.tokenEndpoint, let url = URL(string: tokEp) else {
             return oauth
         }
@@ -481,13 +494,9 @@ enum MCPOAuthEngine {
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let newAccess = obj["access_token"] as? String, !newAccess.isEmpty else {
+              let updated = tokenState(obj, updating: oauth) else {
             return oauth
         }
-        var updated = oauth
-        updated.accessToken = newAccess
-        if let nr = obj["refresh_token"] as? String, !nr.isEmpty { updated.refreshToken = nr }
-        updated.expiresAtMs = try expirationMilliseconds(obj["expires_in"])
         return updated
     }
 
@@ -524,23 +533,16 @@ enum MCPOAuthEngine {
         req.httpBody = params.joined(separator: "&").data(using: .utf8)
 
         let (data, resp) = try await URLSession.shared.data(for: req)
+        let initial = MCPOAuthState(tokenEndpoint: tokenEndpoint, clientId: clientId,
+                                    clientSecret: clientSecret, resource: resource)
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let accessToken = obj["access_token"] as? String, !accessToken.isEmpty else {
+              var state = tokenState(obj, updating: initial) else {
             let body = String(data: data, encoding: .utf8) ?? "HTTP error"
             throw MCPOAuthError.tokenExchangeFailed(body.prefix(240).description)
         }
-        let expMs = try expirationMilliseconds(obj["expires_in"])
-        return MCPOAuthState(
-            accessToken: accessToken,
-            refreshToken: obj["refresh_token"] as? String,
-            expiresAtMs: expMs,
-            tokenEndpoint: tokenEndpoint,
-            clientId: clientId,
-            clientSecret: clientSecret,
-            scope: obj["scope"] as? String,
-            resource: resource
-        )
+        state.scope = obj["scope"] as? String
+        return state
     }
 
     private static func formEncode(_ s: String) -> String {

@@ -42,19 +42,18 @@ final class SunoPlayer {
         embeddedJob = job
     }
 
-    func start(_ key: SunoStemKey, request: @escaping @MainActor () async throws -> URLRequest) {
+    func start(_ key: SunoStemKey, download: @escaping @MainActor (URLSession) async throws -> (URL, URLResponse)) {
         stop()
         self.key = key
         loading = true
         task = Task { [weak self] in
             do {
-                let req = try await request()
                 try Task.checkCancellation()
-                let (file, response) = try await Self.session.download(for: req)
+                let (file, response) = try await download(Self.session)
                 defer { try? FileManager.default.removeItem(at: file) }
                 try Task.checkCancellation()
                 guard let self, self.key == key else { return }
-                if let http = response as? HTTPURLResponse, [401, 403].contains(http.statusCode) {
+                if let http = response as? HTTPURLResponse, http.statusCode == 403 {
                     throw SunoProblem("Suno hasn’t enabled streaming for this clip. Check Recent songs for a playable link.")
                 }
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),

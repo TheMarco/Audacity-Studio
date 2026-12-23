@@ -39,7 +39,7 @@ final class MCPClientManager {
     }
 
     init(vault: MCPServerVault? = nil, file: URL? = nil,
-         refresh: @escaping (MCPOAuthState) async throws -> MCPOAuthState = MCPOAuthEngine.refreshIfNeeded) {
+         refresh: @escaping (MCPOAuthState) async throws -> MCPOAuthState = MCPOAuthEngine.refresh) {
         self.vault = vault ?? MCPServerVault()
         self.serversFileURL = file ?? StudioStore.appSupportDir.appendingPathComponent("mcp-servers.json")
         self.refresh = refresh
@@ -299,12 +299,12 @@ final class MCPClientManager {
         for job in jobs where job.serverId == serverId && job.status == .running { cancelJob(job.id) }
     }
 
-    func authorizedServer(_ raw: MCPServerConfig) async throws -> MCPServerConfig {
+    func authorizedServer(_ raw: MCPServerConfig, rejectedToken: String? = nil) async throws -> MCPServerConfig {
         try Task.checkCancellation()
         guard let current = servers.first(where: { $0.matchesEndpoint(of: raw) })
         else { throw CancellationError() }
         var server = try vault.hydrated(current)
-        if let oauth = server.oauth, oauth.isExpired {
+        if let oauth = server.oauth, rejectedToken.map({ $0 == oauth.accessToken }) ?? oauth.isExpired {
             // One task owns both token rotation and persistence, even when a caller cancels.
             let task: Task<MCPOAuthState, Error>
             if let pending = refreshes[raw.id] {
@@ -332,6 +332,26 @@ final class MCPClientManager {
         return server
     }
 
+    // An older login or a provider with no usable lifetime can only tell us it
+    // expired via HTTP 401. Retry that request once, never the surrounding job.
+    private func withAuthorization<T>(_ raw: MCPServerConfig,
+                                      request: (MCPServerConfig) async throws -> T) async throws -> T {
+        let server = try await authorizedServer(raw)
+        do {
+            return try await request(server)
+        } catch let error as MCPTransportError where error.statusCode == 401 {
+            guard server.transport == .http,
+                  let oauth = server.oauth, oauth.refreshToken?.isEmpty == false,
+                  let token = oauth.accessToken, !token.isEmpty,
+                  !server.headers.contains(where: { $0.key.lowercased() == "authorization" && !$0.value.isEmpty })
+            else { throw error }
+            let updated = try await authorizedServer(raw, rejectedToken: token)
+            guard let replacement = updated.oauth?.accessToken, !replacement.isEmpty,
+                  replacement != token else { throw error }
+            return try await request(updated)
+        }
+    }
+
     // MARK: - Connect & Discover Tools (`initialize` + `tools/list`)
 
     struct ConnectOutcome {
@@ -350,8 +370,7 @@ final class MCPClientManager {
         defer { busyServerIds.remove(serverId) }
 
         do {
-            let hydrated = try await authorizedServer(rawSrv)
-            let result = try await Self.performConnectAndList(server: hydrated)
+            let result = try await withAuthorization(rawSrv, request: Self.performConnectAndList)
             guard let index = servers.firstIndex(where: { $0.matchesEndpoint(of: rawSrv) }),
                   servers[index].oauth?.isSignedIn == rawSrv.oauth?.isSignedIn else {
                 return ConnectOutcome(ok: false, error: "Connection changed while loading tools.")
@@ -460,7 +479,6 @@ final class MCPClientManager {
             }
 
             do {
-                let hydrated = try await self.authorizedServer(rawSrv)
                 // Encode local/exported audio files off MainActor so large WAVs never stall UI
                 if !pendingFileEncodings.isEmpty {
                     self.updateJob(jobId) { $0.progressMessage = "Encoding audio input…" }
@@ -478,8 +496,8 @@ final class MCPClientManager {
                 var activeSessionId = existingSessionId
                 for upload in scenarioUploads {
                     self.updateJob(jobId) { $0.progressMessage = "Uploading audio reference (\(upload.fileUrl.lastPathComponent))…" }
-                    let upOut = try await Self.uploadScenarioAudioAsset(server: hydrated, sessionId: activeSessionId,
-                                                                      fileUrl: upload.fileUrl, original: arguments)
+                    let upOut = try await self.uploadScenarioAudioAsset(server: rawSrv, sessionId: activeSessionId,
+                                                                        fileUrl: upload.fileUrl, original: arguments)
                     if let sid = upOut.sessionId {
                         activeSessionId = sid
                         self.sessionIds[serverId] = sid
@@ -491,15 +509,13 @@ final class MCPClientManager {
                 }
 
                 self.updateJob(jobId) {
-                    $0.progressMessage = sunoRequest == nil ? "Running \(toolName) on \(hydrated.name)…" : "Contacting Suno…"
+                    $0.progressMessage = sunoRequest == nil ? "Running \(toolName) on \(rawSrv.name)…" : "Contacting Suno…"
                 }
-                let callRes = try await Self.performToolCall(
-                    server: hydrated,
-                    sessionId: activeSessionId,
-                    toolName: toolName,
-                    arguments: resolvedArgs,
-                    entry: entry
-                )
+                let (hydrated, callRes) = try await self.withAuthorization(rawSrv) { server in
+                    let result = try await Self.performToolCall(server: server, sessionId: activeSessionId,
+                                                                toolName: toolName, arguments: resolvedArgs, entry: entry)
+                    return (server, result)
+                }
                 if let sid = callRes.sessionId {
                     activeSessionId = sid
                     self.sessionIds[serverId] = sid
@@ -527,7 +543,7 @@ final class MCPClientManager {
                    let remoteJobId = Self.findAsyncJobId(in: resultObj, text: textOut),
                    (toolNames.contains("jobs_wait") || toolNames.contains("job_get")) {
                     self.updateJob(jobId) { $0.progressMessage = "Waiting for remote audio job \(remoteJobId)…" }
-                    let polled = try await Self.pollRemoteAsyncJob(
+                    let polled = try await self.pollRemoteAsyncJob(
                         server: hydrated,
                         sessionId: activeSessionId,
                         remoteJobId: remoteJobId,
@@ -656,8 +672,8 @@ final class MCPClientManager {
                 }
                 if attempt > 0 { try await Task.sleep(for: .seconds(2)) }
                 try Task.checkCancellation()
-                let reply = try await Self.performToolCall(server: server, sessionId: sessionIds[server.id],
-                                                           toolName: "audio-wait", arguments: args)
+                let reply = try await callTool(server: server, sessionId: sessionIds[server.id],
+                                               toolName: "audio-wait", arguments: args)
                 try Task.checkCancellation()
                 if let sid = reply.sessionId { sessionIds[server.id] = sid }
                 if let message = SunoClip.errorMessage(reply.result) { try fail(message) }
@@ -760,13 +776,24 @@ final class MCPClientManager {
             return
         }
         stopAudition()
-        sunoPlayer.start(key) { [weak self] in
-            guard let self, let current = self.servers.first(where: { $0.id == server.id && $0.isSuno })
-            else { throw CancellationError() }
-            let authorized = try await self.authorizedServer(current)
-            var request = try SunoPlayer.streamRequest(clip.id)
+        sunoPlayer.start(key) { [weak self] session in
+            guard let self else { throw CancellationError() }
+            return try await self.previewStream(clip.id, server: server) { try await session.download(for: $0) }
+        }
+    }
+
+    func previewStream(_ id: String, server: MCPServerConfig,
+                       download: (URLRequest) async throws -> (URL, URLResponse)) async throws -> (URL, URLResponse) {
+        try await withAuthorization(server) { authorized in
+            guard authorized.isSuno else { throw CancellationError() }
+            var request = try SunoPlayer.streamRequest(id)
             Self.applyAuthHeaders(to: &request, server: authorized)
-            return request
+            let (file, response) = try await download(request)
+            if (response as? HTTPURLResponse)?.statusCode == 401 {
+                try? FileManager.default.removeItem(at: file)
+                throw MCPTransportError(message: "Sign in to Suno to preview this clip.", isAuthRequired: true, statusCode: 401)
+            }
+            return (file, response)
         }
     }
 
@@ -775,9 +802,8 @@ final class MCPClientManager {
               server.cachedTools.contains(where: { $0.name == tool }) else {
             throw SunoProblem("Reconnect Suno to load its current tools.")
         }
-        let authorized = try await authorizedServer(server)
-        let reply = try await Self.performToolCall(server: authorized, sessionId: sessionIds[serverId],
-                                                    toolName: tool, arguments: arguments)
+        let reply = try await callTool(server: server, sessionId: sessionIds[serverId],
+                                       toolName: tool, arguments: arguments)
         try Task.checkCancellation()
         if let sid = reply.sessionId { sessionIds[serverId] = sid }
         if let message = SunoClip.errorMessage(reply.result) { throw SunoProblem(message) }
@@ -856,6 +882,14 @@ final class MCPClientManager {
                                  sessionId: sid)
     }
 
+    private func callTool(server: MCPServerConfig, sessionId: String?, toolName: String,
+                          arguments: [String: Any]) async throws -> CallWireResult {
+        try await withAuthorization(server) { authorized in
+            try await Self.performToolCall(server: authorized, sessionId: sessionId,
+                                           toolName: toolName, arguments: arguments)
+        }
+    }
+
     static func performToolCall(
         server: MCPServerConfig,
         sessionId: String?,
@@ -875,10 +909,8 @@ final class MCPClientManager {
             throw MCPActionError("The connection changed. Reopen the form to try again.")
         }
         let arguments = try MCPWorkflowLookup.arguments(tool, values: values)
-        let authorized = try await authorizedServer(current)
-        try Task.checkCancellation()
-        let reply = try await Self.performToolCall(server: authorized, sessionId: sessionIds[server.id],
-                                                   toolName: tool.name, arguments: arguments)
+        let reply = try await callTool(server: current, sessionId: sessionIds[server.id],
+                                       toolName: tool.name, arguments: arguments)
         try Task.checkCancellation()
         guard servers.contains(where: { $0.matchesEndpoint(of: server) && $0.cachedTools.contains(tool) })
         else { throw CancellationError() }
@@ -893,10 +925,11 @@ final class MCPClientManager {
     func suggestions(serverId: String, action: MCPToolSpec, field: String, values: [String: String]) async throws -> [String] {
         guard let current = servers.first(where: { $0.id == serverId }), current.supportsCompletions == true,
               let request = action.completionRequest(field: field, values: values) else { return [] }
-        let server = try await authorizedServer(current)
-        let reply = try await Self.performRPC(server: server, sessionId: sessionIds[serverId], request: request)
+        let reply = try await withAuthorization(current) { server in
+            try await Self.performRPC(server: server, sessionId: sessionIds[serverId], request: request)
+        }
         try Task.checkCancellation()
-        guard servers.contains(where: { $0.matchesEndpoint(of: server) && $0.supportsCompletions == true })
+        guard servers.contains(where: { $0.matchesEndpoint(of: current) && $0.supportsCompletions == true })
         else { throw CancellationError() }
         if let sid = reply.sessionId { sessionIds[serverId] = sid }
         let completion = reply.result["completion"] as? [String: Any]
@@ -1460,14 +1493,14 @@ final class MCPClientManager {
 
     // MARK: - Scenario Upload & Async Job Polling Helpers
 
-    private static func uploadScenarioAudioAsset(
+    private func uploadScenarioAudioAsset(
         server: MCPServerConfig,
         sessionId: String?,
         fileUrl: URL, original: [String: Any]
     ) async throws -> (assetId: String?, sessionId: String?) {
         let data = try Data(contentsOf: fileUrl, options: .mappedIfSafe)
         guard !data.isEmpty else { throw MCPActionError("Choose a nonempty audio file.") }
-        let mime = sniffAudioFormat(data)?.1 ?? (fileUrl.pathExtension.lowercased() == "mp3" ? "audio/mpeg" : "audio/wav")
+        let mime = Self.sniffAudioFormat(data)?.1 ?? (fileUrl.pathExtension.lowercased() == "mp3" ? "audio/mpeg" : "audio/wav")
         let upload = server.cachedTools.first { $0.name == "upload_asset" }
         if let fields = upload?.parsedSchema()["properties"] as? [String: Any], fields["file_name"] != nil {
             let project = ScenarioAudioUpload.project(original)
@@ -1479,10 +1512,10 @@ final class MCPClientManager {
             args["file_size"] = data.count
             args["content_type"] = mime
             args["kind"] = "audio"
-            let start = try await performToolCall(server: server, sessionId: sessionId,
-                                                  toolName: "upload_asset", arguments: args)
+            let start = try await callTool(server: server, sessionId: sessionId,
+                                           toolName: "upload_asset", arguments: args)
             if start.result["isError"] as? Bool == true {
-                let message = extractPlainText(from: start.result)
+                let message = Self.extractPlainText(from: start.result)
                 throw MCPActionError(message.isEmpty ? "Scenario couldn’t finish the audio upload." : message)
             }
             let body = SunoClip.payload(start.result)
@@ -1501,23 +1534,23 @@ final class MCPClientManager {
             try Task.checkCancellation()
             var finish = project
             finish["upload_id"] = plan.id
-            let result = try await performToolCall(server: server, sessionId: sid,
-                                                   toolName: "upload_asset_complete", arguments: finish)
+            let result = try await callTool(server: server, sessionId: sid,
+                                            toolName: "upload_asset_complete", arguments: finish)
             if result.result["isError"] as? Bool == true {
-                let message = extractPlainText(from: result.result)
+                let message = Self.extractPlainText(from: result.result)
                 throw MCPActionError(message.isEmpty ? "Scenario couldn’t finish the audio upload." : message)
             }
             return (SunoClip.payload(result.result)["asset_id"] as? String, result.sessionId ?? sid)
         }
-        let upRes = try await performToolCall(
+        let upRes = try await callTool(
             server: server,
             sessionId: sessionId,
             toolName: "upload_asset",
             arguments: ["filename": fileUrl.lastPathComponent, "mimeType": mime, "contentLength": data.count]
         )
         let nextSid = upRes.sessionId ?? sessionId
-        let txt = extractPlainText(from: upRes.result)
-        guard let json = parseEmbeddedJsonObject(txt),
+        let txt = Self.extractPlainText(from: upRes.result)
+        guard let json = Self.parseEmbeddedJsonObject(txt),
               let putUrlStr = (json["uploadUrl"] as? String) ?? (json["presignedUrl"] as? String),
               let putUrl = URL(string: putUrlStr) else {
             return (nil, nextSid)
@@ -1533,7 +1566,7 @@ final class MCPClientManager {
         }
 
         if let assetId = (json["assetId"] as? String) ?? (json["id"] as? String) {
-            let comp = try? await performToolCall(
+            let comp = try? await callTool(
                 server: server,
                 sessionId: nextSid,
                 toolName: "upload_asset_complete",
@@ -1561,7 +1594,7 @@ final class MCPClientManager {
         return nil
     }
 
-    private static func pollRemoteAsyncJob(
+    private func pollRemoteAsyncJob(
         server: MCPServerConfig,
         sessionId: String?,
         remoteJobId: String,
@@ -1571,7 +1604,7 @@ final class MCPClientManager {
         if let wait = server.cachedTools.first(where: { $0.name == "jobs_wait" }),
            let args = MCPModelJob.lookupArguments(wait, job: remoteJobId, original: original) {
             onStatus("Waiting for remote audio job \(remoteJobId)…")
-            let res = try await performToolCall(
+            let res = try await callTool(
                 server: server,
                 sessionId: sessionId,
                 toolName: "jobs_wait",
@@ -1586,7 +1619,7 @@ final class MCPClientManager {
             for attempt in 1...60 {
                 try Task.checkCancellation()
                 onStatus("Polling remote job \(remoteJobId) (\(attempt)/60)…")
-                let res = try await performToolCall(
+                let res = try await callTool(
                     server: server,
                     sessionId: sessionId,
                     toolName: "job_get",
@@ -1597,8 +1630,8 @@ final class MCPClientManager {
                 if res.result["isError"] as? Bool == true || blocks.contains(where: {
                     ["audio", "image", "resource"].contains($0["type"] as? String ?? "")
                 }) { return res.result }
-                let txt = extractPlainText(from: res.result)
-                if let parsed = res.result["structuredContent"] as? [String: Any] ?? parseEmbeddedJsonObject(txt) {
+                let txt = Self.extractPlainText(from: res.result)
+                if let parsed = res.result["structuredContent"] as? [String: Any] ?? Self.parseEmbeddedJsonObject(txt) {
                     let jobObj = (parsed["job"] as? [String: Any]) ?? parsed
                     let statusVal = ((jobObj["status"] as? String) ?? (jobObj["state"] as? String) ?? "").lowercased()
                     if terminalStatuses.contains(statusVal) {
