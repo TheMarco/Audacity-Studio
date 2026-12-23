@@ -1,0 +1,35 @@
+name: Audacity engine watch
+
+on:
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/engine-watch/**'
+      - '.github/workflows/studio-engine-watch.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    if: github.repository == 'TheMarco/Audacity-Studio'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          sparse-checkout: .github/engine-watch
+          persist-credentials: false
+      - name: Check review rules
+        if: github.event_name != 'schedule'
+        run: python3 -m unittest discover -s .github/engine-watch
+      - name: Compare upstream master with the last reviewed revision
+        run: python3 .github/engine-watch/watch.py --fetch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audacity-engine-review
+          path: engine-review.md
+          if-no-files-found: error

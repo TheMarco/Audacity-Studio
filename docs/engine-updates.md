@@ -1,6 +1,24 @@
 # Audacity engine updates
 
-The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal interface. We review upstream changes, adapt fixes that apply to Studio and test them against our editor. The [Desktop Preview](../desktop/) uses a separate Web Audio engine.
+The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal interface. The [Windows and Linux previews](../desktop/) use the same C++ engine in a local worker for processing. Their live playback, recording and mixing follow different paths, so a fix can affect different platforms in different ways.
+
+## How fixes reach Studio
+
+The [daily engine check](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-engine-watch.yml) compares Audacity’s master branch with our [last reviewed revision](../.github/engine-watch/reviewed.txt). Open the latest run for the review list and a downloadable copy. The check flags changes by file path, including fixes whose titles never mention audio. It also watches integration code where Studio has its own implementation.
+
+We review each candidate, bring over applicable fixes and check the affected behavior in Studio. The workflow has read-only access. A successful run means the check completed. Only the release notes and entries marked **Released** below describe fixes available in a binary. [Maintainer instructions](../.github/engine-watch/README.md)
+
+### December 23, 2026 · Upstream review
+
+Reviewed [dbf07d358 through fe3b398a2](https://github.com/audacity/audacity/compare/dbf07d358b883b569557e0422de2123c002902ea...fe3b398a2bce240b02d5a8fc5d0090852f99d1a5). The nightly build update changed the Qt application, build jobs and dependency pins. One dependency includes a [Mac VST3 discovery fix](https://github.com/musescore/muse_deps/commit/8df948d2b7aeb68fc960e212085ac85b78d027bb) for the SDK’s directory scanner. Studio discovers plug-ins with [Audacity’s own directory traversal](../au3/libraries/au3-vst3/VST3EffectsModule.cpp). We kept the existing pins. No shared engine source changes required a backport in this interval.
+
+### Changes we maintain locally
+
+Studio started from [Audacity 4.0.2](https://github.com/audacity/audacity/tree/Audacity-4.0.2). As of Studio 4.0.7, 62 files under `au3/` and `src/` differ from that tag. This includes the upstream backports listed below. A file can contain both local changes and upstream fixes. The daily report marks these paths **Local** so a reviewer can check for overlapping edits.
+
+- [4.0.3](https://github.com/TheMarco/Audacity-Studio/commit/b6a7819081e4d38837e793852e0b961cebd0484d) touched 41 of those paths. The changes cover project recovery, recording, pasting and trimming clips, generators, Nyquist, envelopes, mixing and codec support.
+- [4.0.4 import handling](https://github.com/TheMarco/Audacity-Studio/commit/c67b6443dbbf0adc00b39a4f7f9718d36986bca2) and [spectral selections](https://github.com/TheMarco/Audacity-Studio/commit/9080693e59f902e4c8ac0ffd690ff66c61a0fd47) build on two of those paths.
+- Later changes cover [VST3 discovery and processing](https://github.com/TheMarco/Audacity-Studio/commit/8f8cdebb19166291158faae45495c804e90ac4f8), [Repair](https://github.com/TheMarco/Audacity-Studio/commit/57c1e52763e98a4708ea10a3b857cae2b4f38af0) and [Click Removal](https://github.com/TheMarco/Audacity-Studio/commit/55ab59ee73fe3c3f788da1732195eba8025bf449).
 
 ## Why does GitHub say “behind”?
 
