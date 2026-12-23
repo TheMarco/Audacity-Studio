@@ -273,13 +273,13 @@ struct WaveformEditorView: View {
                         .contentShape(Rectangle())
                         .contextMenu {
                             Button("Split Stems…") { store.openStemSplit(track: track, clip: clip) }
-                                .disabled(store.telemetry.recording)
+                                .disabled(store.telemetry.hasRecordingTake)
                             Button("Restore Audio") { store.openRestoration(track: track, clip: clip) }
-                                .disabled(store.telemetry.recording)
+                                .disabled(store.telemetry.hasRecordingTake)
                             Button("Repair…") {
                                 store.selectOnlyWaveTrack(track.id)
                                 store.openEffectEditor("builtin:Repair")
-                            }.disabled(store.telemetry.recording)
+                            }.disabled(store.telemetry.hasRecordingTake)
                         }
                         .offset(x: CGFloat(lo - start) * scale)
                 }

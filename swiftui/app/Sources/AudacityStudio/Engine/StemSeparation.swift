@@ -103,13 +103,13 @@ struct StemAudio {
 
 extension StudioStore {
     func openStemSplit(track: TrackModel, clip: ClipModel) {
-        guard !telemetry.recording, !hasOpenSheet else { return }
+        guard !telemetry.hasRecordingTake, !hasOpenSheet else { return }
         if telemetry.playing || telemetry.paused { stopTransport() }
         activeSheet = .splitStems(StemSource(track: track, clip: clip, projectRate: snapshot.sampleRate))
     }
 
     func addSeparatedParts(_ parts: [SeparatedPart], to source: StemSource, muteSource: Bool) throws {
-        guard !telemetry.recording, source.matches(snapshot), (2...6).contains(parts.count),
+        guard !telemetry.hasRecordingTake, source.matches(snapshot), (2...6).contains(parts.count),
               let frames = Int32(exactly: parts[0].left.count), frames > 0,
               parts.allSatisfy({ $0.left.count == frames && $0.right.count == frames }) else {
             throw StemFailure("The clip or its audio changed. No tracks were added.")

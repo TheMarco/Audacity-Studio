@@ -195,9 +195,9 @@ void EngineState::pushMixerUndo(const std::string& control, int64_t trackId) {
     flushPendingRecovery();
 }
 
-void EngineState::resetRecoveryTimer() {
+void EngineState::resetRecoveryTimer(bool pending) {
     auto& settings = studio(*project);
-    settings.recoveryPending = false;
+    settings.recoveryPending = pending;
     settings.nextRecovery = {};
 }
 
@@ -228,8 +228,7 @@ void EngineState::restoreHistory(unsigned int index) {
     history.SetStateTo(index, false);
     history.SetDirty(UndoManager::Get(*project).UnsavedChanges());
     syncSelectionFromViewInfo();
-    resetRecoveryTimer();
-    studio(*project).recoveryPending = true;
+    resetRecoveryTimer(true);
     flushPendingRecovery();
 }
 } // namespace au_studio

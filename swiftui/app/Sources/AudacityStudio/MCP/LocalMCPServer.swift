@@ -602,13 +602,13 @@ final class LocalMCPServerManager {
 
         // Validate before narrowing bridge arguments or dispatching any edit.
         for key in ["fftSize", "startThreshold", "stopThreshold", "channels", "cents", "curve",
-                    "slotIndex", "fromIndex", "toIndex", "stateIndex", "steps"] where args[key] != nil {
+                    "slotIndex", "fromIndex", "toIndex", "stateIndex", "steps"] where args[key] != nil && !(args[key] is NSNull) {
             if key == "steps" && name == "audacity_batch_execute" { continue }
             guard let value = args[key] as? NSNumber, Int32(exactly: value) != nil else {
                 return (false, "Expected a 32-bit integer for \(key).")
             }
         }
-        for key in ["trackId", "targetTrackId", "clipId", "destTrackId", "labelTrackId", "labelId"] where args[key] != nil {
+        for key in ["trackId", "targetTrackId", "clipId", "destTrackId", "labelTrackId", "labelId"] where args[key] != nil && !(args[key] is NSNull) {
             guard let value = args[key] as? NSNumber, Int64(exactly: value) != nil else {
                 return (false, "Expected a 64-bit integer for \(key).")
             }
@@ -632,19 +632,20 @@ final class LocalMCPServerManager {
 
         switch name {
         case "audacity_project_state":
+            var snap = AUTransportSnapshot()
+            guard au_transport_poll_fast(&snap) else { return (false, lastEngineErr("Failed to read transport")) }
             guard let raw = au_state_snapshot_json() else { return (false, "Failed to read snapshot") }
             let s = String(cString: raw)
             au_engine_free_string(raw)
             if let data = s.data(using: .utf8),
                var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                var snap = AUTransportSnapshot()
-                _ = au_transport_poll_fast(&snap)
                 var loud = AULoudnessSnapshot()
                 _ = au_loudness_poll_fast(&loud)
                 obj["transport"] = [
                     "playing": snap.playing,
                     "paused": snap.paused,
                     "recording": snap.recording,
+                    "recordingPending": snap.recording_pending,
                     "monitoring": snap.monitoring,
                     "loopEnabled": snap.loop_enabled,
                     "loopStart": snap.loop_start,
@@ -667,7 +668,7 @@ final class LocalMCPServerManager {
             guard (8000...384000).contains(sr) else {
                 return (false, "Sample rate must be between 8000 and 384000 Hz.")
             }
-            guard store.refreshSnapshot(), !store.telemetry.recording && !store.snapshot.dirty else {
+            guard store.refreshSnapshot(), !store.telemetry.hasRecordingTake && !store.snapshot.dirty else {
                 return (false, "Finish recording and save or discard the current project in Audacity Studio first.")
             }
             let ok = au_project_new(sr)

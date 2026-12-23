@@ -77,7 +77,7 @@ extension StudioStore {
     }
 
     func openRestoration(track: TrackModel, clip: ClipModel) {
-        guard !telemetry.recording else { return }
+        guard !telemetry.hasRecordingTake else { return }
         let sel = snapshot.selection
         let keepSelection = selectedTrack?.id == track.id && sel.hasTimeRange
             && sel.t0 >= clip.start && sel.t1 <= clip.end
@@ -89,7 +89,7 @@ extension StudioStore {
 
     @discardableResult
     func restoreAudio(_ edit: RestorationEdit) -> Bool {
-        guard !telemetry.recording, let range = restorationRange, range.canProcess else { return false }
+        guard !telemetry.hasRecordingTake, let range = restorationRange, range.canProcess else { return false }
         switch edit {
         case .repair where !range.canRepair: return false
         case .clickRemoval where range.samples <= 4096: return false
@@ -99,7 +99,8 @@ extension StudioStore {
         guard let data = try? JSONEncoder().encode(edit.parameters) else { return false }
         errorMessage = nil
         return applyEffectTargeted(pluginId: edit.plugin, trackId: range.trackID, t0: range.start,
-                                   t1: range.end, paramsJson: String(decoding: data, as: UTF8.self))
+                                   t1: range.end, paramsJson: String(decoding: data, as: UTF8.self),
+                                   operation: .restoration(edit))
     }
 
     /// Inspect the defect without narrowing the processing range to a flat peak.
@@ -114,7 +115,7 @@ extension StudioStore {
     }
 
     func inspectClipping(_ region: ClippingReport.Region) {
-        guard !telemetry.recording, let range = restorationRange else { return }
+        guard !telemetry.hasRecordingTake, let range = restorationRange else { return }
         let middle = (region.t0 + region.t1) / 2
         seek(to: middle)
         inspectWaveform(at: middle, span: max(1024 / range.rate, (region.t1 - region.t0) * 4))

@@ -78,9 +78,28 @@ static int checkRetry(size_t frames, bool addMarker) {
     auto* db = ProjectFileIO::Get(*st.project).GetConnection().DB();
     // SQLite clamps this to the current size. Only this test project runs out of space.
     CHECK(sqlite3_exec(db, "PRAGMA max_page_count=1", nullptr, nullptr, nullptr) == SQLITE_OK);
-    CHECK(!au_transport_stop() && st.recordingTake);
+    AUTransportSnapshot state{};
+    if (addMarker) {
+        // The stream ended without a user Stop. The first UI poll finalizes it.
+        st.activeStreamToken = 12345;
+        CHECK(au_transport_poll_fast(&state) && !state.recording && state.recording_pending);
+    } else {
+        CHECK(!au_transport_stop());
+    }
+    CHECK(st.recordingTake && au_engine_last_error()[0]);
+    CHECK(au_transport_poll_fast(&state) && !state.recording && state.recording_pending);
+    const auto stopped = state.generation;
+    auto* json = au_transport_state_json();
+    CHECK(json);
+    rapidjson::Document transport;
+    transport.Parse(json);
+    au_engine_free_string(json);
+    CHECK(transport.IsObject() && !transport["recording"].GetBool() && transport["recordingPending"].GetBool());
     CHECK(sqlite3_exec(db, "PRAGMA max_page_count=1073741823", nullptr, nullptr, nullptr) == SQLITE_OK);
+    CHECK(au_transport_poll_fast(&state) && !state.recording && state.recording_pending);
+    CHECK(state.generation == stopped);
     CHECK(au_transport_stop() && !st.recordingTake);
+    CHECK(au_transport_poll_fast(&state) && !state.recording && !state.recording_pending);
     const auto intact = [&] {
         auto* track = st.findWaveTrack(id);
         if (!track || std::llround(track->GetEndTime() * 48000) != static_cast<long long>(frames)) return false;
@@ -106,6 +125,35 @@ static int checkRetry(size_t frames, bool addMarker) {
         CHECK(doc.IsObject() && !doc["ok"].GetBool() && doc["error"].GetStringLength() > 0);
         CHECK(intact());
     }
+    return 0;
+}
+
+static int checkDiscard(bool newTrack) {
+    auto& st = au_studio::EngineState::get();
+    CHECK(au_project_new(48000));
+    CHECK(st.prepareRecordingTake(0, true, 1, -1));
+    const auto id = static_cast<int64_t>(st.recordingTake->track->GetId());
+    capture(*st.recordingTake->track, 48000);
+    CHECK(au_transport_stop());
+    CHECK(st.prepareRecordingTake(1, newTrack, 1, id));
+    CHECK(!au_transport_discard_pending_recording() && st.recordingTake);
+    capture(*st.recordingTake->track, 144000);
+    CHECK(au_label_add(-1, 0.5, 0.5, "Keep this marker") >= 0);
+    auto* db = ProjectFileIO::Get(*st.project).GetConnection().DB();
+    CHECK(sqlite3_exec(db, "PRAGMA max_page_count=1", nullptr, nullptr, nullptr) == SQLITE_OK);
+    CHECK(!au_transport_stop() && st.hasPendingRecording());
+    CHECK(au_transport_discard_pending_recording() && !st.recordingTake);
+    au_engine_pump_events();
+    AUTransportSnapshot state{};
+    CHECK(au_transport_poll_fast(&state) && !state.recording && !state.recording_pending);
+    CHECK(TrackList::Get(*st.project).Size() == 2);
+    CHECK(st.findWaveTrack(id)->NIntervals() == 1 && st.findWaveTrack(id)->GetEndTime() == 1.0);
+    CHECK(!au_transport_discard_pending_recording());
+    AUHistorySnapshot history{};
+    CHECK(au_history_poll_fast(&history) && history.dirty);
+    CHECK(sqlite3_exec(db, "PRAGMA max_page_count=1073741823", nullptr, nullptr, nullptr) == SQLITE_OK);
+    CHECK(au_history_undo() && TrackList::Get(*st.project).Size() == 1);
+    CHECK(au_history_redo() && TrackList::Get(*st.project).Size() == 2);
     return 0;
 }
 
@@ -180,6 +228,8 @@ int main(int argc, char** argv) {
     CHECK(TrackList::Get(*st.project).GetEndTime() == 3.5);
     CHECK(checkRetry(201600, false) == 0);
     CHECK(checkRetry(1440000, true) == 0);
+    CHECK(checkDiscard(false) == 0);
+    CHECK(checkDiscard(true) == 0);
     au_engine_shutdown();
     return 0;
 }

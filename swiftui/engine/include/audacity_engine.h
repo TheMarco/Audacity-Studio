@@ -214,6 +214,7 @@ typedef struct AUTransportSnapshot {
     bool     recording;
     bool     monitoring;
     bool     loop_enabled;
+    bool     recording_pending; // Capture stopped. A write failed and the take is still held for retry.
 } AUTransportSnapshot;
 
 typedef struct AUChannelMeterData {
@@ -241,6 +242,8 @@ typedef struct AUMeterSnapshot {
 bool  au_transport_play(double start_time, double end_time, bool loop);
 bool  au_transport_pause(bool paused);
 bool  au_transport_stop(void);
+// Only discards a stopped take whose final write failed. Never stops live capture.
+bool  au_transport_discard_pending_recording(void);
 bool  au_transport_seek(double time_sec);
 bool  au_transport_set_speed(double speed);
 bool  au_transport_set_loop(bool enabled, double t0, double t1);

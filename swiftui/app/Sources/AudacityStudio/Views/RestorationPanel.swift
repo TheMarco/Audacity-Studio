@@ -60,7 +60,7 @@ struct RestorationPanel: View {
         }
         .font(StudioTheme.captionFont).controlSize(.small)
         .foregroundStyle(StudioTheme.textPrimary)
-        .disabled(store.telemetry.recording)
+        .disabled(store.telemetry.hasRecordingTake)
         .onChange(of: range, initial: true) { old, new in
             report = nil
             peak = 0
@@ -99,7 +99,9 @@ struct RestorationPanel: View {
                             .buttonStyle(.link).help("Clear the selection to work on this entire track")
                     }
                 }.foregroundStyle(StudioTheme.textSecondary)
-                if store.telemetry.recording {
+                if store.telemetry.recordingPending {
+                    hint("Retry or discard the unsaved take before restoring audio.")
+                } else if store.telemetry.recording {
                     hint("Stop recording to restore audio.")
                 } else if !range.hasAudio || range.samples == 0 {
                     hint("Select audio on this track or clear the selection.")

@@ -77,7 +77,7 @@ struct SplitStemsSheet: View {
                 }.keyboardShortcut(.cancelAction).disabled(cancelling)
                 Button(cached ? "Split Stems" : "Download & Split") { start() }
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                    .disabled(task != nil || store.telemetry.recording)
+                    .disabled(task != nil || store.telemetry.hasRecordingTake)
             }
         }
         .padding(22).frame(width: 462, alignment: .leading)

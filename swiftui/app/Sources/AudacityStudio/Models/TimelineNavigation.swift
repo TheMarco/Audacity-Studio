@@ -57,7 +57,7 @@ extension TrackModel {
 extension StudioStore {
     /// Track navigation preserves the time selection for editing another lane.
     func navigateTrack(by step: Int) {
-        guard !telemetry.recording else { return }
+        guard !telemetry.hasRecordingTake else { return }
         let tracks = snapshot.tracks.filter(\.isWave)
         guard let current = tracks.firstIndex(where: { $0.id == selectedTrackId }),
               tracks.indices.contains(current + step) else { return }
@@ -83,7 +83,7 @@ extension StudioStore {
     }
 
     func revealClip(_ clip: ClipModel) {
-        guard !telemetry.recording else { return }
+        guard !telemetry.hasRecordingTake else { return }
         selectedClipId = clip.id
         setSelection(t0: clip.start, t1: clip.start)
         seek(to: clip.start)

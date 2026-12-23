@@ -437,7 +437,23 @@ enum MCPOAuthEngine {
         )
     }
 
-    static func refreshIfNeeded(_ oauth: MCPOAuthState) async -> MCPOAuthState {
+    static func expirationMilliseconds(_ raw: Any?, now: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) throws -> Int64? {
+        guard let raw, !(raw is NSNull) else { return nil }
+        let invalid = MCPOAuthError.tokenExchangeFailed("The provider returned an invalid sign-in lifetime.")
+        let seconds: Int64?
+        if let number = raw as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() {
+            seconds = Int64(exactly: number)
+        } else {
+            seconds = (raw as? String).flatMap { Int64($0) }
+        }
+        guard let seconds, seconds >= 0 else { throw invalid }
+        let (duration, tooLong) = seconds.multipliedReportingOverflow(by: 1000)
+        let (expiry, tooLate) = now.addingReportingOverflow(duration)
+        guard !tooLong, !tooLate else { throw invalid }
+        return expiry
+    }
+
+    static func refreshIfNeeded(_ oauth: MCPOAuthState) async throws -> MCPOAuthState {
         guard oauth.isExpired,
               let refresh = oauth.refreshToken, !refresh.isEmpty,
               let tokEp = oauth.tokenEndpoint, let url = URL(string: tokEp) else {
@@ -471,9 +487,7 @@ enum MCPOAuthEngine {
         var updated = oauth
         updated.accessToken = newAccess
         if let nr = obj["refresh_token"] as? String, !nr.isEmpty { updated.refreshToken = nr }
-        if let exp = (obj["expires_in"] as? NSNumber)?.int64Value {
-            updated.expiresAtMs = Int64(Date().timeIntervalSince1970 * 1000.0) + exp * 1000
-        }
+        updated.expiresAtMs = try expirationMilliseconds(obj["expires_in"])
         return updated
     }
 
@@ -516,9 +530,7 @@ enum MCPOAuthEngine {
             let body = String(data: data, encoding: .utf8) ?? "HTTP error"
             throw MCPOAuthError.tokenExchangeFailed(body.prefix(240).description)
         }
-        let expMs: Int64? = (obj["expires_in"] as? NSNumber).map {
-            Int64(Date().timeIntervalSince1970 * 1000.0) + $0.int64Value * 1000
-        }
+        let expMs = try expirationMilliseconds(obj["expires_in"])
         return MCPOAuthState(
             accessToken: accessToken,
             refreshToken: obj["refresh_token"] as? String,

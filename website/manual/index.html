@@ -125,6 +125,8 @@
 <li>Click the ruler where the take should start, or press <kbd>Home</kbd> to go to the beginning.</li>
 <li>Click Record. When you finish, click Stop and save the project.</li>
 </ol>
+<p class="build-note"><strong>Recording stopped · Take not saved</strong> means capture has ended. Stop performing. Keep the project open, free up disk space, click <strong>Retry</strong> and save the project. Retry keeps the audio captured before the failure. If you try to quit, choose <strong>Keep Project Open</strong> to return to the take. Confirm <strong>Discard Recording</strong> only if you can lose this take permanently. Other edits stay in the project.</p>
+<p>Mac 4.0.7 can still show Record after a disk error. If you suspect capture has stopped, keep Studio open, free up space, click <strong>Stop</strong> and check the end of the take before saving.</p>
 <p>For a second take, disarm the first track and arm a new one. Use the Mute and Solo buttons to compare them.</p>
 </div>
 <div data-edition="desktop">
@@ -333,9 +335,10 @@
 <ol>
 <li>Adjust the faders and pan controls. To enter precise values, type gain in dB and pan in percent in the Inspector. Negative pan moves left.</li>
 <li>Open the FX Rack and choose Track FX or Master Bus. Each rack has up to 16 slots. Start with an EQ or compressor and compare with the effect bypassed.</li>
-<li>Use the Effects menu for Audio Units, VST3 and Nyquist. Repeat Last Effect reuses the previous settings.</li>
+<li>Use the Effects menu for Audio Units, VST3 and Nyquist. <strong>Repeat Last Effect</strong> (<kbd>⌘</kbd> <kbd>R</kbd>) reuses the previous settings. For a single-track edit, focus the original track and make a new selection. For Band EQ or Spectral Delete, draw a new frequency selection.</li>
 <li>Use Mix and Render to New Track to keep an editable version of the arrangement alongside a rendered mix. Solo the render so you hear it once.</li>
 </ol>
+<p class="build-note"><strong>On Mac 4.0.7</strong>, Repeat can also change other selected tracks. For a single-track edit, deselect the other tracks and run the original tool again.</p>
 <figure><a href="../assets/screens/mastering.webp"><img src="../assets/screens/mastering.webp" width="2920" height="1800" loading="lazy" alt="Mastering workspace with track spectrograms and the analysis dock"></a><figcaption>Mac · Mastering workspace with the analysis panel below the tracks.</figcaption></figure>
 <p>Press <kbd>⌘</kbd> <kbd>4</kbd> for Meters &amp; Scope. Watch the spectrum and stereo phase, then run Broadcast Loudness and True Peak before delivery. <strong>Analyze → Quick Clipping Scan (3 Samples)</strong> adds markers to the project. For a read-only scan in Mac 4.0.7, see <a href="#restoration">Restore audio</a>.</p>
 </div>
@@ -408,6 +411,7 @@
 <li><strong>fal.ai, Scenario and Replicate.</strong> Use Find a model, search by task and select Set up. If a version is missing, check the provider’s model page for its exact ID.</li>
 <li><strong>Custom MCP servers.</strong> Add the server in Connect. All tools lists the actions the server makes available. Switch to JSON for complex inputs.</li>
 </ul>
+<p>When the local server editor warns that changing the command or arguments clears saved keys, enter the keys and environment values for the new command before saving. In Mac 4.0.7, add the new command as a separate server to avoid reusing the previous keys.</p>
 <p>For queued jobs, choose Check progress in Results. Use Get job output if the provider offers a separate download step. Sign out from Connect on shared Macs.</p>
 </div>
 <div data-edition="desktop">

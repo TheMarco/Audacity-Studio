@@ -175,6 +175,7 @@ private struct ToolbarTransportCenterView: View {
                 ) {
                     store.togglePlayPause()
                 }
+                .disabled(telemetry.recordingPending)
                 ProIconButton(
                     systemName: "record.circle.fill",
                     isActive: telemetry.recording,
@@ -186,6 +187,7 @@ private struct ToolbarTransportCenterView: View {
                 ) {
                     store.toggleRecord()
                 }
+                .disabled(telemetry.recordingPending)
                 ProIconButton(
                     systemName: "repeat",
                     isActive: store.loopEnabled,
@@ -243,7 +245,7 @@ struct WorkspaceCommands: Commands {
                     Button("Next Clip") { store.navigateClip(by: 1) }
                         .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
                 }
-                .disabled(store.telemetry.recording)
+                .disabled(store.telemetry.hasRecordingTake)
                 Divider()
                 WorkspaceMenuItems(store: store)
             }

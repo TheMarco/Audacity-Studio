@@ -1,5 +1,5 @@
 #include "engine_internal.h"
-#include "au3-project-history/ProjectHistory.h"
+#include "au3-project-history/UndoManager.h"
 
 #include "au3-audio-io/AudioIO.h"
 #include "au3-audio-io/PlaybackSchedule.h"
@@ -254,7 +254,14 @@ void EngineState::finishRecordingTake(bool commit) {
     if (take.createdTrack) TrackList::Get(*project).Remove(*take.track);
     else take.track->RemoveInterval(take.clip);
     recordingTake.reset();
-    if (edited) pushUndo("Edits During Recording", "Edit");
+    if (edited) {
+        // Discarding a take must work even while the project disk is full.
+        // Preserve markers and mixer edits without another database write.
+        ProjectHistory::Get(*project).PushState(
+            TranslatableString::untranslatable("Edits During Recording"),
+            TranslatableString::untranslatable("Edit"), UndoPush::NOAUTOSAVE);
+        resetRecoveryTimer(true);
+    }
 }
 
 void stopStreamAndReset(EngineState& st) {
@@ -284,8 +291,6 @@ void stopStreamAndReset(EngineState& st) {
 
     // A failed flush is retried explicitly by Stop or Save, never on every UI poll.
     st.activeStreamToken = -1;
-    st.finishRecordingTake(true);
-
     if (st.project) {
         ProjectAudioIO::Get(*st.project).SetAudioIOToken(0);
     }
@@ -293,10 +298,24 @@ void stopStreamAndReset(EngineState& st) {
     st.playbackClockTarget.reset();
     st.consumedSamplesSoFar = 0;
     ++st.transportGeneration;
+
+    try {
+        st.finishRecordingTake(true);
+    } catch (...) {
+        if (st.recordingTake) st.recordingTake->writeFailed = true;
+        throw;
+    }
+}
+
+static bool tryStopStream(EngineState& st) {
+    try {
+        stopStreamAndReset(st);
+        return true;
+    } AU_CATCH_ALL_RET(false)
 }
 
 // Helper: advance AU3 playback clock from PortAudio DAC timestamps & populate snapshot
-static void pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& out) {
+static bool pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& out) {
     auto* aio = AudioIO::Get();
     bool playing = false, paused = false, recording = false, monitoring = false;
     double playhead = st.playheadFallback;
@@ -333,7 +352,9 @@ static void pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
             if (finalPos >= 0.0 && std::isfinite(finalPos)) {
                 st.playheadFallback = finalPos;
             }
-            stopStreamAndReset(st);
+            // A final write error is a valid stopped state. Publish it on
+            // this very poll, before the UI can display another capture frame.
+            if (!tryStopStream(st) && !st.hasPendingRecording()) return false;
         } else if (streamActive && st.playbackClockTarget.has_value() && !aio->IsPaused()) {
             const double timeDiff =
                 duration_cast<microseconds>(steady_clock::now() - st.playbackClockTarget->time).count() / 1e6;
@@ -371,9 +392,11 @@ static void pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
     out.speed = st.playbackSpeed;
     out.playing = playing;
     out.paused = paused;
-    out.recording = recording || st.recordingTake.has_value();
+    out.recording = recording;
+    out.recording_pending = st.hasPendingRecording();
     out.monitoring = monitoring;
     out.loop_enabled = st.loopEnabled;
+    return true;
 }
 
 } // namespace au_studio
@@ -519,7 +542,20 @@ bool au_transport_stop(void) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        stopStreamAndReset(st);
+        return tryStopStream(st);
+    } AU_CATCH_ALL_RET(false)
+}
+
+bool au_transport_discard_pending_recording(void) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || !st.hasPendingRecording() || st.activeStreamToken > 0) {
+            st.setError("There is no stopped recording waiting to be saved.");
+            return false;
+        }
+        st.finishRecordingTake(false);
+        ++st.transportGeneration;
         return true;
     } AU_CATCH_ALL_RET(false)
 }
@@ -702,8 +738,7 @@ bool au_transport_poll_fast(AUTransportSnapshot* out_snapshot) {
         if (!out_snapshot) return false;
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
-        pollTransportSnapshotLocked(st, *out_snapshot);
-        return true;
+        return pollTransportSnapshotLocked(st, *out_snapshot);
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -712,7 +747,7 @@ char* au_transport_state_json(void) {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         AUTransportSnapshot snap{};
-        pollTransportSnapshotLocked(st, snap);
+        if (!pollTransportSnapshotLocked(st, snap)) return dupCString("{}");
 
         rapidjson::Document doc;
         doc.SetObject();
@@ -720,6 +755,7 @@ char* au_transport_state_json(void) {
         doc.AddMember("playing", snap.playing, alloc);
         doc.AddMember("paused", snap.paused, alloc);
         doc.AddMember("recording", snap.recording, alloc);
+        doc.AddMember("recordingPending", snap.recording_pending, alloc);
         doc.AddMember("monitoring", snap.monitoring, alloc);
         doc.AddMember("playhead", snap.playhead, alloc);
         doc.AddMember("loop", snap.loop_enabled, alloc);

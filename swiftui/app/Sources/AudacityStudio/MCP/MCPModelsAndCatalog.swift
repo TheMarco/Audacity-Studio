@@ -78,7 +78,15 @@ struct MCPServerConfig: Codable, Identifiable, Equatable {
 
     func sharesOrigin(with other: MCPServerConfig) -> Bool {
         guard transport == other.transport else { return false }
-        return transport != .http || sharesHTTPOrigin(with: other.url)
+        if transport == .stdio {
+            // Interpreters and launchers select the actual program through arguments.
+            return command == other.command && args == other.args
+        }
+        return sharesHTTPOrigin(with: other.url)
+    }
+
+    func matchesEndpoint(of other: MCPServerConfig) -> Bool {
+        id == other.id && url == other.url && sharesOrigin(with: other)
     }
 
     func sharesHTTPOrigin(with address: String) -> Bool {

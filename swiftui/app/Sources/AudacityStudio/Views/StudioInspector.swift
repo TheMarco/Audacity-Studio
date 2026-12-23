@@ -405,7 +405,7 @@ private struct ClipInspector: View {
                         .lineLimit(1)
                 }
                 .menuStyle(.borderlessButton)
-                .disabled(store.telemetry.recording)
+                .disabled(store.telemetry.hasRecordingTake)
                 .help("Select a clip on \(track.name) · ⌥⌘← / ⌥⌘→")
                 Button("Select") { store.setSelection(t0: clip.start, t1: clip.end) }
                     .controlSize(.small)

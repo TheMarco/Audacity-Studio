@@ -17,6 +17,8 @@ final class PlaybackTelemetryStore {
     var playing: Bool = false
     var paused: Bool = false
     var recording: Bool = false
+    var recordingPending = false
+    var hasRecordingTake: Bool { recording || recordingPending }
     var monitoring: Bool = false
     var loopEnabled: Bool = false
     var loopStart: Double = 0.0
@@ -152,8 +154,11 @@ final class StudioStore {
     }
     var selectedRackSlotIndex: Int? = nil
     var rackParamsGeneration: Int = 0
-    var lastAppliedEffectId: String? = nil
-    private var lastWaveformGainDB: Double?
+    enum RepeatOperation {
+        case effect, waveformGain(Double), spectral(Double?), restoration(RestorationEdit)
+    }
+    private var lastEffect: (id: String, track: Int64, parameters: String?, operation: RepeatOperation)?
+    var lastAppliedEffectId: String? { lastEffect?.id }
 
     // Media Pool
     var mediaPool: [MediaPoolItem] = []
@@ -382,13 +387,12 @@ final class StudioStore {
         au_engine_pump_events()
 
         // 1. Typed zero-allocation transport poll
-        var tSnap = AUTransportSnapshot()
-        if au_transport_poll_fast(&tSnap) {
-            let wasRec = telemetry.recording
+        let wasRecording = telemetry.recording
+        let wasPending = telemetry.recordingPending
+        if let tSnap = pollTransport() {
             if abs(telemetry.playhead - tSnap.playhead) > 1e-6 { telemetry.playhead = tSnap.playhead }
             if telemetry.playing != tSnap.playing { telemetry.playing = tSnap.playing }
             if telemetry.paused != tSnap.paused { telemetry.paused = tSnap.paused }
-            if telemetry.recording != tSnap.recording { telemetry.recording = tSnap.recording }
             if telemetry.monitoring != tSnap.monitoring { telemetry.monitoring = tSnap.monitoring }
             if telemetry.loopEnabled != tSnap.loop_enabled {
                 telemetry.loopEnabled = tSnap.loop_enabled
@@ -399,7 +403,7 @@ final class StudioStore {
             if abs(telemetry.speed - tSnap.speed) > 1e-4 { telemetry.speed = tSnap.speed }
             if abs(telemetry.sampleRate - tSnap.sample_rate) > 0.5 { telemetry.sampleRate = tSnap.sample_rate }
 
-            if wasRec && !tSnap.recording {
+            if (wasRecording && !tSnap.recording) || wasPending != tSnap.recording_pending {
                 refreshSnapshot(invalidateWaveforms: true)
             }
         }
@@ -673,11 +677,42 @@ final class StudioStore {
         deviceConfig = fetchJSON(au_devices_get_config_json()) ?? AudioDeviceConfig()
     }
 
+    private func pollTransport() -> AUTransportSnapshot? {
+        var state = AUTransportSnapshot()
+        guard au_transport_poll_fast(&state) else {
+            // Never leave the red recording indicator on after losing capture status.
+            if telemetry.recording {
+                telemetry.recording = false
+                statusMessage = "Recording status unavailable"
+            }
+            errorMessage = "Could not read the audio transport. Check that recording is still active."
+            return nil
+        }
+        updateRecordingState(state)
+        return state
+    }
+
+    func updateRecordingState(_ state: AUTransportSnapshot) {
+        let wasRecording = telemetry.recording
+        if wasRecording != state.recording { telemetry.recording = state.recording }
+        if telemetry.recordingPending != state.recording_pending {
+            telemetry.recordingPending = state.recording_pending
+            let pendingMessage = "Recording stopped · Take not saved"
+            if state.recording_pending {
+                statusMessage = pendingMessage
+            } else if statusMessage == pendingMessage {
+                statusMessage = "Recording stopped"
+            }
+        }
+        if wasRecording && !state.recording && !state.recording_pending && statusMessage == "Recording…" {
+            statusMessage = "Recording stopped"
+        }
+    }
+
     @discardableResult
     func refreshSnapshot(invalidateWaveforms: Bool = false) -> Bool {
         // Poll first. The end of a recording publishes a new undo state.
-        var tSnap = AUTransportSnapshot()
-        let polled = au_transport_poll_fast(&tSnap)
+        let transport = pollTransport()
         let current: ProjectSnapshot? = fetchJSON(au_state_snapshot_json())
         if let snap = current {
             // Preserve an explicit deselection across polls. New sessions
@@ -736,11 +771,10 @@ final class StudioStore {
                 selectedRackSlotIndex = activeRack.slots.isEmpty ? nil : activeRack.slots.count - 1
             }
             // Sync ALL transport snapshot fields immediately (playhead, playing/recording/monitoring/loop!)
-            if polled {
+            if let tSnap = transport {
                 telemetry.playhead = tSnap.playhead
                 telemetry.playing = tSnap.playing
                 telemetry.paused = tSnap.paused
-                telemetry.recording = tSnap.recording
                 telemetry.monitoring = tSnap.monitoring
                 telemetry.loopEnabled = tSnap.loop_enabled
                 telemetry.loopStart = tSnap.loop_start
@@ -749,13 +783,13 @@ final class StudioStore {
                 telemetry.sampleRate = tSnap.sample_rate
                 loopEnabled = tSnap.loop_enabled
             }
-            NSApp?.mainWindow?.isDocumentEdited = snap.dirty
+            NSApp?.mainWindow?.isDocumentEdited = snap.dirty || telemetry.recordingPending
         }
         if invalidateWaveforms {
             tileCache.invalidateAll()
             waveformCacheGeneration += 1
         }
-        return polled && current != nil
+        return transport != nil && current != nil
     }
 
     private func reportLastErrorIf(_ ok: Bool, successMsg: String? = nil) {
@@ -774,20 +808,22 @@ final class StudioStore {
         guard isEngineReady else { return true }
         // Finishing a take creates its undo state. Query the engine before
         // deciding whether even an otherwise empty session can be discarded.
-        var transport = AUTransportSnapshot()
-        guard au_transport_poll_fast(&transport) else {
+        guard let transport = pollTransport() else {
             errorMessage = "Could not check recording status. The current project will stay open."
             return false
         }
-        if transport.recording {
-            guard au_transport_stop() else {
+        let hadTake = transport.recording || transport.recording_pending
+        if hadTake && !au_transport_stop() {
+            guard let stopped = pollTransport(), stopped.recording_pending else {
                 reportLastErrorIf(false)
                 return false
             }
-        }
-        guard refreshSnapshot(invalidateWaveforms: transport.recording) else {
-            errorMessage = "Could not check for unsaved changes. The current project will stay open."
-            return false
+            guard confirmDiscardRecording() else { return false }
+        } else {
+            guard refreshSnapshot(invalidateWaveforms: hadTake) else {
+                errorMessage = "Could not check for unsaved changes. The current project will stay open."
+                return false
+            }
         }
         guard snapshot.dirty else { return true }
         let alert = NSAlert()
@@ -810,6 +846,7 @@ final class StudioStore {
     }
 
     func resetWorkspaceUIState() {
+        lastEffect = nil
         showingStartPage = false
         clearLoudnessDisplay()
         snapshot = ProjectSnapshot()
@@ -1328,6 +1365,7 @@ final class StudioStore {
     // MARK: - Transport Controls
 
     func togglePlayPause() {
+        guard !telemetry.recordingPending else { return }
         let sel = snapshot.selection
         if telemetry.playing {
             if telemetry.paused {
@@ -1407,18 +1445,39 @@ final class StudioStore {
     }
 
     func stopTransport() {
+        let hadTake = telemetry.hasRecordingTake
         guard au_transport_stop() else {
-            reportLastErrorIf(false)
-            errorMessage = (errorMessage ?? "Could not finish recording.") + " Free up disk space and press Stop again before closing this project."
+            let message = String(cString: au_engine_last_error())
+            refreshSnapshot(invalidateWaveforms: hadTake)
+            if !telemetry.recordingPending { errorMessage = message.isEmpty ? "Could not stop transport." : message }
             return
         }
-        statusMessage = "Stopped"
-        refreshSnapshot()
+        statusMessage = telemetry.recordingPending ? "Recording added to the project" : "Stopped"
+        refreshSnapshot(invalidateWaveforms: hadTake)
+    }
+
+    @discardableResult
+    func confirmDiscardRecording() -> Bool {
+        guard telemetry.recordingPending else { return false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Discard the unsaved recording?"
+        alert.informativeText = "Recording stopped because Studio couldn’t write the take to disk. Free space and click Retry to keep it. Discarding permanently removes this take. Other edits stay in the project."
+        let cancel = alert.addButton(withTitle: "Keep Project Open")
+        cancel.keyEquivalent = "\r"
+        alert.addButton(withTitle: "Discard Recording").hasDestructiveAction = true
+        guard alert.runModal() == .alertSecondButtonReturn else { return false }
+        guard au_transport_discard_pending_recording() else {
+            reportLastErrorIf(false)
+            return false
+        }
+        statusMessage = "Unsaved recording discarded"
+        return refreshSnapshot(invalidateWaveforms: true)
     }
 
     /// Seek with optional drag coalescing so dragging the ruler never stalls PortAudio with 50ms SeekStream waits!
     func seek(to seconds: Double, coalesced: Bool = false) {
-        guard !telemetry.recording else { return }
+        guard !telemetry.hasRecordingTake else { return }
         let clamped = max(0.0, seconds)
         telemetry.playhead = clamped
         if coalesced && telemetry.playing {
@@ -1432,9 +1491,9 @@ final class StudioStore {
     }
 
     func toggleRecord() {
+        guard !telemetry.recordingPending else { return }
         if telemetry.recording {
             stopTransport()
-            refreshSnapshot(invalidateWaveforms: true)
         } else {
             // Respect recordNewTrack preference BEFORE armed/selected track!
             let armedTarget: Int64 = recordNewTrack ? -1 : (armedTrackIds.first ?? (selectedTrackId ?? -1))
@@ -1508,7 +1567,7 @@ final class StudioStore {
         if !saveAs && !snapshot.path.isEmpty {
             let ok = au_project_save()
             reportLastErrorIf(ok, successMsg: "Saved project")
-            refreshSnapshot(invalidateWaveforms: telemetry.recording)
+            refreshSnapshot(invalidateWaveforms: telemetry.hasRecordingTake)
             return ok
         }
         let panel = NSSavePanel()
@@ -1519,7 +1578,7 @@ final class StudioStore {
         if panel.runModal() == .OK, let url = panel.url {
             let ok = url.path.withCString { au_project_save_as($0) }
             reportLastErrorIf(ok, successMsg: "Saved \(url.lastPathComponent)")
-            refreshSnapshot(invalidateWaveforms: telemetry.recording)
+            refreshSnapshot(invalidateWaveforms: telemetry.hasRecordingTake)
             return ok
         }
         return false
@@ -1554,7 +1613,7 @@ final class StudioStore {
     /// The engine decodes the complete set first, then inserts one undoable group.
     func insertGeneratedTracks(_ files: [(name: String, url: URL)], title: String,
                                provider: String, action: String) throws {
-        guard showMCPStudioSheet, !telemetry.recording, !files.isEmpty else {
+        guard showMCPStudioSheet, !telemetry.hasRecordingTake, !files.isEmpty else {
             throw MCPActionError("Stop recording and open Results before adding tracks.")
         }
         if telemetry.playing { stopTransport() }
@@ -1859,11 +1918,10 @@ final class StudioStore {
         }
         if snapshot.selection.hasSpectralRange { return editSpectralBand(gainDB: gainDB) }
         let ratio = pow(10.0, gainDB / 20.0)
-        let applied = applyEffectTargeted(pluginId: "builtin:Amplify", trackId: track.id,
+        return applyEffectTargeted(pluginId: "builtin:Amplify", trackId: track.id,
                                    t0: range.lowerBound, t1: range.upperBound,
-                                   paramsJson: #"{"Ratio":\#(ratio),"AllowClipping":true}"#)
-        if applied { lastWaveformGainDB = gainDB }
-        return applied
+                                   paramsJson: #"{"Ratio":\#(ratio),"AllowClipping":true}"#,
+                                   operation: .waveformGain(gainDB))
     }
 
     /// A spectral edit must never fall back to processing all tracks or the
@@ -1881,7 +1939,7 @@ final class StudioStore {
         let params = gainDB.map { "{\"CONTROL-GAIN\":\($0)}" }
         let ok = applyEffectTargeted(pluginId: effect, trackId: track.id,
                                      t0: sel.t0, t1: sel.t1, f0: sel.f0, f1: sel.f1,
-                                     paramsJson: params)
+                                     paramsJson: params, operation: .spectral(gainDB))
         if ok {
             errorMessage = nil
             let action = gainDB.map { String(format: "Band EQ %+.1f dB", $0) } ?? "Spectral Delete"
@@ -2064,7 +2122,8 @@ final class StudioStore {
         t1: Double,
         f0: Double = -1.0,
         f1: Double = -1.0,
-        paramsJson: String? = nil
+        paramsJson: String? = nil,
+        operation: RepeatOperation = .effect
     ) -> Bool {
         let ok = pluginId.withCString { pid in
             if let pj = paramsJson {
@@ -2073,8 +2132,7 @@ final class StudioStore {
             return au_effect_apply_targeted(pid, trackId, t0, t1, f0, f1, nil)
         }
         if ok {
-            lastAppliedEffectId = pluginId
-            lastWaveformGainDB = nil
+            lastEffect = (pluginId, trackId, paramsJson, operation)
             let ename = effects.first(where: { $0.id == pluginId })?.name ?? pluginId
             statusMessage = "Applied \(ename)"
             if let msgPtr = au_effect_last_message() {
@@ -2091,12 +2149,31 @@ final class StudioStore {
     }
 
     func repeatLastEffect() {
-        guard let last = lastAppliedEffectId else { return }
-        if let db = lastWaveformGainDB {
-            _ = applyWaveformGain(db)
+        guard !telemetry.hasRecordingTake, let last = lastEffect else { return }
+        if last.track < 0 {
+            _ = applyEffect(pluginId: last.id, paramsJson: last.parameters)
             return
         }
-        _ = applyEffect(pluginId: last)
+        // Re-evaluate the selection with the original tool's safeguards.
+        // A missing or unfocused target must never become "all selected".
+        guard selectedTrack?.id == last.track else {
+            statusMessage = "Select the original track to repeat this edit."
+            return
+        }
+        switch last.operation {
+        case .waveformGain(let gain): _ = applyWaveformGain(gain)
+        case .spectral(let gain): _ = editSpectralBand(gainDB: gain)
+        case .restoration(let edit):
+            if !restoreAudio(edit) { statusMessage = "Choose a valid range on the original track to repeat this repair." }
+        case .effect:
+            let sel = snapshot.selection
+            guard sel.hasTimeRange else {
+                statusMessage = "Select audio on the original track to repeat this edit."
+                return
+            }
+            _ = applyEffectTargeted(pluginId: last.id, trackId: last.track, t0: sel.t0, t1: sel.t1,
+                                    f0: sel.f0, f1: sel.f1, paramsJson: last.parameters)
+        }
     }
 
     func captureNoisePrint(trackID: Int64 = -1) {
@@ -2225,7 +2302,7 @@ final class StudioStore {
     }
 
     func scanRestorationRange() -> ClippingReport? {
-        guard !telemetry.recording, let range = restorationRange, range.canProcess else { return nil }
+        guard !telemetry.hasRecordingTake, let range = restorationRange, range.canProcess else { return nil }
         let report: ClippingReport? = fetchJSON(au_track_clipping_json(range.trackID, range.start, range.end))
         reportLastErrorIf(report != nil)
         return report

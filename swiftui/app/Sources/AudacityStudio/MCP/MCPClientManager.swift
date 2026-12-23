@@ -20,7 +20,7 @@ final class MCPClientManager {
     var playingAssetId: String? = nil
     var credentialError: String?
     private let vault: MCPServerVault
-    private let refresh: (MCPOAuthState) async -> MCPOAuthState
+    private let refresh: (MCPOAuthState) async throws -> MCPOAuthState
     @ObservationIgnored private var refreshes: [String: Task<MCPOAuthState, Error>] = [:]
     var auditionError: String? = nil
 
@@ -39,7 +39,7 @@ final class MCPClientManager {
     }
 
     init(vault: MCPServerVault? = nil, file: URL? = nil,
-         refresh: @escaping (MCPOAuthState) async -> MCPOAuthState = MCPOAuthEngine.refreshIfNeeded) {
+         refresh: @escaping (MCPOAuthState) async throws -> MCPOAuthState = MCPOAuthEngine.refreshIfNeeded) {
         self.vault = vault ?? MCPServerVault()
         self.serversFileURL = file ?? StudioStore.appSupportDir.appendingPathComponent("mcp-servers.json")
         self.refresh = refresh
@@ -301,7 +301,7 @@ final class MCPClientManager {
 
     func authorizedServer(_ raw: MCPServerConfig) async throws -> MCPServerConfig {
         try Task.checkCancellation()
-        guard let current = servers.first(where: { $0.id == raw.id && $0.url == raw.url && $0.transport == raw.transport })
+        guard let current = servers.first(where: { $0.matchesEndpoint(of: raw) })
         else { throw CancellationError() }
         var server = try vault.hydrated(current)
         if let oauth = server.oauth, oauth.isExpired {
@@ -312,9 +312,9 @@ final class MCPClientManager {
             } else {
                 task = Task {
                     defer { if !Task.isCancelled { refreshes[raw.id] = nil } }
-                    let refreshed = await refresh(oauth)
+                    let refreshed = try await refresh(oauth)
                     try Task.checkCancellation()
-                    guard var updated = servers.first(where: { $0.id == current.id && $0.url == current.url }),
+                    guard var updated = servers.first(where: { $0.matchesEndpoint(of: current) }),
                           updated.oauth == current.oauth else { throw CancellationError() }
                     if refreshed != oauth {
                         updated.oauth = refreshed
@@ -326,7 +326,7 @@ final class MCPClientManager {
             }
             server.oauth = try await task.value
             try Task.checkCancellation()
-            guard servers.contains(where: { $0.id == raw.id && $0.url == raw.url && $0.oauth != nil })
+            guard servers.contains(where: { $0.matchesEndpoint(of: raw) && $0.oauth != nil })
             else { throw CancellationError() }
         }
         return server
@@ -352,7 +352,7 @@ final class MCPClientManager {
         do {
             let hydrated = try await authorizedServer(rawSrv)
             let result = try await Self.performConnectAndList(server: hydrated)
-            guard let index = servers.firstIndex(where: { $0.id == serverId && $0.url == rawSrv.url }),
+            guard let index = servers.firstIndex(where: { $0.matchesEndpoint(of: rawSrv) }),
                   servers[index].oauth?.isSignedIn == rawSrv.oauth?.isSignedIn else {
                 return ConnectOutcome(ok: false, error: "Connection changed while loading tools.")
             }
@@ -367,7 +367,7 @@ final class MCPClientManager {
             saveServers()
             return ConnectOutcome(ok: true, serverInfo: result.serverInfo, tools: result.tools)
         } catch {
-            if let index = servers.firstIndex(where: { $0.id == serverId && $0.url == rawSrv.url && $0.oauth == rawSrv.oauth }) {
+            if let index = servers.firstIndex(where: { $0.matchesEndpoint(of: rawSrv) && $0.oauth == rawSrv.oauth }) {
                 servers[index].lastError = error.localizedDescription
                 saveServers()
             }
@@ -880,7 +880,7 @@ final class MCPClientManager {
         let reply = try await Self.performToolCall(server: authorized, sessionId: sessionIds[server.id],
                                                    toolName: tool.name, arguments: arguments)
         try Task.checkCancellation()
-        guard servers.contains(where: { $0.id == server.id && $0.url == server.url && $0.cachedTools.contains(tool) })
+        guard servers.contains(where: { $0.matchesEndpoint(of: server) && $0.cachedTools.contains(tool) })
         else { throw CancellationError() }
         if let sid = reply.sessionId { sessionIds[server.id] = sid }
         if reply.result["isError"] as? Bool == true {
@@ -896,7 +896,7 @@ final class MCPClientManager {
         let server = try await authorizedServer(current)
         let reply = try await Self.performRPC(server: server, sessionId: sessionIds[serverId], request: request)
         try Task.checkCancellation()
-        guard servers.contains(where: { $0.id == serverId && $0.url == server.url && $0.supportsCompletions == true })
+        guard servers.contains(where: { $0.matchesEndpoint(of: server) && $0.supportsCompletions == true })
         else { throw CancellationError() }
         if let sid = reply.sessionId { sessionIds[serverId] = sid }
         let completion = reply.result["completion"] as? [String: Any]

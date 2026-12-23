@@ -67,7 +67,7 @@ struct RepairSheet: View {
                         error = store.errorMessage
                     }
                 }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                    .disabled(!range.canRepair || store.telemetry.recording)
+                    .disabled(!range.canRepair || store.telemetry.hasRecordingTake)
             }
         }
         .padding(20).frame(width: 470).background(StudioTheme.bgPanel)

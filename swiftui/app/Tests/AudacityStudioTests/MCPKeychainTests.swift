@@ -2,6 +2,48 @@ import XCTest
 @testable import AudacityStudio
 
 final class MCPKeychainTests: XCTestCase {
+    func testProviderExpirationBounds() throws {
+        XCTAssertNil(try MCPOAuthEngine.expirationMilliseconds(nil))
+        XCTAssertNil(try MCPOAuthEngine.expirationMilliseconds(NSNull()))
+        XCTAssertEqual(try MCPOAuthEngine.expirationMilliseconds(3600, now: 23), 3_600_023)
+        XCTAssertEqual(try MCPOAuthEngine.expirationMilliseconds("60", now: 23), 60_023)
+        XCTAssertThrowsError(try MCPOAuthEngine.expirationMilliseconds(Int64.max))
+        XCTAssertThrowsError(try MCPOAuthEngine.expirationMilliseconds(UInt64.max))
+        XCTAssertThrowsError(try MCPOAuthEngine.expirationMilliseconds(1, now: Int64.max - 999))
+        XCTAssertThrowsError(try MCPOAuthEngine.expirationMilliseconds(-1))
+    }
+
+    @MainActor
+    func testLocalCommandChangesClearSavedKeys() async throws {
+        var saved: String?
+        let vault = MCPServerVault(
+            read: { _ in saved.map(MCPKeychainVault.ReadResult.found) ?? .notFound },
+            write: { _, data in saved = data; return true },
+            delete: { _ in saved = nil; return true })
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let client = MCPClientManager(vault: vault, file: file)
+        let original = MCPServerConfig(id: "studio", name: "Studio", transport: .stdio, command: "launcher",
+                                       args: ["audio"], env: ["API_KEY": "sample"], lastConnectedMs: 1)
+        var edit = try XCTUnwrap(client.upsertServer(original))
+        edit.name = "Renamed"
+        let same = try XCTUnwrap(client.upsertServer(edit))
+        XCTAssertEqual(try vault.hydrated(same).env["API_KEY"], "sample")
+        edit.command = "different-launcher"
+        let changed = try XCTUnwrap(client.upsertServer(edit))
+        XCTAssertNil(saved)
+        XCTAssertNil(changed.lastConnectedMs)
+        XCTAssertTrue(try vault.hydrated(changed).env.isEmpty)
+        do {
+            _ = try await client.authorizedServer(same)
+            XCTFail("The old request must not follow the changed command")
+        } catch is CancellationError {}
+        edit = try XCTUnwrap(client.upsertServer(original))
+        edit.args = ["different-program"]
+        XCTAssertTrue(try XCTUnwrap(client.upsertServer(edit)).env.isEmpty)
+        XCTAssertNil(saved)
+    }
+
     @MainActor
     func testEndpointChangesAndConcurrentRefresh() async throws {
         var saved: String?

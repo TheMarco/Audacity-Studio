@@ -1430,7 +1430,7 @@ struct MCPStudioSheetView: View {
                             try store.insertGeneratedTracks(files, title: title, provider: job.serverName, action: job.toolName)
                         } catch { bannerMessage = (true, error.localizedDescription) }
                     }
-                    .disabled(store.telemetry.recording)
+                    .disabled(store.telemetry.hasRecordingTake)
                 }
             }
 
@@ -1899,7 +1899,7 @@ struct MCPStudioSheetView: View {
             editHeaderVal = ""
         }
         editCommand = srv.command
-        editArgsText = srv.args.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
+        editArgsText = Self.argumentText(srv.args)
         editEnvText = srv.env.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: "; ")
         editTimeout = srv.timeoutSeconds
         editingServerId = srv.id
@@ -1926,8 +1926,14 @@ struct MCPStudioSheetView: View {
                             SecureField("New API key", text: $editHeaderVal)
                         }
                     } else {
+                        let arguments = editArgsText == Self.argumentText(existing.args) ? existing.args : Self.parseShellArguments(editArgsText)
                         TextField("Command", text: $editCommand)
                         TextField("Arguments (supports quotes)", text: $editArgsText)
+                        if existing.command != editCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+                            || existing.args != arguments {
+                            Text("Changing the command or arguments clears saved keys and previous environment values. Enter any new values below.")
+                                .foregroundStyle(.secondary)
+                        }
                         TextField("Env Vars (KEY=VAL; KEY2=VAL2)", text: $editEnvText)
                     }
                     Stepper("Timeout: \(editTimeout) s", value: $editTimeout, in: 15...600, step: 15)
@@ -1951,7 +1957,9 @@ struct MCPStudioSheetView: View {
                             }
                         } else {
                             updated.command = editCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-                            updated.args = Self.parseShellArguments(editArgsText)
+                            if editArgsText != Self.argumentText(existing.args) {
+                                updated.args = Self.parseShellArguments(editArgsText)
+                            }
                             updated.env = Self.parseEnvString(editEnvText)
                         }
                         guard let saved = mcp.upsertServer(updated) else { return }
@@ -1968,6 +1976,10 @@ struct MCPStudioSheetView: View {
             .frame(minHeight: 310)
             .background(StudioTheme.bgPanel)
         }
+    }
+
+    private static func argumentText(_ arguments: [String]) -> String {
+        arguments.map { $0.contains(" ") ? "\"\($0)\"" : $0 }.joined(separator: " ")
     }
 
     private static func parseShellArguments(_ raw: String) -> [String] {

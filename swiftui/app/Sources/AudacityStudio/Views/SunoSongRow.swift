@@ -154,7 +154,7 @@ private struct SunoStemControls: View {
                         if session.needsCredit { confirmCredit = true } else { prepare(take, confirmed: false) }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(store.telemetry.recording)
+                    .disabled(store.telemetry.hasRecordingTake)
                     .alert("Use one Suno download credit?", isPresented: $confirmCredit) {
                         Button("Cancel", role: .cancel) {}
                         Button("Unlock and import") { prepare(take, confirmed: true) }
@@ -172,7 +172,8 @@ private struct SunoStemControls: View {
                 } else {
                     hint("Each part starts at 0:00 on its own new track. WAV requires a compatible Suno plan.")
                 }
-                if store.telemetry.recording { hint("Stop recording before importing.") }
+                if store.telemetry.recordingPending { hint("Retry or discard the unsaved take before importing.") }
+                else if store.telemetry.recording { hint("Stop recording before importing.") }
             } else {
                 HStack {
                     if let mode = session.mode {

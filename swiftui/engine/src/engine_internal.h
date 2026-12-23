@@ -336,8 +336,10 @@ struct EngineState {
         std::shared_ptr<WaveClip> clip;
         bool createdTrack;
         bool pendingEdits = false;
+        bool writeFailed = false;
     };
     std::optional<RecordingTake> recordingTake;
+    bool hasPendingRecording() const { return recordingTake && recordingTake->writeFailed; }
     bool prepareRecordingTake(double start, bool newTrack, int channels, int64_t targetId);
     void finishRecordingTake(bool commit);
     std::optional<PlaybackClockTarget> playbackClockTarget;
@@ -376,7 +378,7 @@ struct EngineState {
     void pushUndo(const std::string& description, const std::string& shortDesc);
     void pushMixerUndo(const std::string& control, int64_t trackId);
     void restoreHistory(unsigned int index);
-    void resetRecoveryTimer();
+    void resetRecoveryTimer(bool pending = false);
     void flushPendingRecovery();
     void markDirty();
     void collapseSelectionAt(double t);

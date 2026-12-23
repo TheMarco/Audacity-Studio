@@ -158,7 +158,7 @@ struct AudacityStudioApp: App {
     var body: some Scene {
         WindowGroup("Audacity Studio") {
             StudioRootWorkspaceView(store: store)
-                .navigationTitle(store.snapshot.projectName + (store.snapshot.dirty ? " — Edited" : ""))
+                .navigationTitle(store.snapshot.projectName + (store.snapshot.dirty || store.telemetry.recordingPending ? " — Edited" : ""))
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 740)
                 .background(WorkspaceWindow(appDelegate: appDelegate))
@@ -702,6 +702,25 @@ struct StudioRootWorkspaceView: View {
         VStack(spacing: 0) {
             // Top Adobe Audition Mode + Tools + Workspace Bar
             TopToolbarView(store: store)
+
+            if store.telemetry.recordingPending {
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(StudioTheme.soloYellow)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Recording stopped · Take not saved").font(StudioTheme.titleFont)
+                        Text("Studio couldn’t write the take to disk. Free up space, then retry to keep the audio captured so far.")
+                            .font(StudioTheme.captionFont)
+                    }
+                    Spacer()
+                    Button("Discard Recording…") { store.confirmDiscardRecording() }
+                    Button("Retry") { store.stopTransport() }.buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(StudioTheme.recordRed.opacity(0.28))
+                .accessibilityElement(children: .contain)
+            }
 
             // Error Alert Banner if engine reports an issue
             if let err = store.errorMessage {

@@ -5,6 +5,25 @@ import Demucs
 @testable import AudacityStudio
 
 final class EditorTests: XCTestCase {
+    @MainActor
+    func testRecordingIndicatorAfterWriteFailure() {
+        let store = StudioStore()
+        var state = AUTransportSnapshot()
+        state.recording = true
+        store.updateRecordingState(state)
+        XCTAssertTrue(store.telemetry.recording)
+        state.recording = false
+        state.recording_pending = true
+        store.updateRecordingState(state)
+        XCTAssertFalse(store.telemetry.recording)
+        XCTAssertTrue(store.telemetry.recordingPending)
+        XCTAssertTrue(store.statusMessage.contains("stopped"))
+        state.recording_pending = false
+        store.updateRecordingState(state)
+        XCTAssertFalse(store.telemetry.hasRecordingTake)
+        XCTAssertFalse(store.statusMessage.contains("not saved"))
+    }
+
     func testLinkedBassTreble() {
         var values = ["Bass": 12.0, "Treble": -8, "Gain": 2]
         LinkedBassTreble.adjust(&values, changed: "Link Sliders")
@@ -310,13 +329,15 @@ final class EditorTests: XCTestCase {
         XCTAssertFalse(invalid.0)
         XCTAssertTrue(invalid.1.contains("fftSize"))
         let mix = dir.appendingPathComponent("Mix.wav")
-        let export = ["mode": "full_mix", "path": mix.path]
+        let export: [String: Any] = ["mode": "full_mix", "path": mix.path, "channels": NSNull()]
         let rendered = local.executeTool(name: "audacity_export_audio", args: export)
         XCTAssertTrue(rendered.0, rendered.1)
         let original = try Data(contentsOf: mix)
         XCTAssertFalse(local.executeTool(name: "audacity_export_audio", args: export).0)
         XCTAssertFalse(local.executeTool(name: "audacity_export_audio", args: ["mode": "selection", "path": mix.path]).0)
         XCTAssertEqual(try Data(contentsOf: mix), original)
+        XCTAssertTrue(local.executeTool(name: "audacity_edit_track",
+                                        args: ["operation": "select", "trackId": NSNull(), "value": true]).0)
         let shelves = try XCTUnwrap(store.getEffectParams(pluginId: "builtin:Bass and Treble").params)
         XCTAssertTrue(shelves.contains(where: { $0.key == "Link Sliders" && $0.type == "bool" }))
         for (t, gain) in [(1.125, 1.0), (1.25, 0.25), (1.375, 1.0)] {
@@ -496,11 +517,37 @@ final class EditorTests: XCTestCase {
         store.deleteSelectionOrSelectedClip(ripple: false)
         XCTAssertEqual(rms(whistle, 1.25), originalRMS, accuracy: 0.002)
         store.undo()
+        XCTAssertTrue(au_track_set_selected(backing, true))
+        XCTAssertTrue(store.refreshSnapshot())
+        XCTAssertEqual(store.selectedTrackId, whistle)
         store.setSelection(t0: 1, t1: 2, f0: 2090, f1: 2500)
         XCTAssertTrue(store.editSpectralBand(gainDB: -12), store.errorMessage ?? "")
         XCTAssertLessThan(rms(whistle, 1.25), originalRMS * 0.5)
         XCTAssertGreaterThan(rms(whistle, 1.25), originalRMS * 0.1)
+        store.setSelection(t0: 0, t1: 1, f0: 2090, f1: 2500)
+        store.repeatLastEffect()
+        XCTAssertLessThan(rms(whistle, 0.25), originalRMS * 0.5)
+        XCTAssertEqual(rms(backing, 0.25), originalRMS, accuracy: 0.001)
+        let bandHistory = store.snapshot.historyIndex
+        store.selectOnlyWaveTrack(backing)
+        store.repeatLastEffect()
+        XCTAssertEqual(store.snapshot.historyIndex, bandHistory)
+        XCTAssertEqual(rms(backing, 0.25), originalRMS, accuracy: 0.001)
+        store.selectOnlyWaveTrack(whistle)
+        XCTAssertTrue(au_track_set_selected(backing, true))
         store.undo()
+        store.undo()
+        XCTAssertTrue(au_track_set_selected(backing, true))
+        XCTAssertTrue(store.refreshSnapshot())
+        store.setSelection(t0: 1, t1: 2, f0: 2090, f1: 2500)
+        XCTAssertTrue(store.editSpectralBand())
+        store.setSelection(t0: 0, t1: 1, f0: 2090, f1: 2500)
+        store.repeatLastEffect()
+        XCTAssertLessThan(rms(whistle, 0.25), 0.02)
+        XCTAssertEqual(rms(backing, 0.25), originalRMS, accuracy: 0.001)
+        store.undo()
+        store.undo()
+        store.selectOnlyWaveTrack(whistle)
         store.setSelection(t0: 1, t1: 2)
         store.deleteSelectionOrSelectedClip(ripple: true)
         XCTAssertEqual(store.trackEndTime(try XCTUnwrap(store.selectedTrack)), 2, accuracy: 0.0001)
@@ -660,6 +707,12 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(peak(other, 0.2, 0.55), otherPeak, accuracy: 1e-6)
         XCTAssertEqual(peak(track.id, 0.7, 0.8), 0.94, accuracy: 1e-5)
         XCTAssertEqual(store.scanRestorationRange()?.count, 0)
+        store.setSelection(t0: 0.6, t1: 0.95)
+        let reference = peak(other, 0.6, 0.95)
+        store.repeatLastEffect()
+        XCTAssertEqual(store.snapshot.historyIndex, history + 2)
+        XCTAssertEqual(peak(other, 0.6, 0.95), reference, accuracy: 1e-6)
+        store.undo()
         store.undo()
         XCTAssertEqual(peak(track.id, 0.26, 0.49), 1, accuracy: 1e-6)
 
