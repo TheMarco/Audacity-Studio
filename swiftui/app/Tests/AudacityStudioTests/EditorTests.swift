@@ -1,9 +1,26 @@
 import XCTest
+import AppKit
 import CAudacityEngine
 import Demucs
 @testable import AudacityStudio
 
 final class EditorTests: XCTestCase {
+    func testLinkedBassTreble() {
+        var values = ["Bass": 12.0, "Treble": -8, "Gain": 2]
+        LinkedBassTreble.adjust(&values, changed: "Link Sliders")
+        XCTAssertEqual(values["Gain"], -4)
+        values["Treble"] = 8
+        LinkedBassTreble.adjust(&values, changed: "Treble")
+        XCTAssertEqual(values["Gain"], -10)
+        values["Gain"] = -29
+        LinkedBassTreble.adjust(&values, changed: "Gain")
+        XCTAssertEqual(values["Bass"], 30)
+        XCTAssertEqual(values["Treble"], 28)
+        values["Gain"] = 22
+        LinkedBassTreble.adjust(&values, changed: "Gain")
+        XCTAssertEqual(values, ["Gain": 15, "Bass": -30, "Treble": -30])
+    }
+
     @MainActor
     func testWorkspaceRoundTripAndFocus() throws {
         let suite = "StudioWorkspaceTests.\(UUID().uuidString)"
@@ -256,6 +273,22 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(store.effects.first { $0.id == "builtin:Tone" }?.effectType, 1)
         XCTAssertEqual(store.effects.first { $0.id == "builtin:Amplify" }?.effectType, 2)
         XCTAssertEqual(store.effects.first { $0.id == "nyquist:rms" }?.effectType, 3)
+        if ProcessInfo.processInfo.environment["STUDIO_TEST_NATIVE_AU"] == "1" {
+            _ = NSApplication.shared
+            let unit = try XCTUnwrap(store.effects.first {
+                $0.family == "AudioUnit" && $0.name.contains("AUDelay") && $0.realtime
+            })
+            XCTAssertTrue(au_project_new(48000))
+            XCTAssertEqual(au_rtfx_add(-1, unit.id), 0)
+            XCTAssertGreaterThanOrEqual(au_track_add_wave("Redo", 1, 48000), 0)
+            XCTAssertTrue(au_history_undo())
+            var w: Int32 = 0, h: Int32 = 0
+            let view = try XCTUnwrap(au_plugin_ui_create_realtime_view(-1, 0, &w, &h))
+            XCTAssertTrue(au_plugin_ui_commit_realtime_view(view, -1, 0))
+            au_plugin_ui_destroy_view(view)
+            XCTAssertTrue(au_history_redo())
+            XCTAssertTrue(au_project_new(48000))
+        }
         let lowPass = store.getEffectParams(pluginId: "nyquist:lowpass")
         XCTAssertEqual(lowPass.params?.first?.numericText, true)
         XCTAssertEqual(lowPass.params?.last?.options?.count, 5)
@@ -270,13 +303,30 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(generated.start, 1.125, accuracy: 1e-6)
         XCTAssertEqual(generated.duration, 0.25, accuracy: 1e-6)
         let audio = try XCTUnwrap(store.snapshot.tracks.first?.id)
+        let local = store.localMCPServer
+        local.autoStartOnLaunch = false
+        local.attach(store: store)
+        let invalid = local.executeTool(name: "audacity_analyze_spectrum", args: ["fftSize": Int64.max])
+        XCTAssertFalse(invalid.0)
+        XCTAssertTrue(invalid.1.contains("fftSize"))
+        let mix = dir.appendingPathComponent("Mix.wav")
+        let export = ["mode": "full_mix", "path": mix.path]
+        let rendered = local.executeTool(name: "audacity_export_audio", args: export)
+        XCTAssertTrue(rendered.0, rendered.1)
+        let original = try Data(contentsOf: mix)
+        XCTAssertFalse(local.executeTool(name: "audacity_export_audio", args: export).0)
+        XCTAssertFalse(local.executeTool(name: "audacity_export_audio", args: ["mode": "selection", "path": mix.path]).0)
+        XCTAssertEqual(try Data(contentsOf: mix), original)
+        let shelves = try XCTUnwrap(store.getEffectParams(pluginId: "builtin:Bass and Treble").params)
+        XCTAssertTrue(shelves.contains(where: { $0.key == "Link Sliders" && $0.type == "bool" }))
         for (t, gain) in [(1.125, 1.0), (1.25, 0.25), (1.375, 1.0)] {
             store.setEnvelopePoint(trackId: audio, clipId: generated.id, time: t, gain: gain)
         }
         let automated = try XCTUnwrap(store.snapshot.tracks.first?.clips?.first)
         let drag = automated.envelopeDragTime(automated.envelope[1], to: 1.375, rate: 48000)
-        store.moveEnvelopePoint(trackId: audio, clipId: generated.id, index: 1, time: 1.375, gain: 0.5)
+        store.moveEnvelopePoint(trackId: audio, clipId: generated.id, index: 1, time: 1.375, gain: 3.98)
         let moved = try XCTUnwrap(store.snapshot.tracks.first?.clips?.first)
+        XCTAssertEqual(moved.envelope[1].val, 3.98, accuracy: 0.001)
         XCTAssertEqual(moved.envelope.count, 3)
         XCTAssertEqual(moved.envelope[1].t, drag, accuracy: 1e-9)
         XCTAssertEqual(moved.envelope.last?.val, 1)
@@ -474,6 +524,10 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(store.applyWaveformGain(-6.0206))
         XCTAssertEqual(peakAt(0.2), 0.5, accuracy: 0.001)
         XCTAssertEqual(peakAt(0.7), 0.25, accuracy: 0.001)
+        store.repeatLastEffect()
+        XCTAssertEqual(peakAt(0.2), 0.5, accuracy: 0.001)
+        XCTAssertEqual(peakAt(0.7), 0.125, accuracy: 0.001)
+        store.undo()
         store.undo()
         store.setSelection(t0: 0.2, t1: 0.3)
         XCTAssertTrue(store.applyWaveformGain(-6.0206))
@@ -520,7 +574,13 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(store.selectedClipId, moving)
         XCTAssertEqual(store.snapshot.selection.t1, 0.9)
         store.deselectAll()
+        let spectrumBefore = store.fetchSpectrogramSlice(trackId: source, clip: nil,
+            t0: 0.5, t1: 1, width: 128, height: 64)
         store.moveClip(trackId: source, clipId: moving, newStart: 1, destTrackId: destination)
+        let spectrumAfter = store.fetchSpectrogramSlice(trackId: source, clip: nil,
+            t0: 0.5, t1: 1, width: 128, height: 64)
+        XCTAssertNotEqual(spectrumAfter.revision, spectrumBefore.revision)
+        XCTAssertNotEqual(spectrumAfter.pixels, spectrumBefore.pixels)
         XCTAssertEqual(store.selectedTrackId, destination)
         XCTAssertEqual(store.selectedClipId, moving)
         store.undo()

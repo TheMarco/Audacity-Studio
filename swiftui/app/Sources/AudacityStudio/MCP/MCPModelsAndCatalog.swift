@@ -31,7 +31,7 @@ struct MCPOAuthState: Codable, Equatable {
 
     var isExpired: Bool {
         guard let exp = expiresAtMs else { return false }
-        return Int64(Date().timeIntervalSince1970 * 1000.0) >= exp - 30_000
+        return Int64(Date().timeIntervalSince1970 * 1000.0) + 30_000 >= exp
     }
 }
 
@@ -75,6 +75,21 @@ struct MCPServerConfig: Codable, Identifiable, Equatable {
     var lastConnectedMs: Int64? = nil
     var lastServerInfo: String? = nil
     var lastError: String? = nil
+
+    func sharesOrigin(with other: MCPServerConfig) -> Bool {
+        guard transport == other.transport else { return false }
+        return transport != .http || sharesHTTPOrigin(with: other.url)
+    }
+
+    func sharesHTTPOrigin(with address: String) -> Bool {
+        if url == address { return true }
+        guard let lhs = URL(string: url), let rhs = URL(string: address),
+              let scheme = lhs.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              scheme == rhs.scheme?.lowercased(), let host = lhs.host?.lowercased(),
+              !host.isEmpty, host == rhs.host?.lowercased() else { return false }
+        let port = scheme == "https" ? 443 : 80
+        return (lhs.port ?? port) == (rhs.port ?? port)
+    }
 
     static func sanitizedId(from raw: String) -> String {
         let cleaned = raw.lowercased().map { ch -> Character in

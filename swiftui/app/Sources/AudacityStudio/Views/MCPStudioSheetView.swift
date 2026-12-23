@@ -1893,7 +1893,7 @@ struct MCPStudioSheetView: View {
         editUrl = srv.url
         if let firstAuth = srv.headers.first(where: { MCPAudioIntelligence.isSensitiveKey($0.key) }) ?? srv.headers.first {
             editHeaderKey = firstAuth.key
-            editHeaderVal = firstAuth.value == kMCPKeychainSentinel ? "" : firstAuth.value
+            editHeaderVal = ""
         } else {
             editHeaderKey = "Authorization"
             editHeaderVal = ""
@@ -1918,7 +1918,13 @@ struct MCPStudioSheetView: View {
                     if existing.transport == .http {
                         TextField("Endpoint URL", text: $editUrl)
                         TextField("Auth Header Name", text: $editHeaderKey)
-                        SecureField("Auth Header Value / API Key (leave empty to keep existing)", text: $editHeaderVal)
+                        if existing.sharesHTTPOrigin(with: editUrl.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                            SecureField("Auth Header Value / API Key (leave empty to keep existing)", text: $editHeaderVal)
+                        } else {
+                            Text("Changing the host, protocol or port clears the saved sign-in. Enter a new key or sign in again after reconnecting.")
+                                .foregroundStyle(.secondary)
+                            SecureField("New API key", text: $editHeaderVal)
+                        }
                     } else {
                         TextField("Command", text: $editCommand)
                         TextField("Arguments (supports quotes)", text: $editArgsText)

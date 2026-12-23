@@ -3,6 +3,75 @@ import XCTest
 
 final class MCPKeychainTests: XCTestCase {
     @MainActor
+    func testEndpointChangesAndConcurrentRefresh() async throws {
+        var saved: String?
+        let vault = MCPServerVault(
+            read: { _ in saved.map(MCPKeychainVault.ReadResult.found) ?? .notFound },
+            write: { _, data in saved = data; return true },
+            delete: { _ in saved = nil; return true })
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var calls = 0
+        let client = MCPClientManager(vault: vault, file: file) { _ in
+            calls += 1
+            await Task.yield()
+            return MCPOAuthState(accessToken: "new", refreshToken: "rotated")
+        }
+        let expired = MCPOAuthState(accessToken: "old", refreshToken: "original", expiresAtMs: 0)
+        let config = MCPServerConfig(id: "local", name: "Audio", url: "https://tools.example/mcp",
+                                     headers: ["Authorization": "example"], oauth: expired, lastConnectedMs: 1)
+        let raw = try XCTUnwrap(client.upsertServer(config))
+        async let a = client.authorizedServer(raw)
+        async let b = client.authorizedServer(raw)
+        let (first, second) = try await (a, b)
+        XCTAssertEqual(first.oauth?.accessToken, "new")
+        XCTAssertEqual(first.oauth, second.oauth)
+        XCTAssertEqual(calls, 1)
+        vault.clear()
+        var edit = try XCTUnwrap(client.servers.first)
+        XCTAssertEqual(try vault.hydrated(edit).oauth?.refreshToken, "rotated")
+        edit.url = "https://TOOLS.example:443/new-path"
+        XCTAssertTrue(try XCTUnwrap(client.upsertServer(edit)).oauth?.isSignedIn == true)
+        for url in ["http://tools.example/mcp", "https://tools.example:9000/mcp", "https://other.example/mcp"] {
+            var other = edit
+            other.url = url
+            XCTAssertFalse(other.sharesOrigin(with: edit))
+        }
+        edit.url = "https://other.example/mcp"
+        let changed = try XCTUnwrap(client.upsertServer(edit))
+        XCTAssertTrue(changed.headers.isEmpty)
+        XCTAssertNil(changed.oauth)
+        XCTAssertNil(changed.lastConnectedMs)
+        XCTAssertNil(saved)
+    }
+
+    @MainActor
+    func testLocalProviderClosesInputDuringHandshake() async {
+        let command = #"read line; exec 0<&-; echo '{"id":1,"result":{"capabilities":{"tools":{}}}}'"#
+        let server = MCPServerConfig(id: "test", name: "Early exit", transport: .stdio,
+                                     command: "/bin/sh", args: ["-c", command])
+        do {
+            _ = try await MCPClientManager.performConnectAndList(server: server)
+            XCTFail("The server exited before returning its tools")
+        } catch {
+            XCTAssertFalse(error.localizedDescription.contains("prepare the local provider"))
+        }
+    }
+
+    @MainActor
+    func testLocalRequestHandling() async {
+        let client = LocalMCPServerManager()
+        client.requireBearerAuth = false
+        let reply = await client.handleHTTPRequest(method: "POST", path: "/mcp",
+                                                   headers: ["origin": "https://example.org"], body: Data())
+        XCTAssertEqual(reply.0, "403 Forbidden")
+        let body = LocalMCPServerManager.decodeChunkedBody(Data("3\r\nabc\r\n0\r\n\r\n".utf8))
+        XCTAssertTrue(body.complete)
+        XCTAssertEqual(body.decoded, Data("abc".utf8))
+        XCTAssertTrue(LocalMCPServerManager.decodeChunkedBody(Data("4000001\r\n".utf8)).malformed)
+    }
+
+    @MainActor
     func testOneReadPerSessionAndNoWritesOnMetadataEdits() async throws {
         var saved: [String: String] = [:]
         var reads = 0, writes = 0

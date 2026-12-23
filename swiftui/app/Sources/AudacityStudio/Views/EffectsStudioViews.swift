@@ -78,6 +78,28 @@ struct NativePluginCocoaHostView: NSViewRepresentable {
 //  Factory & User Presets, Dynamic Controls for ALL 93+ Effects/Generators)
 // ============================================================================
 
+// Audacity #12225. Linked controls keep gain + weighted bass + weighted treble at zero.
+enum LinkedBassTreble {
+    static func adjust(_ values: inout [String: Double], changed: String) {
+        func weight(_ db: Double) -> Double { db > 0 ? db / 2 : db / 4 }
+        func tone(_ value: Double) -> Double { value > 0 ? value * 2 : value * 4 }
+        let bass = weight(values["Bass"] ?? 0)
+        let treble = weight(values["Treble"] ?? 0)
+        guard changed == "Gain" else {
+            values["Gain"] = -(bass + treble)
+            return
+        }
+        let gain = min(15, max(-30, values["Gain"] ?? 0))
+        // Split the change evenly. If one shelf saturates, the other
+        // compensates for the remainder within its own ±30 dB range.
+        let proposed = (bass - treble - gain) / 2
+        let newBass = min(min(15, -gain + 7.5), max(max(-7.5, -gain - 15), proposed))
+        values["Bass"] = tone(newBass)
+        values["Treble"] = tone(-gain - newBass)
+        values["Gain"] = gain
+    }
+}
+
 struct EffectStudioSheetView: View {
     @Bindable var store: StudioStore
     let sheet: ActiveEffectSheet
@@ -524,6 +546,9 @@ struct EffectStudioSheetView: View {
                     get: { boolValues[p.key] ?? p.value?.boolValue ?? false },
                     set: {
                         boolValues[p.key] = $0
+                        if isBassTrebleEQ, p.key == "Link Sliders", $0 {
+                            LinkedBassTreble.adjust(&doubleValues, changed: p.key)
+                        }
                         if isRealtime {
                             pushParamsToEngine()
                             if let tid = sheet.trackId, let si = sheet.slotIndex {
@@ -639,7 +664,13 @@ struct EffectStudioSheetView: View {
                 let hi = max(lo + 0.01, min(1_000_000, p.max ?? 48))
                 let val = Binding<Double>(
                     get: { doubleValues[p.key] ?? p.value?.doubleValue ?? 0 },
-                    set: { doubleValues[p.key] = $0; if isRealtime { pushParamsToEngine() } }
+                    set: {
+                        doubleValues[p.key] = $0
+                        if isBassTrebleEQ, boolValues["Link Sliders"] == true {
+                            LinkedBassTreble.adjust(&doubleValues, changed: p.key)
+                        }
+                        if isRealtime { pushParamsToEngine() }
+                    }
                 )
                 LightroomSlider(
                     title: p.displayName,

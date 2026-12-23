@@ -153,6 +153,7 @@ final class StudioStore {
     var selectedRackSlotIndex: Int? = nil
     var rackParamsGeneration: Int = 0
     var lastAppliedEffectId: String? = nil
+    private var lastWaveformGainDB: Double?
 
     // Media Pool
     var mediaPool: [MediaPoolItem] = []
@@ -1406,7 +1407,11 @@ final class StudioStore {
     }
 
     func stopTransport() {
-        _ = au_transport_stop()
+        guard au_transport_stop() else {
+            reportLastErrorIf(false)
+            errorMessage = (errorMessage ?? "Could not finish recording.") + " Free up disk space and press Stop again before closing this project."
+            return
+        }
         statusMessage = "Stopped"
         refreshSnapshot()
     }
@@ -1736,7 +1741,7 @@ final class StudioStore {
     func moveClip(trackId: Int64, clipId: Int64, newStart: Double, destTrackId: Int64? = nil) {
         let ok = au_clip_move(trackId, clipId, max(0, newStart), destTrackId ?? trackId)
         reportLastErrorIf(ok)
-        refreshSnapshot()
+        refreshSnapshot(invalidateWaveforms: ok)
     }
 
     func trimClipLeft(trackId: Int64, clipId: Int64, newStart: Double) {
@@ -1854,9 +1859,11 @@ final class StudioStore {
         }
         if snapshot.selection.hasSpectralRange { return editSpectralBand(gainDB: gainDB) }
         let ratio = pow(10.0, gainDB / 20.0)
-        return applyEffectTargeted(pluginId: "builtin:Amplify", trackId: track.id,
+        let applied = applyEffectTargeted(pluginId: "builtin:Amplify", trackId: track.id,
                                    t0: range.lowerBound, t1: range.upperBound,
                                    paramsJson: #"{"Ratio":\#(ratio),"AllowClipping":true}"#)
+        if applied { lastWaveformGainDB = gainDB }
+        return applied
     }
 
     /// A spectral edit must never fall back to processing all tracks or the
@@ -2067,6 +2074,7 @@ final class StudioStore {
         }
         if ok {
             lastAppliedEffectId = pluginId
+            lastWaveformGainDB = nil
             let ename = effects.first(where: { $0.id == pluginId })?.name ?? pluginId
             statusMessage = "Applied \(ename)"
             if let msgPtr = au_effect_last_message() {
@@ -2084,6 +2092,10 @@ final class StudioStore {
 
     func repeatLastEffect() {
         guard let last = lastAppliedEffectId else { return }
+        if let db = lastWaveformGainDB {
+            _ = applyWaveformGain(db)
+            return
+        }
         _ = applyEffect(pluginId: last)
     }
 

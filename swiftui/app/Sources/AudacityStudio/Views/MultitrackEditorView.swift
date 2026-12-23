@@ -1961,7 +1961,7 @@ private struct MultitrackClipView: View {
                     store.razorSplitAll(at: clickTime)
                 } else if store.activeTool == .envelope {
                     let normY = 1.0 - max(0, min(1, Double(loc.y / max(1, wfTotalH))))
-                    store.setEnvelopePoint(trackId: track.id, clipId: clip.id, time: rawClickTime, gain: normY * 2.0)
+                    store.setEnvelopePoint(trackId: track.id, clipId: clip.id, time: rawClickTime, gain: normY * EnvelopeOverlayView.gainLimit)
                 } else {
                     if NSEvent.modifierFlags.contains(.shift) {
                         let sel = store.snapshot.selection
@@ -2076,7 +2076,8 @@ private struct EnvelopeOverlayView: View {
     @State private var draggingIndex: Int? = nil
     @State private var dragPreviewPos: CGPoint? = nil
 
-    private let maxGain: Double = 2.0
+    static let gainLimit = 4.0
+    private var maxGain: Double { Self.gainLimit }
 
     private func pointPos(_ pt: EnvelopePointModel) -> CGPoint {
         if draggingIndex == pt.index, let preview = dragPreviewPos {

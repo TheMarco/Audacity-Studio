@@ -429,7 +429,10 @@ struct AudacityStudioApp: App {
                     }
                 }
                 .keyboardShortcut("x", modifiers: .command)
-                Button("Split Cut Selection") { store.cutSelection(splitCut: true) }
+                Button("Split Cut Selection") {
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
+                    store.cutSelection(splitCut: true)
+                }
                     .keyboardShortcut("x", modifiers: [.command, .option])
                 Button("Copy") {
                     if isEditingText() {
@@ -457,13 +460,13 @@ struct AudacityStudioApp: App {
                 }
                 .keyboardShortcut("a", modifiers: .command)
                 Button("Deselect") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.deselectAll()
                 }
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .disabled(store.hasOpenSheet)
                 Button("Find Zero Crossings") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.findZeroCrossings()
                 }
                 .disabled(store.hasOpenSheet)
@@ -475,25 +478,25 @@ struct AudacityStudioApp: App {
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(store.hasOpenSheet)
                 Button("Split Delete") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.deleteSelectionOrSelectedClip(ripple: false)
                 }
                 .disabled(store.hasOpenSheet || store.snapshot.selection.hasSpectralRange)
                 Button("Silence Audio") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.silenceSelection()
                 }
                 .keyboardShortcut("l", modifiers: .command)
                 .disabled(store.hasOpenSheet)
                 Button("Trim to Selection") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.trimToSelection()
                 }
                 .keyboardShortcut("t", modifiers: .command)
                 .disabled(store.hasOpenSheet)
                 Divider()
                 Button("Split Clip at Playhead (Razor)") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     if let tid = store.selectedTrackId {
                         store.razorSplit(trackId: tid, at: store.telemetry.playhead)
                     }
@@ -501,19 +504,19 @@ struct AudacityStudioApp: App {
                 .keyboardShortcut("k", modifiers: .command)
                 .disabled(store.hasOpenSheet)
                 Button("Split All Tracks at Playhead") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.razorSplitAll(at: store.telemetry.playhead)
                 }
                 .keyboardShortcut("k", modifiers: [.command, .shift])
                 .disabled(store.hasOpenSheet)
                 Button("Join Clips") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     if let tid = store.selectedTrackId { store.joinClips(trackId: tid) }
                 }
                 .keyboardShortcut("j", modifiers: .command)
                 .disabled(store.hasOpenSheet)
                 Button("Equal-Power Crossfade Clips") {
-                    guard !isModalOrSheetActive(store) else { return }
+                    guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.crossfadeSelection(equalPower: true)
                 }
                 .disabled(store.hasOpenSheet)
@@ -565,7 +568,10 @@ struct AudacityStudioApp: App {
             CommandMenu("Effects") {
                 if let lastId = store.lastAppliedEffectId {
                     let name = store.effects.first(where: { $0.id == lastId })?.name ?? lastId
-                    Button("Repeat \(name)") { store.repeatLastEffect() }
+                    Button("Repeat \(name)") {
+                        guard !isModalOrSheetActive(store) && !isEditingText() else { return }
+                        store.repeatLastEffect()
+                    }
                         .keyboardShortcut("r", modifiers: .command)
                     Divider()
                 }

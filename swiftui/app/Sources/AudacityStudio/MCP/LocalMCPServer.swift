@@ -270,7 +270,9 @@ final class LocalMCPServerManager {
         receiveHTTP(conn: conn, state: state)
     }
 
-    nonisolated private static func decodeChunkedBody(_ raw: Data) -> (complete: Bool, decoded: Data, malformed: Bool) {
+    nonisolated private static let requestLimit = 64 * 1024 * 1024
+
+    nonisolated static func decodeChunkedBody(_ raw: Data) -> (complete: Bool, decoded: Data, malformed: Bool) {
         var out = Data()
         var cursor = raw.startIndex
         let crlf = Data([0x0D, 0x0A])
@@ -294,15 +296,15 @@ final class LocalMCPServerManager {
                 }
                 return (false, out, false)
             }
-            let neededEnd = cursor + chunkSize + 2
-            guard neededEnd <= raw.endIndex else {
+            guard chunkSize <= requestLimit - out.count else { return (false, Data(), true) }
+            guard raw.endIndex - cursor >= chunkSize + 2 else {
                 return (false, out, false)
             }
             out.append(raw[cursor..<(cursor + chunkSize)])
             guard raw[cursor + chunkSize] == 0x0D && raw[cursor + chunkSize + 1] == 0x0A else {
                 return (false, Data(), true)
             }
-            cursor = neededEnd
+            cursor += chunkSize + 2
         }
     }
 
@@ -310,7 +312,7 @@ final class LocalMCPServerManager {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 262_144) { [weak self] data, _, isComplete, error in
             guard let self, !state.finished else { conn.cancel(); return }
             if let data, !data.isEmpty { state.buffer.append(data) }
-            if state.buffer.count > 64 * 1024 * 1024 {
+            if state.buffer.count > Self.requestLimit {
                 state.finished = true
                 self.sendHTTP(conn: conn, status: "413 Payload Too Large", body: Data("{\"error\":\"Payload too large\"}".utf8))
                 return
@@ -359,7 +361,7 @@ final class LocalMCPServerManager {
                 } else {
                     var contentLen = 0
                     if let clStr = headers["content-length"] {
-                        guard let parsed = Int(clStr), parsed >= 0 else {
+                        guard let parsed = Int(clStr), (0...Self.requestLimit).contains(parsed) else {
                             state.finished = true
                             self.sendHTTP(conn: conn, status: "400 Bad Request", body: Data("{\"error\":\"Invalid Content-Length\"}".utf8))
                             return
@@ -419,10 +421,13 @@ final class LocalMCPServerManager {
         return diff == 0
     }
 
-    private func handleHTTPRequest(method: String, path: String, headers: [String: String], body: Data) async -> (String, Data, [String: String]) {
+    func handleHTTPRequest(method: String, path: String, headers: [String: String], body: Data) async -> (String, Data, [String: String]) {
+        if let origin = headers["origin"], origin != "http://127.0.0.1:\(port)" {
+            return ("403 Forbidden", Data(), [:])
+        }
         if method == "OPTIONS" {
             return ("204 No Content", Data(), [
-                "Access-Control-Allow-Origin": "*",
+                "Access-Control-Allow-Origin": "http://127.0.0.1:\(port)",
                 "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
                 "Access-Control-Allow-Headers": "Content-Type, Authorization, Accept, MCP-Protocol-Version, Mcp-Session-Id"
             ])
@@ -592,9 +597,22 @@ final class LocalMCPServerManager {
 
     // MARK: - 22 Live Audio Studio Tools (Executed Synchronously on @MainActor!)
 
-    private func executeTool(name: String, args: [String: Any]) -> (Bool, String) {
+    func executeTool(name: String, args: [String: Any]) -> (Bool, String) {
         guard let store else { return (false, "Audacity Studio session is not ready.") }
 
+        // Validate before narrowing bridge arguments or dispatching any edit.
+        for key in ["fftSize", "startThreshold", "stopThreshold", "channels", "cents", "curve",
+                    "slotIndex", "fromIndex", "toIndex", "stateIndex", "steps"] where args[key] != nil {
+            if key == "steps" && name == "audacity_batch_execute" { continue }
+            guard let value = args[key] as? NSNumber, Int32(exactly: value) != nil else {
+                return (false, "Expected a 32-bit integer for \(key).")
+            }
+        }
+        for key in ["trackId", "targetTrackId", "clipId", "destTrackId", "labelTrackId", "labelId"] where args[key] != nil {
+            guard let value = args[key] as? NSNumber, Int64(exactly: value) != nil else {
+                return (false, "Expected a 64-bit integer for \(key).")
+            }
+        }
         func dbl(_ k: String, _ def: Double = 0.0) -> Double { (args[k] as? NSNumber)?.doubleValue ?? def }
         func i64(_ k: String, _ def: Int64 = -1) -> Int64 { (args[k] as? NSNumber)?.int64Value ?? def }
         func intVal(_ k: String, _ def: Int = 0) -> Int { (args[k] as? NSNumber)?.intValue ?? def }
@@ -1053,11 +1071,27 @@ final class LocalMCPServerManager {
                 ok = path.withCString { p in format.withCString { f in au_export_multiple_by_tracks(p, f, sr, nil) } }
             case "by_labels":
                 ok = path.withCString { p in format.withCString { f in au_export_multiple_by_labels_ex(p, f, sr, Int32(ch), nil) } }
-            case "selection":
+            case "selection", "full_mix":
+                let output = URL(fileURLWithPath: path)
+                let files = FileManager.default
+                guard !files.fileExists(atPath: output.path) else {
+                    return (false, "Export destination already exists. Choose a new filename.")
+                }
+                // Render alongside the destination and publish without replacing a file
+                // that another job may have created while the render was in progress.
+                let staging = output.deletingLastPathComponent().appendingPathComponent(".studio-\(UUID().uuidString)")
+                do { try files.createDirectory(at: staging, withIntermediateDirectories: false) }
+                catch { return (false, error.localizedDescription) }
+                defer { try? files.removeItem(at: staging) }
+                let rendered = staging.appendingPathComponent(output.lastPathComponent)
                 let t0 = dbl("t0", store.snapshot.selection.t0), t1 = dbl("t1", store.snapshot.selection.t1)
-                ok = path.withCString { p in format.withCString { f in au_export_audio_ex(p, f, sr, Int32(ch), true, boolVal("selectedTracksOnly", false), t0, t1, nil) } }
+                ok = rendered.path.withCString { p in format.withCString { f in au_export_audio_ex(p, f, sr, Int32(ch), mode == "selection", boolVal("selectedTracksOnly", false), t0, t1, nil) } }
+                if ok {
+                    do { try files.moveItem(at: rendered, to: output) }
+                    catch { return (false, error.localizedDescription) }
+                }
             default:
-                ok = path.withCString { p in format.withCString { f in au_export_audio_ex(p, f, sr, Int32(ch), false, boolVal("selectedTracksOnly", false), 0, 0, nil) } }
+                return (false, "Unknown export mode.")
             }
             if ok {
                 store.recordProvenance(actor: "external-agent", serverOrAgent: "Local MCP", action: "export.\(mode)", detail: "\(format) -> \(path)")

@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import CryptoKit
+import Darwin
 
 // ============================================================================
 // Universal Audio MCP Client Manager
@@ -18,7 +19,9 @@ final class MCPClientManager {
     var oauthInProgressServerId: String? = nil
     var playingAssetId: String? = nil
     var credentialError: String?
-    @ObservationIgnored private let vault = MCPServerVault()
+    private let vault: MCPServerVault
+    private let refresh: (MCPOAuthState) async -> MCPOAuthState
+    @ObservationIgnored private var refreshes: [String: Task<MCPOAuthState, Error>] = [:]
     var auditionError: String? = nil
 
     let sunoPlayer = SunoPlayer()
@@ -27,9 +30,7 @@ final class MCPClientManager {
     @ObservationIgnored private var runningTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var sessionIds: [String: String] = [:]
 
-    private static var serversFileURL: URL {
-        StudioStore.appSupportDir.appendingPathComponent("mcp-servers.json")
-    }
+    private let serversFileURL: URL
 
     private static var outputCacheDir: URL {
         let dir = StudioStore.appSupportDir.appendingPathComponent("mcp-audio-outputs", isDirectory: true)
@@ -37,7 +38,11 @@ final class MCPClientManager {
         return dir
     }
 
-    init() {
+    init(vault: MCPServerVault? = nil, file: URL? = nil,
+         refresh: @escaping (MCPOAuthState) async -> MCPOAuthState = MCPOAuthEngine.refreshIfNeeded) {
+        self.vault = vault ?? MCPServerVault()
+        self.serversFileURL = file ?? StudioStore.appSupportDir.appendingPathComponent("mcp-servers.json")
+        self.refresh = refresh
         loadServers()
     }
 
@@ -45,7 +50,7 @@ final class MCPClientManager {
 
     func loadServers() {
         vault.clear()
-        guard let data = try? Data(contentsOf: Self.serversFileURL),
+        guard let data = try? Data(contentsOf: serversFileURL),
               let loaded = try? JSONDecoder().decode([MCPServerConfig].self, from: data) else {
             servers = []
             return
@@ -57,7 +62,7 @@ final class MCPClientManager {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(servers) {
-            try? data.write(to: Self.serversFileURL, options: .atomic)
+            try? data.write(to: serversFileURL, options: .atomic)
         }
     }
 
@@ -66,6 +71,8 @@ final class MCPClientManager {
             task.cancel()
         }
         runningTasks.removeAll()
+        for task in refreshes.values { task.cancel() }
+        refreshes.removeAll()
         vault.clear()
         stopAudition()
         for session in stemSessions.values { session.cancel() }
@@ -81,13 +88,29 @@ final class MCPClientManager {
         clean.command = clean.command.trimmingCharacters(in: .whitespacesAndNewlines)
         clean.timeoutSeconds = max(15, min(600, clean.timeoutSeconds))
 
+        let previous = servers.first { $0.id == clean.id }
+        let changedOrigin = previous.map { !clean.sharesOrigin(with: $0) } ?? false
+        if changedOrigin, let previous {
+            // Keep only newly entered values, never inherited Keychain references.
+            clean.headers = clean.headers.filter { $0.value != kMCPKeychainSentinel && previous.headers[$0.key] != $0.value }
+            clean.env = clean.env.filter { $0.value != kMCPKeychainSentinel && previous.env[$0.key] != $0.value }
+            clean.oauth = nil
+            clean.cachedTools = []
+            clean.cachedContent = nil
+            clean.protocolVersion = nil
+            clean.supportsCompletions = nil
+            clean.lastConnectedMs = nil
+            clean.lastServerInfo = nil
+            clean.lastError = nil
+        }
         let redacted: MCPServerConfig
         do {
-            redacted = try vault.redacted(clean, replacing: servers.first { $0.id == clean.id })
+            redacted = try vault.redacted(clean, replacing: previous)
         } catch {
             credentialError = error.localizedDescription
             return nil
         }
+        if changedOrigin { endSession(clean.id) }
         if let idx = servers.firstIndex(where: { $0.id == redacted.id }) {
             servers[idx] = redacted
         } else {
@@ -225,7 +248,7 @@ final class MCPClientManager {
 
         do {
             let oauth = try await MCPOAuthEngine.performBrowserSignIn(serverName: srv.name, mcpUrlString: srv.url)
-            guard let current = servers.first(where: { $0.id == serverId }) else {
+            guard let current = servers.first(where: { $0.id == serverId && $0.url == srv.url && $0.transport == srv.transport }) else {
                 return .failure(NSError(domain: "MCP", code: 404, userInfo: [NSLocalizedDescriptionKey: "Server was removed during sign-in"]))
             }
             var updated = current
@@ -242,7 +265,7 @@ final class MCPClientManager {
             }
             return .success(fresh)
         } catch {
-            if var failed = servers.first(where: { $0.id == serverId }) {
+            if var failed = servers.first(where: { $0.id == serverId && $0.url == srv.url }) {
                 failed.lastError = error.localizedDescription
                 _ = upsertServer(failed)
             }
@@ -267,6 +290,7 @@ final class MCPClientManager {
     }
 
     private func endSession(_ serverId: String) {
+        refreshes.removeValue(forKey: serverId)?.cancel()
         sessionIds.removeValue(forKey: serverId)
         stopAudition()
         for key in Array(stemSessions.keys) where key.server == serverId {
@@ -275,20 +299,35 @@ final class MCPClientManager {
         for job in jobs where job.serverId == serverId && job.status == .running { cancelJob(job.id) }
     }
 
-    private func authorizedServer(_ raw: MCPServerConfig) async throws -> MCPServerConfig {
+    func authorizedServer(_ raw: MCPServerConfig) async throws -> MCPServerConfig {
         try Task.checkCancellation()
-        var server = try vault.hydrated(raw)
+        guard let current = servers.first(where: { $0.id == raw.id && $0.url == raw.url && $0.transport == raw.transport })
+        else { throw CancellationError() }
+        var server = try vault.hydrated(current)
         if let oauth = server.oauth, oauth.isExpired {
-            let refreshed = await MCPOAuthEngine.refreshIfNeeded(oauth)
-            try Task.checkCancellation()
-            guard let current = servers.first(where: { $0.id == raw.id }),
-                  current.oauth == raw.oauth, current.url == raw.url else { throw CancellationError() }
-            if refreshed != oauth {
-                var updated = current
-                updated.oauth = refreshed
-                guard upsertServer(updated) != nil else { throw MCPServerVault.Failure.save }
-                server.oauth = refreshed
+            // One task owns both token rotation and persistence, even when a caller cancels.
+            let task: Task<MCPOAuthState, Error>
+            if let pending = refreshes[raw.id] {
+                task = pending
+            } else {
+                task = Task {
+                    defer { if !Task.isCancelled { refreshes[raw.id] = nil } }
+                    let refreshed = await refresh(oauth)
+                    try Task.checkCancellation()
+                    guard var updated = servers.first(where: { $0.id == current.id && $0.url == current.url }),
+                          updated.oauth == current.oauth else { throw CancellationError() }
+                    if refreshed != oauth {
+                        updated.oauth = refreshed
+                        guard upsertServer(updated) != nil else { throw MCPServerVault.Failure.save }
+                    }
+                    return refreshed
+                }
+                refreshes[raw.id] = task
             }
+            server.oauth = try await task.value
+            try Task.checkCancellation()
+            guard servers.contains(where: { $0.id == raw.id && $0.url == raw.url && $0.oauth != nil })
+            else { throw CancellationError() }
         }
         return server
     }
@@ -328,7 +367,7 @@ final class MCPClientManager {
             saveServers()
             return ConnectOutcome(ok: true, serverInfo: result.serverInfo, tools: result.tools)
         } catch {
-            if let index = servers.firstIndex(where: { $0.id == serverId && $0.oauth == rawSrv.oauth }) {
+            if let index = servers.firstIndex(where: { $0.id == serverId && $0.url == rawSrv.url && $0.oauth == rawSrv.oauth }) {
                 servers[index].lastError = error.localizedDescription
                 saveServers()
             }
@@ -1183,6 +1222,11 @@ final class MCPClientManager {
                     proc.environment = env
 
                     let inPipe = Pipe()
+                    let inHandle = inPipe.fileHandleForWriting
+                    guard fcntl(inHandle.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+                        cont.resume(throwing: MCPTransportError(message: "Could not prepare the local provider’s input pipe.", isAuthRequired: false))
+                        return
+                    }
                     let outPipe = Pipe()
                     let errPipe = Pipe()
                     proc.standardInput = inPipe
@@ -1231,7 +1275,6 @@ final class MCPClientManager {
                         lock.unlock()
                     }
 
-                    let inHandle = inPipe.fileHandleForWriting
                     func writeRequest(_ r: [String: Any]) throws {
                         var d = try JSONSerialization.data(withJSONObject: r)
                         d.append(0x0A)
@@ -1308,7 +1351,7 @@ final class MCPClientManager {
                             // Check for Content-Length header framing
                             if let firstByte = readBuf.first, firstByte == 0x43 || firstByte == 0x63, // 'C' or 'c'
                                let hRange = readBuf.range(of: headerSep) {
-                                let headerStr = String(data: readBuf.subdata(in: 0..<hRange.lowerBound), encoding: .utf8) ?? ""
+                                let headerStr = String(data: readBuf[readBuf.startIndex..<hRange.lowerBound], encoding: .utf8) ?? ""
                                 var contentLen: Int? = nil
                                 for line in headerStr.split(separator: "\r\n") {
                                     let parts = line.split(separator: ":", maxSplits: 1)
@@ -1318,10 +1361,10 @@ final class MCPClientManager {
                                     }
                                 }
                                 if let len = contentLen {
+                                    guard len <= readBuf.endIndex - hRange.upperBound else { break }
                                     let total = hRange.upperBound + len
-                                    guard readBuf.count >= total else { break } // wait for more bytes
                                     let bodyData = readBuf.subdata(in: hRange.upperBound..<total)
-                                    readBuf.removeSubrange(0..<total)
+                                    readBuf.removeSubrange(readBuf.startIndex..<total)
                                     progress = true
                                     if let obj = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] {
                                         recordMessage(obj)
@@ -1332,8 +1375,8 @@ final class MCPClientManager {
 
                             // Otherwise parse newline-delimited JSON
                             if let nlRange = readBuf.range(of: Data([0x0A])) {
-                                let lineData = readBuf.subdata(in: 0..<nlRange.lowerBound)
-                                readBuf.removeSubrange(0..<nlRange.upperBound)
+                                let lineData = readBuf.subdata(in: readBuf.startIndex..<nlRange.lowerBound)
+                                readBuf.removeSubrange(readBuf.startIndex..<nlRange.upperBound)
                                 progress = true
                                 if let lineStr = String(data: lineData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
                                    lineStr.hasPrefix("{"),
