@@ -86,7 +86,7 @@ export async function respond(line,editor,native=false){
     case 'initialize':{
       const protocol=msg.params?.protocolVersion;
       return ok({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(protocol)?protocol:'2025-06-18',
-        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.4.0'}});
+        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.4.1'}});
     }
     case 'ping':return ok({});
     case 'tools/list':return ok({tools:offered});
