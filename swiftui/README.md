@@ -1,4 +1,4 @@
-# Audacity Studio 4.0.7 for macOS
+# Audacity Studio 4.0.8 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
@@ -7,6 +7,10 @@
 ## Software updates
 
 Open **Audacity Studio → Check for Updates…** to check immediately, adjust the daily check and automatic installation options, or skip a release. Signed updates download in the background and install on the next normal quit. Cancelling quit keeps the session open and the current version in place. Older versions through 4.0.4 need one manual upgrade. See [shipping updates](../packaging/AUTOMATIC_UPDATES.md) for the release procedure.
+
+## Recording recovery
+
+If **Recording stopped · Take not saved** appears, Studio has stopped capturing audio. Leave the project open, free up disk space, click **Retry** and save. Check the end of your take before continuing. **Discard Recording** permanently removes only the pending take after confirmation.
 
 ## Architecture
 
@@ -77,7 +81,7 @@ Studio places each part on a separate stereo track at the clip’s original star
 
 ### Restore audio
 
-**Mac 4.0.7** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
+**Mac 4.0.8** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
 
 **Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
 

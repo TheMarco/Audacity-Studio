@@ -1,12 +1,12 @@
 <a href="https://themarco.github.io/Audacity-Studio/film/"><img src="website/assets/studio-banner.jpg" width="100%" alt="Audacity Studio — The artist is still you. Watch the 84-second film."></a>
 
 <p align="center">
-  <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.7/Audacity-Studio-4.0.7-macos-arm64.dmg">Download for Mac</a></strong>
+  <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.8/Audacity-Studio-4.0.8-macos-arm64.dmg">Download for Mac</a></strong>
   &nbsp; · &nbsp; <strong><a href="https://themarco.github.io/Audacity-Studio/#preview-downloads">Windows &amp; Linux preview</a></strong>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/">Website</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/film/">Watch the film</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/manual/">Manual</a>
-  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.7">Release notes</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.8">Release notes</a>
 </p>
 
 **Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.4.1](https://themarco.github.io/Audacity-Studio/#desktop).
@@ -54,7 +54,7 @@ Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whis
 
 | Edition | Availability |
 | --- | --- |
-| **Mac · 4.0.7** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.7/Audacity-Studio-4.0.7-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.7/Audacity-Studio-4.0.7-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
+| **Mac · 4.0.8** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.8/Audacity-Studio-4.0.8-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.8/Audacity-Studio-4.0.8-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
 | **Windows x64 · Preview 0.4.1** | [Setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_x64-setup.exe) · [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_x64_en-US.msi) · Requires WebView2 |
 | **Linux x64 · Preview 0.4.1** | [Debian package](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_amd64.deb) · [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_amd64.AppImage) · Tested on Ubuntu 24.04 |
 
