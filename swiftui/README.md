@@ -1,4 +1,4 @@
-# Audacity Studio 4.0.5 for macOS
+# Audacity Studio 4.0.6 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 

@@ -29,6 +29,7 @@
         <a href="#recording">Recording</a>
         <a href="#timeline">Timeline and clips</a>
         <a href="#waveform">Waveform and spectral editing</a>
+        <a href="#split-stems">Split stems on Mac</a>
         <a href="#mixing">Mixing and effects</a>
         <a href="#workspaces">Workspaces and panels</a>
         <a href="#providers">Providers and AI tools</a>
@@ -40,7 +41,7 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Mac 4.0.5 · Desktop Preview 0.4.0</p>
+      <p class="eyebrow">Mac 4.0.6 · Desktop Preview 0.4.0</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Start with the <a href="#desktop">Windows and Linux guide</a> or follow the Mac chapters from your first recording to the finished mix.</p>
 <section id="install">
@@ -123,7 +124,10 @@
 <h2>Waveform and spectral editing</h2>
 <p>Select a track and press <kbd>⌘</kbd> <kbd>1</kbd>. Waveform view shows amplitude over time. The spectrogram below it shows low frequencies at the bottom and high frequencies at the top.</p>
 <img src="../assets/screens/spectral.webp" width="2920" height="1800" loading="lazy" alt="A selection spans the piano waveform and the same interval in the spectrogram">
-<h3>Repair a click or a noisy pause</h3>
+<h3>Repair a click</h3>
+<p>Place the playhead on the click, right-click the waveform and choose <strong>Repair… → Zoom In on Waveform</strong>. Drag across just the damaged samples. Leave clean audio on at least one side so Studio can reconstruct the sound.</p>
+<p>Right-click again and choose <strong>Repair…</strong>. Check the sample count and click <strong>Repair Selection</strong>. The limit is 128 samples, about 2.67 milliseconds at 48 kHz.</p>
+<h3>Clean up a noisy pause</h3>
 <ol>
 <li>Select the problem area with Time Selection and zoom in. Press <kbd>Z</kbd> to move the cut boundaries to nearby zero crossings.</li>
 <li>Use Silence Audio to preserve timing or ripple Delete to close the gap. For a quieter phrase, adjust the gain of the selection.</li>
@@ -135,6 +139,17 @@
 <p>Check the frequency range in Hz before editing. Choose <strong>Spectral Delete</strong> to remove that band during the selected time, or use <strong>Band EQ</strong> to reduce it by 6 dB. The Inspector lets you refine the time and frequency limits. Press <kbd>⌘</kbd> <kbd>Z</kbd> to undo.</p>
 <p>Only use the Delete key for a band when the blue Spectral Delete button is visible. You can also use the button itself.</p>
 <p>Listen from just before the edit to catch any discontinuity. Press <kbd>⌘</kbd> <kbd>2</kbd> to return to Multitrack.</p>
+</section>
+
+<section id="split-stems">
+<h2>Split stems on your Mac</h2>
+<p>In Mac 4.0.6 or later, you can separate any audio clip without a provider account or credits. Your audio stays on your Mac.</p>
+<ol>
+<li>Right-click the waveform in Waveform view or a clip in Multitrack. Choose <strong>Split Stems…</strong>. Studio uses the entire clip you clicked, even if you selected a shorter passage.</li>
+<li>Choose <strong>2 stems</strong> for vocals and instrumental, <strong>4 stems</strong> for vocals, drums, bass and other instruments, or <strong>6 stems</strong> to separate guitar and piano as well.</li>
+<li>Choose <strong>Download &amp; Split</strong> the first time you use a model. The 2- and 4-stem options share a model. Once it’s on your Mac, choose <strong>Split Stems</strong> to work offline.</li>
+</ol>
+<p>The new tracks start at the same time as the original clip. <strong>Mute original track</strong> silences every clip on that track. Studio leaves it off by default on tracks with multiple clips and starts the stems muted to avoid doubling the mix. Press <kbd>⌘</kbd> <kbd>Z</kbd> once to undo the split.</p>
 </section>
 
 <section id="mixing">

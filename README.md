@@ -1,12 +1,12 @@
 <a href="https://themarco.github.io/Audacity-Studio/film/"><img src="website/assets/studio-banner.jpg" width="100%" alt="Audacity Studio — The artist is still you. Watch the 84-second film."></a>
 
 <p align="center">
-  <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg">Download for Mac</a></strong>
+  <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.6/Audacity-Studio-4.0.6-macos-arm64.dmg">Download for Mac</a></strong>
   &nbsp; · &nbsp; <strong><a href="https://themarco.github.io/Audacity-Studio/#preview-downloads">Windows &amp; Linux preview</a></strong>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/">Website</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/film/">Watch the film</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/manual/">Manual</a>
-  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.5">Release notes</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.6">Release notes</a>
 </p>
 
 **Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.4.0](https://themarco.github.io/Audacity-Studio/#desktop).
@@ -14,6 +14,10 @@
 **Audacity engine updates** · We review changes to Audacity’s C++ engine and bring relevant fixes into Studio. GitHub’s “behind” count includes changes across all of Audacity, even fixes we’ve applied independently. [See the fixes and test results in 4.0.5](docs/engine-updates.md).
 
 [![The multitrack editor with three aligned tracks, an inspector and a live mixer](website/assets/screens/multitrack.webp)](https://themarco.github.io/Audacity-Studio/#studio)
+
+## Split a mix on your Mac
+
+Right-click a waveform or multitrack clip and choose [**Split Stems…**](https://themarco.github.io/Audacity-Studio/manual/#split-stems). Separate vocals and backing, or open four or six parts as individual tracks at the original clip position. After a one-time model download, separation runs locally with [Demucs](https://github.com/SplitFireAI/demucs-swift). No account or credits required.
 
 ## From a song idea to twelve tracks
 
@@ -44,7 +48,7 @@ Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whis
 
 | Edition | Availability |
 | --- | --- |
-| **Mac · 4.0.5** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.5/Audacity-Studio-4.0.5-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
+| **Mac · 4.0.6** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.6/Audacity-Studio-4.0.6-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.6/Audacity-Studio-4.0.6-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
 | **Windows x64 · Preview 0.4.0** | [Setup EXE and MSI](https://themarco.github.io/Audacity-Studio/#preview-downloads) · Requires WebView2 |
 | **Linux x64 · Preview 0.4.0** | [Debian package and AppImage](https://themarco.github.io/Audacity-Studio/#preview-downloads) · Tested on Ubuntu 24.04 |
 
