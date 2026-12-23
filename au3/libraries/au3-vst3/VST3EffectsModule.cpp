@@ -13,6 +13,8 @@
 #include "VST3EffectsModule.h"
 
 #include <chrono>
+#include <filesystem>
+#include <set>
 #include <stdexcept>
 
 #include <wx/stdpaths.h>
@@ -55,15 +57,31 @@ wxString elidePath(const wxString& path)
 }
 }
 
+// Share the set across search roots but never across rescans. Following a
+// directory link is useful when plug-ins live on another drive.
+using VisitedDirectories = std::set<std::filesystem::path>;
+
+static bool enterDirectory(VisitedDirectories& visited, const wxString& dirname)
+{
+    std::error_code error;
+#ifdef __WXMSW__
+    const auto path = std::filesystem::canonical(dirname.ToStdWstring(), error);
+#else
+    const auto path = std::filesystem::canonical(dirname.ToStdString(wxConvUTF8), error);
+#endif
+    return !error && visited.insert(path).second;
+}
+
 //Helper class used to find vst3 effects during folder traversal
 class VST3PluginTraverser final : public wxDirTraverser
 {
 public:
-    VST3PluginTraverser(std::function<void(const wxString&)> onPluginFound,
+    VST3PluginTraverser(VisitedDirectories& visited, std::function<void(const wxString&)> onPluginFound,
                         BasicUI::ProgressDialog* progress = nullptr,
                         unsigned long long topIndex = 0,
                         unsigned long long topTotal = 0)
-        : mOnPluginFound(std::move(onPluginFound))
+        : mVisited(visited)
+        , mOnPluginFound(std::move(onPluginFound))
         , mProgress(progress)
         , mTopIndex(topIndex)
         , mTopTotal(topTotal)
@@ -92,7 +110,7 @@ public:
             mOnPluginFound(dirname);
             return wxDIR_IGNORE;//do not look inside...
         }
-        return wxDIR_CONTINUE;
+        return enterDirectory(mVisited, dirname) ? wxDIR_CONTINUE : wxDIR_IGNORE;
     }
 
     //! How many fake sub-steps each top-level dir is split into when reporting
@@ -120,6 +138,7 @@ private:
         return true;
     }
 
+    VisitedDirectories& mVisited;
     std::function<void(const wxString&)> mOnPluginFound;
 
     BasicUI::ProgressDialog* mProgress { nullptr };
@@ -276,11 +295,15 @@ VST3EffectsModule::FindModulePaths(PluginManagerInterface& pluginManager,
         return pollResult != BasicUI::ProgressResult::Cancelled;
     };
 
+    VisitedDirectories visited;
     for (size_t i = 0; i < pathList.size(); ++i) {
         if (!pollTopLevel(i, pathList[i])) {
             break;
         }
-        VST3PluginTraverser vst3PluginTraverser([&](const wxString& pluginPath){
+        if (!enterDirectory(visited, pathList[i])) {
+            continue;
+        }
+        VST3PluginTraverser vst3PluginTraverser(visited, [&](const wxString& pluginPath){
             result.push_back(pluginPath);
         }, progress, i, pathList.size());
         wxDir dir(pathList[i]);

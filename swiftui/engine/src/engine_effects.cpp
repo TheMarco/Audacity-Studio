@@ -1345,6 +1345,13 @@ char* au_nyquist_run_prompt(const char* code, double t0, double t1, double f0, d
     }
 
     g_lastEffectMessage.clear();
+    const auto failure = [&] {
+        doc.SetObject();
+        doc.AddMember("ok", false, alloc);
+        doc.AddMember("output", jsonStr(g_lastEffectMessage, alloc), alloc);
+        doc.AddMember("error", jsonStr(st.lastError, alloc), alloc);
+        return jsonToCString(doc);
+    };
     try {
         NyquistBase prompt(NYQUIST_WORKER_ID);
         prompt.SetCommand(utf8ToWx(code));
@@ -1353,11 +1360,7 @@ char* au_nyquist_run_prompt(const char* code, double t0, double t1, double f0, d
         doc.AddMember("ok", ok, alloc);
         doc.AddMember("output", jsonStr(g_lastEffectMessage, alloc), alloc);
         doc.AddMember("error", jsonStr(ok ? "" : st.lastError, alloc), alloc);
-    } catch (const std::exception& e) {
-        doc.AddMember("ok", false, alloc);
-        doc.AddMember("output", jsonStr(g_lastEffectMessage, alloc), alloc);
-        doc.AddMember("error", jsonStr(e.what(), alloc), alloc);
-    }
+    } AU_CATCH_ALL_RET(failure())
     return jsonToCString(doc);
 }
 

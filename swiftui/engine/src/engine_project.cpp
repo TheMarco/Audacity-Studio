@@ -182,6 +182,10 @@ void EngineState::syncMasterGain() const {
 }
 
 void EngineState::pushMixerUndo(const std::string& control, int64_t trackId) {
+    if (recordingTake) {
+        recordingTake->pendingEdits = true;
+        return;
+    }
     const auto description = control + " " + std::to_string(trackId);
     ProjectHistory::Get(*project).PushState(
         TranslatableString::untranslatable(description.c_str()),

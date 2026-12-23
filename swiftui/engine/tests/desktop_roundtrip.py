@@ -47,9 +47,12 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
     flac, _ = job("convert", src, format="FLAC")
     decoded, _ = job("convert", flac / "output.flac")
     assert all(abs(x-6000) < 5 for x in tones(decoded))
-    project, _ = job("save", src)
+    # A point marker after the last sample belongs to the timeline only.
+    project, _ = job("save", src, markers=[dict(t0=10, t1=10, title="Post-roll")])
     reopened, state = job("project", project / "output.aup3")
-    assert len(state["tracks"]) == 1 and all(abs(x-6000)<5 for x in tones(reopened))
+    assert sum(t["kind"] == "wave" for t in state["tracks"]) == 1
+    assert any(t.get("labels") for t in state["tracks"])
+    assert all(abs(x-6000)<5 for x in tones(reopened))
     inv, _ = job("effect", src, plugin="builtin:Invert")
     assert all(abs(x+6000)<5 for x in tones(inv))
     # The desktop worker passes an empty parameter object as a null pointer.

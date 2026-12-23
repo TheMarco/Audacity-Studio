@@ -17,12 +17,18 @@ with tempfile.TemporaryDirectory(prefix="Studio VST3 ") as tmp:
     worker = app / ("studio-engine.exe" if sys.platform == "win32" else "studio-engine")
     plugins = app / ("vst3" if sys.platform.startswith("linux") else "VST3")
     plugins.mkdir()
+    if sys.platform != "win32":
+        external = root / "External"
+        external.mkdir()
+        (plugins / "Linked").symlink_to(external, target_is_directory=True)
+        for name in ("Return A", "Return B"):
+            (external / name).symlink_to(plugins, target_is_directory=True)
     if sys.platform.startswith("linux"):
-        library = plugins / "ADelay.vst3" / "Contents" / "x86_64-linux"
+        library = external / "ADelay.vst3" / "Contents" / "x86_64-linux"
         library.mkdir(parents=True)
         shutil.copy2(fixture / "ADelay.so", library)
     elif sys.platform == "darwin":
-        shutil.copytree(fixture / "ADelay.vst3", plugins / "ADelay.vst3")
+        shutil.copytree(fixture / "ADelay.vst3", external / "ADelay.vst3")
     else:
         shutil.copy2(fixture / "ADelay.vst3", plugins)
 

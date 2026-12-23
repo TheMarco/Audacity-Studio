@@ -1,5 +1,6 @@
 // Include AU3 C++ headers BEFORE AppKit so ObjC's `#define Nil nullptr` doesn't collide with TypeList::Nil!
 #include "engine_internal.h"
+#include "au3-components/EffectAutomationParameters.h"
 #include "au3-audio-unit/AudioUnitEffectBase.h"
 #include "au3-audio-unit/AudioUnitInstance.h"
 #include "au3-audio-unit/AudioUnitUtils.h"
@@ -27,6 +28,7 @@ using namespace au_studio;
     Steinberg::IPtr<Steinberg::IPlugView> vstView;
     std::shared_ptr<EffectInstance> retainedInstance;
     std::shared_ptr<EffectSettingsAccess> settingsAccess;
+    std::optional<wxString> initialSettings;
     bool isVstRealtimeEdit;
     AUEventListenerRef auEventListener;
 }
@@ -80,6 +82,23 @@ static void auRealtimeParamListenerProc(void* inUserData, void*, const AudioUnit
 @end
 
 namespace {
+
+// Native editors can write through the listener before the window closes.
+// Compare two live snapshots, never the already-updated rack against itself.
+std::optional<wxString> nativeSettings(RealtimeEffectState& state, EffectInstance& instance) {
+    auto settings = state.GetSettings();
+    if (auto* au = dynamic_cast<AudioUnitInstance*>(&instance)) {
+        if (!au->FetchSettings(AudioUnitWrapper::GetSettings(settings), true, true)) return {};
+    } else if (auto* vst = dynamic_cast<VST3Instance*>(&instance)) {
+        vst->GetWrapper().StoreSettings(settings);
+    } else return {};
+    CommandParameters parameters;
+    wxString values;
+    auto* effect = state.GetEffect();
+    if (effect && effect->SaveSettings(settings, parameters) && parameters.GetParameters(values))
+        return values;
+    return {};
+}
 
 AUStudioPluginHostView* createAudioUnitCocoaView(AudioUnit unit, std::shared_ptr<EffectInstance> keeper, int* outW, int* outH) {
     if (!unit) return nil;
@@ -213,6 +232,7 @@ void* au_plugin_ui_create_realtime_view(int64_t track_id, int slot_index, int* o
                 }
             }
 
+            if (host) host->initialSettings = nativeSettings(*state, *instance);
             return host ? (__bridge_retained void*)host : nullptr;
         } AU_CATCH_ALL_RET(nullptr)
     } @catch (NSException* ex) {
@@ -242,6 +262,11 @@ bool au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int 
             auto access = state->GetAccess();
             if (!access || !host->settingsAccess || !access->IsSameAs(*host->settingsAccess)) return false;
 
+            auto current = nativeSettings(*state, *host->retainedInstance);
+            if (current && current == host->initialSettings) {
+                access->Flush();
+                return true;
+            }
             bool ok = false;
             if (auto* auInst = dynamic_cast<AudioUnitInstance*>(host->retainedInstance.get())) {
                 access->ModifySettings([&](EffectSettings& s) {
@@ -249,8 +274,6 @@ bool au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int 
                     return nullptr;
                 });
                 access->Flush();
-                if (ok) st.pushUndo("Edited Audio Unit", "Edit FX");
-                return ok;
             } else if (auto* vstInst = dynamic_cast<VST3Instance*>(host->retainedInstance.get())) {
                 access->ModifySettings([&](EffectSettings& s) {
                     vstInst->GetWrapper().StoreSettings(s);
@@ -258,10 +281,12 @@ bool au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int 
                     return nullptr;
                 });
                 access->Flush();
-                if (ok) st.pushUndo("Edited VST3 Effect", "Edit FX");
-                return ok;
             }
-            return false;
+            if (ok) {
+                st.pushUndo("Edited Plug-in", "Edit FX");
+                host->initialSettings = std::move(current);
+            }
+            return ok;
         } AU_CATCH_ALL_RET(false)
     } @catch (NSException* ex) {
         EngineState::get().setError(ex.reason ? [ex.reason UTF8String] : "Failed to commit realtime plugin UI");

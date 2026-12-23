@@ -81,7 +81,7 @@ public:
     Sequence(const SampleBlockFactoryPtr& pFactory, SampleFormats formats);
 
     //! Does not copy un-flushed append buffer data
-    Sequence(const Sequence& orig, const SampleBlockFactoryPtr& pFactory);
+    Sequence(const Sequence& orig, const SampleBlockFactoryPtr& pFactory, bool copyPending = false);
 
     Sequence(const Sequence&) = delete;
     Sequence& operator=(const Sequence&) = delete;

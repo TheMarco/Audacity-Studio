@@ -107,6 +107,11 @@ std::shared_ptr<WaveClip> EngineState::findClip(WaveTrack* track, int64_t clipId
 
 void EngineState::pushUndo(const std::string& description, const std::string& shortDesc) {
     if (!project) return;
+    // A mid-take snapshot would save only the already flushed blocks.
+    if (recordingTake) {
+        recordingTake->pendingEdits = true;
+        return;
+    }
     ProjectHistory::Get(*project).PushState(
         TranslatableString::untranslatable(description.c_str()),
         TranslatableString::untranslatable(shortDesc.c_str())
@@ -643,7 +648,9 @@ void closeProject(EngineState& state) {
     if (saved) {
         for (auto* track : saved->Any<WaveTrack>()) WaveTrackUtilities::CloseLock(*track);
         io.Compact({saved.get()});
-        if (!io.WasCompacted() && io.IsModified()) io.AutoSaveDelete();
+        // A cancelled compaction can leave an autosave that references
+        // blocks about to be discarded even when the project looks clean.
+        if (!io.WasCompacted()) io.AutoSaveDelete();
     }
     // SetBypass must run after compaction and before releasing any blocks.
     io.SetBypass();
@@ -1747,6 +1754,13 @@ char* au_export_formats_json(void) {
     } AU_CATCH_ALL_RET(dupCString("[]"))
 }
 
+static double audibleExportEnd(const TrackList& tracks, bool selectedOnly) {
+    double end = 0.0;
+    for (const auto* track : ExportUtils::FindExportWaveTracks(tracks, selectedOnly))
+        end = std::max(end, track->GetEndTime());
+    return end;
+}
+
 static bool doExportRange(AudacityProject& project, const char* path, const char* format_id,
                           double sample_rate, int channels, bool use_time_range, bool selected_tracks_only,
                           double t0, double t1, bool floatWave = false) {
@@ -1763,7 +1777,7 @@ static bool doExportRange(AudacityProject& project, const char* path, const char
         return false;
     }
     double start = use_time_range ? std::max(0.0, t0) : 0.0;
-    double end = use_time_range ? t1 : tracks.GetEndTime();
+    double end = use_time_range ? t1 : audibleExportEnd(tracks, selected_tracks_only);
     if ((use_time_range && !std::isfinite(t0)) || !std::isfinite(end) || end <= start) {
         EngineState::get().setError("Nothing to export (empty timeline)");
         return false;
@@ -1917,7 +1931,7 @@ bool au_export_multiple_by_labels_ex(const char* dir_path, const char* format_id
             return false;
         }
 
-        double endAll = tracks.GetEndTime();
+        const double endAll = audibleExportEnd(tracks, false);
         std::set<std::string> usedNames;
         bool allOk = true;
         int exported = 0;
@@ -1933,7 +1947,7 @@ bool au_export_multiple_by_labels_ex(const char* dir_path, const char* format_id
                 for (int j = i + 1; j < lt->GetNumLabels(); ++j) {
                     const auto* next = lt->GetLabel(j);
                     if (next && next->getT0() > t0) {
-                        t1 = next->getT0();
+                        t1 = std::min(endAll, next->getT0());
                         break;
                     }
                 }

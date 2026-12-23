@@ -335,6 +335,7 @@ struct EngineState {
         std::shared_ptr<WaveTrack> track;
         std::shared_ptr<WaveClip> clip;
         bool createdTrack;
+        bool pendingEdits = false;
     };
     std::optional<RecordingTake> recordingTake;
     bool prepareRecordingTake(double start, bool newTrack, int channels, int64_t targetId);

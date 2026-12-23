@@ -1061,7 +1061,10 @@ void WaveClip::Flush()
     //wxLogDebug(wxT("   previous sample count %lli"), (long long) mSequence->GetNumSamples());
 
     if (GreatestAppendBufferLen() > 0) {
-        Transaction transaction{ *this };
+        // Sequence::Flush consumes its buffer even on a write failure. Keep
+        // every channel retryable, including ones already written. Only pay
+        // for the pending samples here, never on each capture callback.
+        Transaction transaction{ *this, true };
 
         for (auto& pSequence : mSequences) {
             pSequence->Flush();
@@ -2319,7 +2322,7 @@ WaveClip::StrongInvariantScope::~StrongInvariantScope()
     assert(mClip.StrongInvariant());
 }
 
-WaveClip::Transaction::Transaction(WaveClip& clip)
+WaveClip::Transaction::Transaction(WaveClip& clip, bool copyPending)
     : clip{clip}
     , mTrimLeft{clip.mTrimLeft}
     , mTrimRight{clip.mTrimRight}
@@ -2328,8 +2331,7 @@ WaveClip::Transaction::Transaction(WaveClip& clip)
     auto& factory = clip.GetFactory();
     for (auto& pSequence : clip.mSequences) {
         sequences.push_back(
-            //! Does not copy un-flushed append buffer data
-            std::make_unique<Sequence>(*pSequence, factory));
+            std::make_unique<Sequence>(*pSequence, factory, copyPending));
     }
 }
 

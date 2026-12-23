@@ -1326,7 +1326,7 @@ bool au_envelope_set_point(int64_t track_id, int64_t clip_id, double time_sec, d
 
         auto& env = clip->GetEnvelope();
         double clampedTime = std::clamp(time_sec, clip->GetPlayStartTime(), clip->GetPlayEndTime());
-        double clampedGain = std::clamp(linear_gain, 0.0001, 2.0);
+        double clampedGain = std::clamp(linear_gain, 0.0001, 4.0);
         env.InsertOrReplace(clampedTime, clampedGain);
         st.pushUndo("Edited Volume Automation", "Envelope");
         return true;
@@ -1353,7 +1353,7 @@ bool au_envelope_move_point(int64_t track_id, int64_t clip_id, int point_index, 
         if (static_cast<size_t>(point_index + 1) < env.GetNumberOfPoints())
             hi = std::min(hi, env[point_index + 1].GetT() - gap);
         const auto time = std::clamp(new_time_sec - offset, std::min(lo, current), std::max(hi, current));
-        const auto gain = std::clamp(new_linear_gain, 0.0001, 2.0);
+        const auto gain = std::clamp(new_linear_gain, 0.0001, 4.0);
         if (time == current && gain == env[point_index].GetVal()) return true;
         stopStreamAndReset(st);
         env.SetDragPoint(point_index);

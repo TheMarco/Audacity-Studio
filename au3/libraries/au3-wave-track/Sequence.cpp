@@ -62,13 +62,20 @@ Sequence::Sequence(
 // current project, because we might be copying from one
 // project to another
 Sequence::Sequence(
-    const Sequence& orig, const SampleBlockFactoryPtr& pFactory)
+    const Sequence& orig, const SampleBlockFactoryPtr& pFactory, bool copyPending)
     :  mpFactory(pFactory),
     mSampleFormats{orig.mSampleFormats},
     mMinSamples(orig.mMinSamples),
     mMaxSamples(orig.mMaxSamples)
 {
     Paste(0, &orig);
+    if (copyPending && orig.mAppendBufferLen) {
+        const auto format = mSampleFormats.Stored();
+        mAppendBuffer.Allocate(mMaxSamples, format);
+        memcpy(mAppendBuffer.ptr(), orig.mAppendBuffer.ptr(), orig.mAppendBufferLen * SAMPLE_SIZE(format));
+        mAppendBufferLen = orig.mAppendBufferLen;
+        mAppendEffectiveFormat = orig.mAppendEffectiveFormat;
+    }
 }
 
 Sequence::~Sequence()

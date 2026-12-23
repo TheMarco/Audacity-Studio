@@ -1,6 +1,9 @@
 #include "engine_internal.h"
 #include "test_workspace.h"
 #include "au3-audio-io/AudioIO.h"
+#include "au3-project-file-io/ProjectFileIO.h"
+#include "au3-project-file-io/DBConnection.h"
+#include <sqlite3.h>
 
 #include <cmath>
 #include <iostream>
@@ -62,6 +65,48 @@ static void capture(WaveTrack& track, size_t frames) {
         std::vector<float> audio(frames, ch == 0 ? 0.375f : -0.25f);
         track.Append(ch, reinterpret_cast<constSamplePtr>(audio.data()), floatSample, frames, 1, floatSample);
     }
+}
+
+static int checkRetry(size_t frames, bool addMarker) {
+    auto& st = au_studio::EngineState::get();
+    CHECK(au_project_new(48000));
+    CHECK(st.prepareRecordingTake(0, true, 2, -1));
+    const auto id = static_cast<int64_t>(st.recordingTake->track->GetId());
+    capture(*st.recordingTake->track, frames / 2);
+    if (addMarker) CHECK(au_label_add(-1, 8, 8, "Cue") >= 0);
+    capture(*st.recordingTake->track, frames - frames / 2);
+    auto* db = ProjectFileIO::Get(*st.project).GetConnection().DB();
+    // SQLite clamps this to the current size. Only this test project runs out of space.
+    CHECK(sqlite3_exec(db, "PRAGMA max_page_count=1", nullptr, nullptr, nullptr) == SQLITE_OK);
+    CHECK(!au_transport_stop() && st.recordingTake);
+    CHECK(sqlite3_exec(db, "PRAGMA max_page_count=1073741823", nullptr, nullptr, nullptr) == SQLITE_OK);
+    CHECK(au_transport_stop() && !st.recordingTake);
+    const auto intact = [&] {
+        auto* track = st.findWaveTrack(id);
+        if (!track || std::llround(track->GetEndTime() * 48000) != static_cast<long long>(frames)) return false;
+        std::vector<float> samples(frames);
+        for (size_t ch = 0; ch < 2; ++ch) {
+            if (!track->GetRightmostClip()->GetSamples(ch, reinterpret_cast<samplePtr>(samples.data()),
+                                                       floatSample, 0, frames)) return false;
+            for (float value : samples) if (value != (ch ? -0.25f : 0.375f)) return false;
+        }
+        return true;
+    };
+    CHECK(intact());
+    CHECK(au_history_undo() && !st.findWaveTrack(id));
+    CHECK(au_history_redo() && intact());
+    if (addMarker) {
+        CHECK(sqlite3_exec(db, "PRAGMA max_page_count=1", nullptr, nullptr, nullptr) == SQLITE_OK);
+        auto* result = au_nyquist_run_prompt("(mult *track* 0.8)", 0, 10, -1, -1);
+        CHECK(result);
+        rapidjson::Document doc;
+        doc.Parse(result);
+        au_engine_free_string(result);
+        CHECK(sqlite3_exec(db, "PRAGMA max_page_count=1073741823", nullptr, nullptr, nullptr) == SQLITE_OK);
+        CHECK(doc.IsObject() && !doc["ok"].GetBool() && doc["error"].GetStringLength() > 0);
+        CHECK(intact());
+    }
+    return 0;
 }
 
 int main(int argc, char** argv) {
@@ -133,6 +178,8 @@ int main(int argc, char** argv) {
     CHECK(au_project_save_as(file.c_str()));
     CHECK(au_project_new(48000) && au_project_open(file.c_str()));
     CHECK(TrackList::Get(*st.project).GetEndTime() == 3.5);
+    CHECK(checkRetry(201600, false) == 0);
+    CHECK(checkRetry(1440000, true) == 0);
     au_engine_shutdown();
     return 0;
 }

@@ -1,4 +1,5 @@
 #include "engine_internal.h"
+#include "au3-project-history/ProjectHistory.h"
 
 #include "au3-audio-io/AudioIO.h"
 #include "au3-audio-io/PlaybackSchedule.h"
@@ -240,13 +241,20 @@ void EngineState::finishRecordingTake(bool commit) {
     auto& take = *recordingTake;
     if (commit) take.clip->Flush();
     if (commit && take.clip->GetVisibleSampleCount() > 0) {
+        // Publish history only after the last block is safe. Keep the take
+        // alive if the autosave in PushState fails so Stop can retry it.
+        ProjectHistory::Get(*project).PushState(
+            TranslatableString::untranslatable("Recorded Audio"),
+            TranslatableString::untranslatable("Record"));
         recordingTake.reset();
-        pushUndo("Recorded Audio", "Record");
+        resetRecoveryTimer();
         return;
     }
+    const bool edited = take.pendingEdits;
     if (take.createdTrack) TrackList::Get(*project).Remove(*take.track);
     else take.track->RemoveInterval(take.clip);
     recordingTake.reset();
+    if (edited) pushUndo("Edits During Recording", "Edit");
 }
 
 void stopStreamAndReset(EngineState& st) {
@@ -274,13 +282,14 @@ void stopStreamAndReset(EngineState& st) {
         while (aio->GetAudioCallbackInfoQueue().Get(stale)) {}
     }
 
+    // A failed flush is retried explicitly by Stop or Save, never on every UI poll.
+    st.activeStreamToken = -1;
     st.finishRecordingTake(true);
 
     if (st.project) {
         ProjectAudioIO::Get(*st.project).SetAudioIOToken(0);
     }
     st.retainedPlaybackTracks.clear();
-    st.activeStreamToken = -1;
     st.playbackClockTarget.reset();
     st.consumedSamplesSoFar = 0;
     ++st.transportGeneration;
@@ -362,7 +371,7 @@ static void pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
     out.speed = st.playbackSpeed;
     out.playing = playing;
     out.paused = paused;
-    out.recording = recording;
+    out.recording = recording || st.recordingTake.has_value();
     out.monitoring = monitoring;
     out.loop_enabled = st.loopEnabled;
 }

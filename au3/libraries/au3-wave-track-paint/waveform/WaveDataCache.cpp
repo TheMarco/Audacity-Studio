@@ -184,7 +184,7 @@ private:
 WaveDataCache::DataProvider
 MakeDefaultDataProvider(const WaveClip& clip, int channelIndex)
 {
-    return [sequence = clip.GetSequence(channelIndex), clip = &clip,
+    return [clip = &clip,
             channelIndex, appendBufferHelper = AppendBufferHelper()](
         int64_t requiredSample, WaveCacheSampleBlock::Type dataType,
         WaveCacheSampleBlock& outBlock) mutable
@@ -193,6 +193,8 @@ MakeDefaultDataProvider(const WaveClip& clip, int channelIndex)
             return false;
         }
 
+        // Rolling back a failed recording can replace a clip's sequences.
+        const Sequence* sequence = clip->GetSequence(channelIndex);
         auto sequenceSampleCount = sequence->GetNumSamples();
         if (requiredSample >= sequenceSampleCount) {
             auto appendBufferOffset = requiredSample - sequence->GetNumSamples().as_long_long();

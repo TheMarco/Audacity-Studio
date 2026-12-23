@@ -822,6 +822,36 @@ static int checkTempoAutomation(const fs::path& dir) {
     return 0;
 }
 
+static int checkExportEnds(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    const auto voice = au_track_add_wave("Voice", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", voice, 0, 2, -1, -1, "{}"));
+    const auto markers = au_track_add_label("Notes");
+    CHECK(au_label_add(markers, 10, 10, "Later") >= 0);
+    const auto render = [&](const char* file, bool selected = false, double end = 0) {
+        return au_export_audio_ex((dir / file).c_str(), "WAV", 48000, 1,
+                                  end > 0, selected, 0, end, nullptr);
+    };
+    CHECK(render("marker.wav"));
+    const auto bed = au_track_add_wave("Bed", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", bed, 0, 20, -1, -1, "{}"));
+    CHECK(au_track_set_mute(bed, true));
+    CHECK(render("muted.wav"));
+    CHECK(render("range.wav", false, 3));
+    CHECK(au_track_set_mute(bed, false));
+    CHECK(au_track_set_selected(voice, true) && au_track_set_selected(bed, false));
+    CHECK(render("selected.wav", true));
+    CHECK(au_track_set_solo(voice, true));
+    CHECK(render("solo.wav"));
+    for (const auto* file : {"marker.wav", "muted.wav", "selected.wav", "solo.wav", "range.wav"}) {
+        CHECK(au_project_new(48000) && au_import_file((dir / file).c_str(), -1, 0));
+        const auto duration = snapshot()["duration"].GetDouble();
+        std::cout << "[TEST] " << file << " " << duration << "s\n";
+        CHECK(duration == (std::string(file) == "range.wav" ? 3.0 : 2.0));
+    }
+    return 0;
+}
+
 static int checkRangeTargets(const fs::path& dir) {
     CHECK(au_project_new(48000));
     const auto a = au_track_add_wave("Take", 1, 48000);
@@ -1011,6 +1041,17 @@ int main(int argc, char** argv) {
     const auto& dir = workspace.dir;
     const auto original = dir / "Original é.aup3";
     const auto copy = dir / "Copy.aup3";
+#ifdef __APPLE__
+    // Discover a linked external directory once, even when two links lead
+    // back to the root. HOME belongs to this test process alone.
+    const auto plugins = dir / "Library/Audio/Plug-ins/VST3";
+    const auto external = dir / "External";
+    fs::create_directories(plugins);
+    fs::create_directory(external);
+    fs::create_directory_symlink(external, plugins / "External");
+    fs::create_directory_symlink(plugins, external / "Return A");
+    fs::create_directory_symlink(plugins, external / "Return B");
+#endif
     CHECK(au_engine_init(argc > 1 ? argv[1] : AU4_DEFAULT_SHARE_DIR));
     struct Shutdown {
         ~Shutdown() { au_engine_shutdown(); }
@@ -1177,6 +1218,8 @@ int main(int argc, char** argv) {
     CHECK(au_export_audio(opus.c_str(), "Opus", 8000, 1, false, 0, 0, nullptr));
     CHECK(au_project_new(48000) && au_import_file(opus.c_str(), -1, 0));
     CHECK(std::abs(snapshot()["duration"].GetDouble() - 0.4) < 1e-6);
+    CHECK(fs::create_directory(dir / "export-duration"));
+    CHECK(checkExportEnds(dir / "export-duration") == 0);
     CHECK(checkRangeTargets(dir) == 0);
     CHECK(checkTrackEdits(dir) == 0);
     CHECK(checkTempoAutomation(dir) == 0);

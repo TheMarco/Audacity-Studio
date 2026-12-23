@@ -1015,7 +1015,7 @@ private:
 
     //! Restores state when an update loop over mSequences fails midway
     struct Transaction {
-        explicit Transaction(WaveClip& clip);
+        explicit Transaction(WaveClip& clip, bool copyPending = false);
         ~Transaction();
         void Commit() { committed = true; }
 

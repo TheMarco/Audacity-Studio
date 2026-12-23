@@ -387,7 +387,7 @@ target_include_directories(audacity_meter_test PRIVATE "${CMAKE_CURRENT_LIST_DIR
 
 # Simulate the capture samples at the same append boundary AudioIO uses.
 add_executable(audacity_recording_test tests/recording_test.cpp)
-target_link_libraries(audacity_recording_test PRIVATE AudacityEngine Qt6::Core)
+target_link_libraries(audacity_recording_test PRIVATE AudacityEngine Qt6::Core sqlite)
 target_include_directories(audacity_recording_test PRIVATE "${CMAKE_CURRENT_LIST_DIR}/src")
 target_include_directories(audacity_recording_test SYSTEM PRIVATE
     $<TARGET_PROPERTY:AudacityEngine,INCLUDE_DIRECTORIES>)
