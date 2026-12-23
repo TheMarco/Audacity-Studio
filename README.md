@@ -9,7 +9,7 @@
   &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.8">Release notes</a>
 </p>
 
-**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.4.1](https://themarco.github.io/Audacity-Studio/#desktop).
+**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.4.2](https://themarco.github.io/Audacity-Studio/#desktop).
 
 **Audacity engine updates** · A [daily check](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-engine-watch.yml) flags upstream changes for review. We adapt relevant fixes and test them in Studio. See [open findings](https://github.com/TheMarco/Audacity-Studio/issues/1), [review decisions](.github/engine-watch/history.md) and [shipped fixes](docs/engine-updates.md).
 
@@ -55,12 +55,12 @@ Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whis
 | Edition | Availability |
 | --- | --- |
 | **Mac · 4.0.8** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.8/Audacity-Studio-4.0.8-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.8/Audacity-Studio-4.0.8-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
-| **Windows x64 · Preview 0.4.1** | [Setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_x64-setup.exe) · [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_x64_en-US.msi) · Requires WebView2 |
-| **Linux x64 · Preview 0.4.1** | [Debian package](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_amd64.deb) · [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/Audacity-Studio-Preview_0.4.1_amd64.AppImage) · Tested on Ubuntu 24.04 |
+| **Windows x64 · Preview 0.4.2** | [Setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_x64-setup.exe) · [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_x64_en-US.msi) · Requires WebView2 |
+| **Linux x64 · Preview 0.4.2** | [Debian package](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_amd64.deb) · [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_amd64.AppImage) · Tested on Ubuntu 24.04 |
 
-Choose one x64 package. The preview installers are unsigned. [Release notes](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.1) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.1/SHA256SUMS.txt)
+Choose one x64 package. The preview installers are unsigned. [Release notes](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.2) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/SHA256SUMS.txt)
 
-Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, aligned stem export, AI Studio and 28 local MCP tools. Keep your original projects and save preview sessions as .asdp. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#desktop) · [Preview guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51384196894)
+Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, aligned stem export, AI Studio and 28 local MCP tools. Keep your original projects and save preview sessions as .asdp. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#desktop) · [Preview guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51450021492)
 
 Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upgrading from 4.0.4 or earlier, save your work and quit Studio first. Starting with 4.0.5, choose **Audacity Studio → Check for Updates…** to manage automatic updates.
 
