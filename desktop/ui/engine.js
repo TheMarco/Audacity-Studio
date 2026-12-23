@@ -118,18 +118,35 @@ export function replaceRange(track,index,range,changed){
     return out;
   }));
 }
-export function processing(track,clip){
+export function processing(track,clip,parent=clip){
   const channels=clipAudio(track,clip);
   let wave;
   const source=()=>[wave??=floatWave(channels)];
   const effect=async args=>pcm((await job({op:'effect',...args,float32:true},source())).files[0]);
+  // Repair interpolates from up to twice the selection length on each side.
+  // Keep this window inside the clicked clip, even after a split or a trim.
+  const before=Math.min(256,clip.start-parent.start);
+  const after=Math.min(256,parent.start+parent.frames-clip.start-clip.frames);
+  const repairError=clip.frames<1||clip.frames>128||before<0||after<0||before+after===0
+    ?'Zoom in and select 1 to 128 damaged samples. Leave clean audio on at least one side.':'';
+  async function repair(){
+    if(repairError)throw Error(repairError);
+    const frames=before+clip.frames+after;
+    const input=floatWave(clipAudio(track,{start:clip.start-before,frames}));
+    const {files}=await job({op:'effect',plugin:'builtin:Repair',float32:true,
+      t0:before/RATE,t1:(before+clip.frames)/RATE},[input]);
+    const output=pcm(files[0]);
+    if(output.length!==channels.length||output.some(ch=>ch.length!==frames))
+      throw Error('Repair returned an incompatible audio range.');
+    return output.map(ch=>ch.slice(before,before+clip.frames));
+  }
   const base={name:track.name,channels,rate:RATE};
   return {
-    effects:{...base,
+    effects:{...base,repairError,
       catalog:async()=>(await job({op:'effects'})).state,
       parameters:async plugin=>(await job({op:'parameters',plugin})).state,
       loudness:async()=>(await job({op:'loudness'},source())).state,
-      apply:(plugin,params)=>effect({plugin,params})},
+      apply:(plugin,params)=>plugin==='builtin:Repair'?repair():effect({plugin,params})},
     spectrum:{...base,apply:async({start,end,low,high,gain})=>{
       const audio=await effect({plugin:gain<=-96?'nyquist:spectral-delete':'nyquist:SpectralEditParametricEQ',
         params:gain<=-96?{}:{'CONTROL-GAIN':gain},t0:start/RATE,t1:end/RATE,low,high});

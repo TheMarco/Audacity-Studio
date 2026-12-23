@@ -280,7 +280,7 @@ function numericEditor(param, current, onChange) {
 
 // Opens the effects browser for one clip. `channels` is treated as immutable.
 // Resolves with NEW planar Float32Array[] on Apply, null on close.
-export async function editEffects({ name, channels, rate, catalog, parameters, apply, loudness, sourceSlot, sourceMode=false }) {
+export async function editEffects({ name, channels, rate, catalog, parameters, apply, loudness, repairError, sourceSlot, sourceMode=false }) {
   if (typeof document === 'undefined') throw new Error('editEffects needs a browser DOM');
   if (typeof catalog !== 'function' || typeof parameters !== 'function' || typeof apply !== 'function') {
     throw new Error('editEffects needs catalog, parameters and apply callbacks');
@@ -441,6 +441,13 @@ export async function editEffects({ name, channels, rate, catalog, parameters, a
         descEl.textContent = spec && typeof spec === 'object' && spec.description ? String(spec.description) : '';
         renderParams();
         $('.fx-params').hidden=false;
+        if(entry.id==='builtin:Repair'){
+          const count=source[0].length;
+          rowsEl.replaceChildren(el('p','fx-empty',repairError||'Repair will rebuild the selection from the surrounding audio.'));
+          setStatus(`${count.toLocaleString()} ${count===1?'sample':'samples'} selected · 128 maximum`,false);
+          applyBtn.disabled=previewBtn.disabled=Boolean(repairError);
+          return;
+        }
         applyBtn.disabled = previewBtn.disabled = resetBtn.disabled = false;
         setStatus(`${params.length} parameter${params.length === 1 ? '' : 's'} ready.`, false);
       } catch (err) {

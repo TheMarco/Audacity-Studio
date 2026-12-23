@@ -2000,6 +2000,8 @@ private struct MultitrackClipView: View {
                 store.selectedClipId = clip.id
                 store.switchEditorMode(.waveform)
             }
+            Button("Split Stems…") { store.openStemSplit(track: track, clip: clip) }
+                .disabled(store.telemetry.recording)
             Divider()
             Button("Split Clip at Playhead (Razor)") { store.razorSplit(trackId: track.id, at: store.telemetry.playhead) }
             Button("Duplicate Clip") { store.duplicateClip(trackId: track.id, clipId: clip.id) }

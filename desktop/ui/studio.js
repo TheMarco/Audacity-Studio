@@ -781,7 +781,7 @@ async function editAudio(mode){
   if(!clip)return;
   if(t.sourceFX)throw Error(frozenHint);
   const part=range?{...clip,start:clip.start+range.start,frames:range.end-range.start}:clip;
-  const {effects,spectrum}=processing(t,part);
+  const {effects,spectrum}=processing(t,part,clip);
   const result=await (mode==='spectrum'?editSpectrum(spectrum):editEffects(effects));
   if(!result)return;
   const edited=replaceRange(t,j,range,result);

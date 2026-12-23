@@ -776,7 +776,13 @@ struct StudioRootWorkspaceView: View {
         .sheet(item: $store.activeSheet) { sheet in
             switch sheet {
             case .effect(let fx):
-                EffectStudioSheetView(store: store, sheet: fx)
+                if fx.pluginId == "builtin:Repair" && fx.slotIndex == nil {
+                    RepairSheet(store: store)
+                } else {
+                    EffectStudioSheetView(store: store, sheet: fx)
+                }
+            case .splitStems(let source):
+                SplitStemsSheet(store: store, source: source)
             case .nyquistPrompt:
                 NyquistPromptSheetView(store: store)
             case .plotSpectrum:

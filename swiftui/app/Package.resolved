@@ -1,0 +1,15 @@
+{
+  "originHash" : "4fe60e22429851a2e16562cee4907db8087fe24ba4fe4c81ac6bfad09bfbc0b3",
+  "pins" : [
+    {
+      "identity" : "demucs-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/SplitFireAI/demucs-swift.git",
+      "state" : {
+        "revision" : "326ca71a2297bb9f20da56c67bd1d0701b6a3235",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}

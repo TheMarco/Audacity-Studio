@@ -28,7 +28,7 @@ ComponentInterfaceSymbol Repair::GetSymbol() const
 
 ::TranslatableString Repair::GetDescription() const
 {
-    return ::TranslatableString("effects-repair", "Sets the peak amplitude of a one or more tracks");
+    return ::TranslatableString("effects-repair", "Rebuilds up to 128 damaged samples using the surrounding audio.");
 }
 
 // EffectDefinitionInterface implementation
@@ -47,6 +47,7 @@ bool Repair::IsInteractive() const
 
 bool Repair::Process(EffectInstance&, EffectSettings&)
 {
+    mLastError.clear();
     // This may be too much copying for Repair. To support Cancel, may be
     // able to copy much less.
     // But for now, Cancel isn't supported without this.
@@ -62,10 +63,14 @@ bool Repair::Process(EffectInstance&, EffectSettings&)
         const double trackEnd = track->GetEndTime();
         const double repair_t1 = std::min(mT1, trackEnd);
         const double repair_deltat = repair_t1 - repair_t0;
-        if (repair_deltat > 0) { // selection is within track audio
+        if (repair_deltat > 0 && !track->IsEmpty(repair_t0, repair_t1)) {
             const auto repair0 = track->TimeToLongSamples(repair_t0);
             const auto repair1 = track->TimeToLongSamples(repair_t1);
             const auto repairLen = repair1 - repair0;
+            if (repairLen <= 0) {
+                mLastError = TranslatableString("effects-repair", "Select at least one sample of audio to repair.").translated().toStdString();
+                return false;
+            }
             if (TimeStretching::HasPitchOrSpeed(*track, repair_t0, repair_t1)) {
                 mLastError
                     = TranslatableString("effects-repair", "The Repair effect cannot be applied within stretched or shrunk clips")
@@ -75,7 +80,7 @@ bool Repair::Process(EffectInstance&, EffectSettings&)
             }
             if (repairLen > 128) {
                 mLastError = TranslatableString("effects-repair",
-                                                "The Repair effect is intended to be used on very short sections of damaged audio (up to 128 samples).\n\nZoom in and select a tiny fraction of a second to repair.")
+                                                "Zoom in and select just the click or glitch. Repair accepts up to 128 samples.")
                              .translated().toStdString();
                 bGoodResult = false;
                 break;
@@ -115,6 +120,10 @@ bool Repair::Process(EffectInstance&, EffectSettings&)
     }
 done:
 
+    if (bGoodResult && count == 0) {
+        mLastError = TranslatableString("effects-repair", "Select a click or glitch inside an audio clip to repair.").translated().toStdString();
+        return false;
+    }
     if (bGoodResult) {
         outputs.Commit();
     }

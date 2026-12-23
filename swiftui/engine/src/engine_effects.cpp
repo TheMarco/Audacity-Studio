@@ -1101,6 +1101,12 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
         st.setError("Effect range must be finite");
         return false;
     }
+    // Repair needs a specific defect. Never expand an empty range to the whole project.
+    auto* repair = dynamic_cast<::Repair*>(plugin);
+    if (repair && t1 <= t0) {
+        st.setError("Zoom in and select 1 to 128 damaged samples inside an audio clip before using Repair.");
+        return false;
+    }
     // P0.5 FIX: Stop playback before destructive track mutation so AudioIO can never read freed blocks!
     if (!isNoiseProfile && plugin->GetType() != EffectTypeAnalyze) {
         stopStreamAndReset(st);
@@ -1212,6 +1218,10 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
     bool ok = plugin->DoEffect(settings, finder, rate, &list, &factory, region,
                                EffectManager::kConfigured, nullptr);
     selGuard.restore();
+    if (!ok && repair) {
+        const auto error = repair->GetLastError();
+        st.setError(error.empty() ? "Repair could not rebuild this selection. Leave some undamaged audio beside it." : error);
+    }
     if (auto* scan = dynamic_cast<FindClippingBase*>(plugin); ok && scan && !scan->RegionsFound()) {
         appendEffectMessage("No clipping detected.");
         return true;

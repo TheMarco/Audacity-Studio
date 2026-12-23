@@ -860,6 +860,7 @@ struct ActiveEffectSheet: Identifiable, Equatable {
 /// Unified single modal sheet state — guarantees two sheets can NEVER stack or strand `hasOpenSheet = true`!
 enum ActiveStudioSheet: Identifiable {
     case effect(ActiveEffectSheet)
+    case splitStems(StemSource)
     case nyquistPrompt
     case plotSpectrum
     case contrast
@@ -876,6 +877,7 @@ enum ActiveStudioSheet: Identifiable {
     var id: String {
         switch self {
         case .effect(let s): return "effect_\(s.id.uuidString)"
+        case .splitStems(let source): return "stems_\(source.id.uuidString)"
         case .nyquistPrompt: return "nyquistPrompt"
         case .plotSpectrum:  return "plotSpectrum"
         case .contrast:      return "contrast"

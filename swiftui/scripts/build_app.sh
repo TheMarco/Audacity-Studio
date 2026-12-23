@@ -59,6 +59,7 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources/share"
 cp "${SWIFT_BIN_DIR}/AudacityStudio" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"
 cp "${AU4_ROOT}/desktop/src-tauri/update-key.pub" "${APP_BUNDLE}/Contents/Resources/"
 cp "${AU4_ROOT}/LICENSE.txt" "${APP_BUNDLE}/Contents/Resources/"
+cp "${APP_SRC}/.build/checkouts/demucs-swift/LICENSE" "${APP_BUNDLE}/Contents/Resources/Demucs-LICENSE.txt"
 cp "${ROOT_DIR}/artwork/Studio-Pulse.icns" "${APP_BUNDLE}/Contents/Resources/"
 
 # Copy SwiftPM resource bundle (contains compiled default.metallib) to Contents/Resources ONLY

@@ -83,8 +83,8 @@ struct WaveformEditorView: View {
 
     private func viewRange(for track: TrackModel) -> (Double, Double) {
         let dur = trackDuration(for: track)
-        let f0 = max(0.0, min(1.0 - 0.0005, store.waveformViewStartFrac))
-        let f1 = max(f0 + 0.0005, min(1.0, store.waveformViewEndFrac))
+        let f0 = max(0.0, min(1.0 - store.minimumWaveformSpan, store.waveformViewStartFrac))
+        let f1 = max(f0 + store.minimumWaveformSpan, min(1.0, store.waveformViewEndFrac))
         return (f0 * dur, f1 * dur)
     }
 
@@ -258,6 +258,33 @@ struct WaveformEditorView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(StudioTheme.border).frame(height: 1) }
     }
 
+    // Bind each menu to its own visible clip. Moving the pointer into a menu
+    // ends the hover gesture, so hoverTimeSec cannot identify the target.
+    private func waveformTargets(_ track: TrackModel, from start: Double, to end: Double, width: CGFloat) -> some View {
+        let scale = width / CGFloat(max(0.001, end - start))
+        return ZStack(alignment: .leading) {
+            Color.clear
+            ForEach(track.clips ?? []) { clip in
+                let lo = max(start, clip.start)
+                let hi = min(end, clip.end)
+                if hi > lo {
+                    Color.clear
+                        .frame(width: CGFloat(hi - lo) * scale)
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button("Split Stems…") { store.openStemSplit(track: track, clip: clip) }
+                                .disabled(store.telemetry.recording)
+                            Button("Repair…") {
+                                store.selectOnlyWaveTrack(track.id)
+                                store.openEffectEditor("builtin:Repair")
+                            }.disabled(store.telemetry.recording)
+                        }
+                        .offset(x: CGFloat(lo - start) * scale)
+                }
+            }
+        }
+    }
+
     var body: some View {
         let hasClips = !(activeTrack?.clips ?? []).isEmpty
         return VStack(spacing: 0) {
@@ -371,10 +398,10 @@ struct WaveformEditorView: View {
                                             store.waveformViewStartFrac = nextLo
                                             store.waveformViewEndFrac = nextLo + span
                                         case .resizeLeft(let startLo, let fixedHi):
-                                            let nextLo = max(0, min(fixedHi - 0.002, startLo + deltaFrac))
+                                            let nextLo = max(0, min(fixedHi - store.minimumWaveformSpan, startLo + deltaFrac))
                                             store.waveformViewStartFrac = nextLo
                                         case .resizeRight(let fixedLo, let startHi):
-                                            let nextHi = max(fixedLo + 0.002, min(1.0, startHi + deltaFrac))
+                                            let nextHi = min(1, max(fixedLo + store.minimumWaveformSpan, startHi + deltaFrac))
                                             store.waveformViewEndFrac = nextHi
                                         case .none:
                                             break
@@ -506,7 +533,7 @@ struct WaveformEditorView: View {
                                 }
 
                                 // Selection/Seek hit-test surface sits UNDERNEATH draggable selection edges & Floating Gain HUD!
-                                Color.clear
+                                waveformTargets(track, from: viewT0, to: viewT1, width: canvasW)
                                     .contentShape(Rectangle())
                                     .onContinuousHover { phase in
                                         switch phase {
@@ -578,8 +605,7 @@ struct WaveformEditorView: View {
                                                             let nextT = max(0, (selEdgeStartT0 ?? sel.t0) + dt)
                                                             let fixedT1 = selEdgeStartT1 ?? sel.t1
                                                             let lo = min(nextT, fixedT1)
-                                                            var hi = max(nextT, fixedT1)
-                                                            if hi - lo < 0.002 { hi = lo + 0.002 }
+                                                            let hi = max(nextT, fixedT1, lo + 1 / max(1, 2 * nyquist))
                                                             store.setSelection(t0: lo, t1: hi, f0: sel.f0, f1: sel.f1)
                                                         }
                                                         .onEnded { _ in selEdgeStartT0 = nil; selEdgeStartT1 = nil }
@@ -600,8 +626,7 @@ struct WaveformEditorView: View {
                                                             let fixedT0 = selEdgeStartT0 ?? sel.t0
                                                             let nextT = max(0, (selEdgeStartT1 ?? sel.t1) + dt)
                                                             let lo = min(fixedT0, nextT)
-                                                            var hi = max(fixedT0, nextT)
-                                                            if hi - lo < 0.002 { hi = lo + 0.002 }
+                                                            let hi = max(fixedT0, nextT, lo + 1 / max(1, 2 * nyquist))
                                                             store.setSelection(t0: lo, t1: hi, f0: sel.f0, f1: sel.f1)
                                                         }
                                                         .onEnded { _ in selEdgeStartT0 = nil; selEdgeStartT1 = nil }

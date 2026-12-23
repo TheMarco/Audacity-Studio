@@ -65,6 +65,13 @@ bool  au_import_file(const char* path, int64_t target_track_id, double insert_ti
 /// Import 1-24 mono/stereo files as stems: decode all first, then attach one
 /// wave track per file named `names[i]` with all clips aligned to insert_time.
 bool  au_import_stems(const char* const* paths, const char* const* names, int count, double insert_time);
+/// Read just the visible clip, including pitch, stretch and envelope, before
+/// track / master processing. Pass two null buffers to query the frame count.
+int au_clip_stem_audio(int64_t track_id, int64_t clip_id, float* left, float* right, int frames);
+/// Two planar float buffers per part, left then right. Insert at the original
+/// clip position and mute either the source track or the new parts in one edit.
+bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
+                       const float* const* planes, int count, int frames, bool mute_source);
 bool  au_import_raw(const char* path, int channels, double sample_rate, int encoding_bits, bool is_float, bool big_endian, int64_t byte_offset);
 bool  au_import_labels(const char* path);
 

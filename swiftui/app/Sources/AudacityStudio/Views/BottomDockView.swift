@@ -223,11 +223,11 @@ private struct StudioStatusRibbon: View {
                         value: Binding(
                             get: { log2(store.waveformTimeZoom) },
                             set: { logZoom in
-                                let targetSpan = max(0.0005, min(1.0, 1.0 / pow(2.0, logZoom)))
+                                let targetSpan = max(store.minimumWaveformSpan, min(1.0, 1.0 / pow(2.0, logZoom)))
                                 store.setWaveformZoom(span: targetSpan)
                             }
                         ),
-                        range: 0.0...log2(2000.0),
+                        range: 0.0...log2(1 / store.minimumWaveformSpan),
                         defaultValue: 0.0,
                         accent: Color(white: 0.65),
                         valueFormatter: { String(format: "%.2f×", pow(2, $0)) },

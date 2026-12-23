@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {jobRequest,jobResult,replaceClip,replaceRange,renderedLayout,clipAudio,floatWave} from '../ui/engine.js';
+import {jobRequest,jobResult,replaceClip,replaceRange,renderedLayout,clipAudio,floatWave,processing} from '../ui/engine.js';
 import {decodeWav} from '../ui/wav.js';
-import {makeTrack,split,pack,unpack} from '../ui/session.js';
+import {makeTrack,split,pack,unpack,RATE} from '../ui/session.js';
 
 test('binary job preserves Unicode and unaligned binary payloads',()=>{
   const input=jobRequest({op:'save',title:'Mélodie 🎧'},[Uint8Array.of(6,5),Uint8Array.of(4)]);
@@ -17,6 +17,35 @@ test('binary job preserves Unicode and unaligned binary payloads',()=>{
 test('32-bit intermediate files preserve headroom and low-level detail',()=>{
   const ch=[Float32Array.of(-1.1,1.345,0,1e-9),Float32Array.of(.3,0,-1.405,-1e-9)];
   assert.deepEqual(decodeWav(floatWave(ch)).channels,ch);
+});
+test('Repair passes clean context from the same clip and returns only the selected samples',async t=>{
+  const track=makeTrack('Takes',[Float32Array.from({length:900},(_,i)=>i/1024)]);
+  const clip={start:100,frames:700};
+  const choose=frames=>processing(track,{start:120,frames},clip).effects;
+  const original=globalThis.__TAURI__;
+  t.after(()=>{if(original===undefined)delete globalThis.__TAURI__;else globalThis.__TAURI__=original});
+  let calls=0;
+  globalThis.__TAURI__={core:{invoke:async(cmd,bytes)=>{
+    calls++;
+    assert.equal(cmd,'engine_job');
+    const end=4+new DataView(bytes.buffer).getUint32(0,true);
+    const req=JSON.parse(new TextDecoder().decode(bytes.slice(4,end)));
+    assert.equal(req.plugin,'builtin:Repair');
+    assert.equal(req.t0,20/RATE);
+    assert.equal(req.t1,148/RATE);
+    const [audio]=decodeWav(bytes.slice(end).buffer).channels;
+    assert.deepEqual(audio,track.channels[0].slice(100,100+20+128+256));
+    audio.fill(-1,20,148);
+    const wav=floatWave([audio]),reply=new Uint8Array(10+wav.byteLength);
+    reply.set([2,0,0,0,123,125]);
+    new DataView(reply.buffer).setUint32(6,wav.byteLength,true);
+    reply.set(new Uint8Array(wav),10);
+    return reply.buffer;
+  }}};
+  await assert.rejects(choose(129).apply('builtin:Repair'),/128/);
+  await assert.rejects(processing(track,{start:100,frames:64}).effects.apply('builtin:Repair'),/clean audio/);
+  assert.deepEqual(await choose(128).apply('builtin:Repair'),[new Float32Array(128).fill(-1)]);
+  assert.equal(calls,1);
 });
 test('changing a split clip leaves its neighbors and undo snapshot intact',()=>{
   const t=makeTrack('Input',[Float32Array.of(1,2,3,4,5,6)]);

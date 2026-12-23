@@ -1,5 +1,6 @@
 import XCTest
 import CAudacityEngine
+import Demucs
 @testable import AudacityStudio
 
 final class EditorTests: XCTestCase {
@@ -175,6 +176,10 @@ final class EditorTests: XCTestCase {
         }
         XCTAssertEqual(store.waveformViewStartFrac, 0, accuracy: 1e-8)
         XCTAssertEqual(store.waveformViewEndFrac, 1, accuracy: 1e-8)
+        store.snapshot.duration = 3600
+        store.snapshot.sampleRate = 48000
+        store.setWaveformZoom(span: 0)
+        XCTAssertEqual(3600 * 48000 / store.waveformTimeZoom, 256, accuracy: 1e-4)
     }
 
     @MainActor
@@ -227,7 +232,7 @@ final class EditorTests: XCTestCase {
     }
 
     @MainActor
-    func testEditorCommands() throws {
+    func testEditorCommands() async throws {
         // The engine is process-wide. Run the command sequence in a single
         // isolated session, without starting the application or audio devices.
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -474,5 +479,79 @@ final class EditorTests: XCTestCase {
         store.joinClips(trackId: source, entireTrack: true)
         XCTAssertEqual(store.selectedTrack?.clips?.count, 1)
         XCTAssertEqual(store.selectedClip?.end, 1)
+
+        try await checkRepairAndStems(store)
+    }
+
+    @MainActor
+    private func checkRepairAndStems(_ store: StudioStore) async throws {
+        XCTAssertTrue(au_project_new(48000))
+        let id = au_track_add_wave("Takes", 1, 48000)
+        XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", id, 0, 3, -1, -1, "{}"))
+        XCTAssertTrue(au_clip_split_at(id, 1))
+        XCTAssertTrue(store.refreshSnapshot())
+        store.selectOnlyWaveTrack(id)
+        for count in [0, 1, 128, 129] {
+            store.setSelection(t0: 1.25, t1: 1.25 + Double(count) / 48000)
+            let range = RepairRange(store.snapshot)
+            XCTAssertEqual(range.samples, Double(count))
+            XCTAssertEqual(range.canRepair, (1...128).contains(count))
+        }
+        store.setSelection(t0: 4, t1: 4.001)
+        XCTAssertFalse(RepairRange(store.snapshot).canRepair)
+        let track = try XCTUnwrap(store.selectedTrack)
+        let second = try XCTUnwrap(track.clips?.last)
+        store.selectedClipId = track.clips?.first?.id
+        store.openStemSplit(track: track, clip: second)
+        guard case .splitStems(let source) = store.activeSheet else { return XCTFail("Missing split sheet") }
+        store.activeSheet = nil
+        XCTAssertFalse(source.muteByDefault)
+        let input = try StemAudio.read(source, mix: .two)
+        XCTAssertEqual(input.left.count, 96000)
+        XCTAssertTrue(input.left == input.right)
+        XCTAssertGreaterThan(input.left.max() ?? 0, 0.2)
+        let initialIndex = store.snapshot.historyIndex
+        var parts = ["Vocals", "Instrumental"].map { SeparatedPart(name: $0, left: input.left, right: input.right) }
+        var invalid = input.right
+        invalid[0] = .nan
+        let bad = SeparatedPart(name: "Invalid", left: input.left, right: invalid)
+        XCTAssertThrowsError(try store.addSeparatedParts([parts[0], bad], to: source, muteSource: true))
+        XCTAssertTrue(store.refreshSnapshot())
+        XCTAssertEqual(store.snapshot.tracks.count, 1)
+        XCTAssertEqual(store.snapshot.historyIndex, initialIndex)
+        XCTAssertTrue(source.matches(store.snapshot))
+
+        // Opt in to a real inference run with previously downloaded test models.
+        // Normal CI never downloads weights or requires a Metal device.
+        if let folder = ProcessInfo.processInfo.environment["STUDIO_TEST_STEM_MODELS"] {
+            DemucsEngine.configureCacheDirectory(URL(fileURLWithPath: folder, isDirectory: true))
+            let engine = DemucsEngine()
+            _ = try await engine.load(.fourStem)
+            parts = try await input.separate(using: engine, mix: .two, progress: { _ in })
+            XCTAssertEqual(parts.map(\.name), ["Vocals", "Instrumental"])
+            XCTAssertTrue(input.left.indices.allSatisfy {
+                abs(parts[0].left[$0] + parts[1].left[$0] - input.left[$0]) < 1e-6
+            })
+        }
+        for muteSource in [false, true] {
+            // Undo recreates the clip. Reopen the sheet on the restored instance.
+            let current = try XCTUnwrap(store.snapshot.tracks.first)
+            let target = StemSource(track: current, clip: try XCTUnwrap(current.clips?.last), projectRate: 48000)
+            try store.addSeparatedParts(parts, to: target, muteSource: muteSource)
+            XCTAssertEqual(store.editorMode, .multitrack)
+            XCTAssertEqual(store.snapshot.historyIndex, initialIndex + 1)
+            XCTAssertEqual(store.snapshot.tracks.map(\.name), ["Takes", "Vocals", "Instrumental"])
+            XCTAssertEqual(store.snapshot.tracks.first?.mute, muteSource)
+            for added in store.snapshot.tracks.dropFirst() {
+                XCTAssertEqual(added.mute, !muteSource)
+                XCTAssertEqual(added.clips?.first?.start, 1)
+                XCTAssertEqual(added.clips?.first?.duration, 2)
+                XCTAssertEqual(added.sampleRate, 48000)
+            }
+            store.undo()
+            XCTAssertEqual(store.snapshot.tracks.count, 1)
+            XCTAssertEqual(store.snapshot.tracks.first?.mute, false)
+            XCTAssertEqual(store.snapshot.historyIndex, initialIndex)
+        }
     }
 }

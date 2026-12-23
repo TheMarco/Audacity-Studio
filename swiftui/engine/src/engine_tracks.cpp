@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 using namespace au_studio;
@@ -679,6 +680,91 @@ bool au_clip_delete(int64_t track_id, int64_t clip_id, bool ripple) {
         }
         st.collapseSelectionAt(t0);
         st.pushUndo(ripple ? "Ripple Deleted Clip" : "Deleted Clip", ripple ? "Ripple Delete" : "Delete Clip");
+        return true;
+    } AU_CATCH_ALL_RET(false)
+}
+
+int au_clip_stem_audio(int64_t track_id, int64_t clip_id, float* left, float* right, int frames) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* track = st.findWaveTrack(track_id);
+        auto clip = track ? st.findClip(track, clip_id) : nullptr;
+        if (!clip || track->NChannels() < 1 || track->NChannels() > 2) return 0;
+        const auto start = clip->GetPlayStartSample();
+        const auto length = clip->GetPlayEndSample() - start;
+        if (length <= 0 || length > std::numeric_limits<int>::max()) return 0;
+        if (!left && !right) return static_cast<int>(length.as_size_t());
+        if (!left || !right || length != frames) return 0;
+
+        // Reading the clip directly avoids changing selection, solo, mute or
+        // transport state to isolate a track for a temporary mixdown.
+        auto seq = StretchingSequence::Create(*track, {clip});
+        if (!seq) return 0;
+        constexpr int block = 16384;
+        std::vector<double> gains(block);
+        for (int offset = 0; offset < frames;) {
+            const int n = std::min(block, frames - offset);
+            float* output[] = {left + offset, right + offset};
+            if (!seq->GetFloats(output, start + offset, n, false)) return 0;
+            clip->GetEnvelope().GetValues(gains.data(), n, (start + offset).as_double() / track->GetRate(),
+                                          1.0 / track->GetRate());
+            for (int i = 0; i < n; ++i) {
+                output[0][i] *= gains[i];
+                if (track->NChannels() == 2) output[1][i] *= gains[i];
+                else output[1][i] = output[0][i];
+            }
+            offset += n;
+        }
+        return frames;
+    } AU_CATCH_ALL_RET(0)
+}
+
+bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
+                       const float* const* planes, int count, int frames, bool mute_source) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* source = st.findWaveTrack(track_id);
+        auto clip = source ? st.findClip(source, clip_id) : nullptr;
+        if (!clip || !names || !planes || frames < 1 || count < 2 || count > 6 ||
+            clip->GetPlayEndSample() - clip->GetPlayStartSample() != frames) return false;
+
+        auto& factory = WaveTrackFactory::Get(*st.project);
+        std::vector<std::shared_ptr<WaveTrack>> parts;
+        for (int i = 0; i < count; ++i) {
+            if (!names[i] || !*names[i]) return false;
+            auto part = factory.Create(2, floatSample, source->GetRate());
+            for (int ch = 0; ch < 2; ++ch) {
+                auto* data = planes[2*i + ch];
+                if (!data || !std::all_of(data, data + frames, [](float x){ return std::isfinite(x); })) return false;
+                part->Append(ch, reinterpret_cast<constSamplePtr>(data), floatSample, frames);
+            }
+            part->Flush();
+            part->MoveTo(clip->GetPlayStartTime());
+            part->SetName(utf8ToWx(names[i]));
+            part->GetClip(0)->SetName(part->GetName());
+            part->SetMute(!mute_source);
+            part->SetSolo(mute_source && source->GetSolo());
+            part->SetVolume(source->GetVolume());
+            part->SetPan(source->GetPan());
+            parts.push_back(std::move(part));
+        }
+        auto& history = ProjectHistory::Get(*st.project);
+        history.ModifyState(false);
+        try {
+            if (mute_source) {
+                source->SetMute(true);
+                source->SetSolo(false);
+            }
+            auto& list = TrackList::Get(*st.project);
+            for (auto& part : parts) list.Add(part);
+            st.pushUndo("Split clip into " + std::to_string(count) + " stems", "Split Stems");
+        } catch (...) {
+            history.RollbackState();
+            st.syncSelectionFromViewInfo();
+            throw;
+        }
         return true;
     } AU_CATCH_ALL_RET(false)
 }

@@ -21,7 +21,9 @@ export async function sourceEditor(track,commit,listen,stop,available){
   const fx=channels=>processing({name:track.name,channels},{start:0,frames:channels[0].length}).effects;
   // Share one discovery pass across all processors in this edit.
   let discovery;
-  const catalog=()=>discovery??=fx(track.channels).catalog().then(filterProcessEffects);
+  // A whole-source processor has no selection or clean samples outside it.
+  const catalog=()=>discovery??=fx(track.channels).catalog().then(list=>
+    filterProcessEffects(list).filter(entry=>entry.id!=='builtin:Repair'));
   async function process(channels,slot){
     report.textContent='Rendering '+slot.name+'…';
     let id=slot.id;

@@ -107,7 +107,12 @@ final class StudioStore {
         didSet { workspaceDefaults.set(waveformMagnification.rawValue, forKey: "Studio.waveformMagnification") }
     }
     var timelineMagnification: Double { Double(pixelsPerSecond / fittedScale) }
-    var waveformTimeZoom: Double { 1 / max(0.0005, waveformViewEndFrac - waveformViewStartFrac) }
+    // A fixed 2000x ceiling makes a 128-sample repair unreachable on long recordings.
+    var minimumWaveformSpan: Double {
+        let rate = max(1, selectedTrack?.sampleRate ?? snapshot.sampleRate)
+        return min(0.0005, max(0.001, 256 / rate) / activeTrackDuration)
+    }
+    var waveformTimeZoom: Double { 1 / max(minimumWaveformSpan, waveformViewEndFrac - waveformViewStartFrac) }
     var pixelsPerSecond: CGFloat = 95.0
     var lastViewportWidth: CGFloat = 1040.0
     var multitrackScrollOffset: CGFloat = 0.0
@@ -1215,8 +1220,8 @@ final class StudioStore {
     }
 
     func setWaveformZoom(span targetSpan: Double, anchorViewportFrac: CGFloat? = nil) {
-        let clamped = max(0.0005, min(1.0, targetSpan))
-        let curSpan = max(0.0005, waveformViewEndFrac - waveformViewStartFrac)
+        let clamped = max(minimumWaveformSpan, min(1.0, targetSpan))
+        let curSpan = max(minimumWaveformSpan, waveformViewEndFrac - waveformViewStartFrac)
         let factor = CGFloat(curSpan / clamped)
         zoom(by: factor, anchorViewportFrac: anchorViewportFrac)
     }
@@ -1225,8 +1230,8 @@ final class StudioStore {
     func zoom(by factor: CGFloat, anchorViewportFrac: CGFloat? = nil) {
         guard factor.isFinite && factor > 1e-6 else { return }
         if editorMode == .waveform {
-            let span = max(1e-5, waveformViewEndFrac - waveformViewStartFrac)
-            let nextSpan = max(0.0005, min(1.0, span / Double(factor)))
+            let span = max(minimumWaveformSpan, waveformViewEndFrac - waveformViewStartFrac)
+            let nextSpan = max(minimumWaveformSpan, min(1.0, span / Double(factor)))
             let anchorF: Double
             if let f = anchorViewportFrac {
                 anchorF = max(0.0, min(1.0, Double(f)))
@@ -1284,9 +1289,9 @@ final class StudioStore {
         if editorMode == .waveform {
             let dur = activeTrackDuration
             let pad = sel.duration * 0.08
-            let start = min(1 - 0.0005, max(0, (sel.t0 - pad) / dur))
+            let start = min(1 - minimumWaveformSpan, max(0, (sel.t0 - pad) / dur))
             waveformViewStartFrac = start
-            waveformViewEndFrac = min(1, max(start + 0.0005, (sel.t1 + pad) / dur))
+            waveformViewEndFrac = min(1, max(start + minimumWaveformSpan, (sel.t1 + pad) / dur))
         } else {
             let targetW = max(1, lastViewportWidth - 40)
             let span = max(0.02, sel.duration * 1.12)

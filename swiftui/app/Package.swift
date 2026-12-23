@@ -14,6 +14,9 @@ let package = Package(
     products: [
         .executable(name: "AudacityStudio", targets: ["AudacityStudio"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/SplitFireAI/demucs-swift.git", exact: "0.1.0")
+    ],
     targets: [
         .systemLibrary(
             name: "CAudacityEngine",
@@ -21,7 +24,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "AudacityStudio",
-            dependencies: ["CAudacityEngine"],
+            dependencies: ["CAudacityEngine", .product(name: "Demucs", package: "demucs-swift")],
             path: "Sources/AudacityStudio",
             resources: [
                 .process("Shaders")

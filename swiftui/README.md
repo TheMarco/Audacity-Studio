@@ -11,7 +11,7 @@ Open **Audacity Studio → Check for Updates…** to check immediately, adjust t
 - **`swiftui/engine/`** — Headless C++ / Objective-C++ AU3 engine shared library (`libAudacityEngine.dylib`) + C ABI ([`include/audacity_engine.h`](engine/include/audacity_engine.h)):
   - Links Audacity 4.0.2's `au3/libraries`, `au3/modules/import-export`, `src/effects/builtin_collection`, `libnyquist`, `vst_sdk_3`, `au3-audio-unit`, PortAudio/CoreAudio, SoXR, SoundTouch, SBSMS, and SQLite `.aup3`/`.aup4` project storage without QtQuick/QML or wxWidgets GUI.
   - Registers all built-in C++ effects, generators, and analyzers, all bundled Nyquist `.ny` plugins + Nyquist Prompt IDE, macOS Audio Units (with native Cocoa UI hosting), and VST3 plugins (with native `IPlugView` NSView hosting).
-- **`swiftui/app/`** — Native macOS SwiftUI + Metal frontend (`Swift 5.10+`, macOS 14+ Apple Silicon):
+- **`swiftui/app/`** — Native macOS SwiftUI + Metal frontend (`Swift 6.2+`, macOS 14+ Apple Silicon):
   - **120fps Metal GPU Shaders** ([`AudioShaders.metal`](app/Sources/AudacityStudio/Shaders/AudioShaders.metal)) for anti-aliased Peak+RMS waveforms and Adobe Audition Magma/Cyan/Grayscale STFT Spectral Frequency Display.
   - **Multitrack Editor**: Pixel-locked scrolling time ruler, Audition track headers (`M`/`S`/`R`/`I`, pan knob, gain slider, FX badge, mini-meter, automation & spectral toggles), Move / Time Select / Razor / Razor-All / Slip / Envelope / Spectral Box / Time-Stretch tools, fade handles, equal-power crossfades, AU3 volume automation overlays, marker tracks, and drag-and-drop import.
   - **Waveform + Spectral Frequency Editor**: Split dual-channel Metal waveform + spectrogram, Spectral Marquee selection with Spectral Delete/EQ/Noise Print capture, and Audition's floating *Adjust Amplitude* HUD.
@@ -19,7 +19,7 @@ Open **Audacity Studio → Check for Updates…** to check immediately, adjust t
 
 ## Requirements (macOS Apple Silicon)
 
-- macOS 14.0+ (arm64) & Xcode Command Line Tools (`swift`, `clang++`)
+- macOS 14.0+ (arm64) & Xcode Command Line Tools (Swift 6.2 or newer, `clang++`)
 - Python 3 for packaging the app's native libraries. The build includes Qt in the app bundle. Formats provided by FFmpeg use a separately installed FFmpeg runtime.
 - `cmake`, `ninja`, and Homebrew `qtbase` (for `Qt6::Core`/`Network`/`Gui` used by `au3-strings`, `au3-network-manager`, `au3-musehub`; QtQuick/QML is **not** required):
   ```bash
@@ -66,6 +66,16 @@ Use the magnifying glass in **Media** to filter files and tracks together. Open 
 The grid menu sets the note division. Drag a clip header to move it, its edges to trim, or the diamonds on a hovered or selected clip to fade. A ruler guide shows the proposed edit position or fade duration. Hold Option to bypass the grid while moving, trimming, or selecting time in Multitrack.
 
 In the Inspector, type gain in dB, pan in percent, or selection endpoints in seconds. Press Return to apply or Escape to cancel. Negative pan values move left. When a slider, knob or fader has keyboard focus, use the arrow keys to adjust it, Return to reset it and Escape to release focus.
+
+### Split a clip into stems on your Mac
+
+Right-click a waveform in **Waveform** or a clip in **Multitrack** and choose **Split Stems…**. Choose 2 parts (vocals and instrumental), 4 (vocals, drums, bass and other) or 6 (adds guitar and piano). This processes the entire clip you clicked, including its trims. The first use downloads a [Demucs](https://github.com/SplitFireAI/demucs-swift) model. The 2- and 4-part options share a model. Your audio stays on your Mac and no provider credits are required.
+
+Studio places each part on a separate stereo track at the clip’s original start time. **Mute original track** also mutes any other clips on that track, so Studio leaves it off by default on multi-clip tracks. With this option off the new tracks start muted. One Undo removes the stems and restores the original track.
+
+### Repair a click
+
+In **Waveform**, place the playhead at the click and right-click the waveform to choose **Repair…**. Use **Zoom In on Waveform**, drag across just the damaged samples, then reopen **Repair…** and choose **Repair Selection**. Leave clean audio on at least one side. The limit is 128 samples (about 2.67 ms at 48 kHz).
 
 ### Connect Suno
 

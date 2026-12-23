@@ -273,6 +273,39 @@ int main(int argc, char** argv) {
         CHECK(!au_effect_apply_targeted("nyquist:spectral-delete", id, 1, 2, -1, -1, nullptr));
     }
 
+    // 10b. builtin:Repair selection guards: empty + 129-sample selections fail without history, exact 128-sample interior repair is one undoable edit
+    {
+        CHECK(au_project_new(48000.0));
+        int64_t repairTrack = au_track_add_wave("Repair Tone", 1, 48000.0);
+        CHECK(repairTrack >= 0);
+        CHECK(au_effect_apply_targeted("builtin:Tone", repairTrack, 0.0, 4.0, -1.0, -1.0, "{\"Frequency\":440.0,\"Amplitude\":0.5}"));
+        auto repairBase = parseAndFree(au_state_snapshot_json());
+        int repairHistory = repairBase["historyIndex"].GetInt();
+
+        CHECK(!au_effect_apply_targeted("builtin:Repair", repairTrack, 1.0, 1.0, -1.0, -1.0, nullptr));
+        std::string repairEmptyErr = au_engine_last_error();
+        CHECK(!repairEmptyErr.empty());
+        auto repairAfterEmpty = parseAndFree(au_state_snapshot_json());
+        CHECK(repairAfterEmpty["historyIndex"].GetInt() == repairHistory);
+
+        const double repairTooLongEnd = 1.0 + 129.0 / 48000.0;
+        CHECK(!au_effect_apply_targeted("builtin:Repair", repairTrack, 1.0, repairTooLongEnd, -1.0, -1.0, nullptr));
+        std::string repairLongErr = au_engine_last_error();
+        CHECK(repairLongErr.find("128") != std::string::npos);
+        auto repairAfterLong = parseAndFree(au_state_snapshot_json());
+        CHECK(repairAfterLong["historyIndex"].GetInt() == repairHistory);
+
+        const double repairExactEnd = 1.0 + 128.0 / 48000.0;
+        CHECK(au_effect_apply_targeted("builtin:Repair", repairTrack, 1.0, repairExactEnd, -1.0, -1.0, nullptr));
+        auto repairAfterOk = parseAndFree(au_state_snapshot_json());
+        CHECK(repairAfterOk["historyIndex"].GetInt() == repairHistory + 1);
+        CHECK(repairAfterOk["canUndo"].GetBool());
+        CHECK(au_history_undo());
+        auto repairAfterUndo = parseAndFree(au_state_snapshot_json());
+        CHECK(repairAfterUndo["historyIndex"].GetInt() == repairHistory);
+        std::cout << "[TEST] builtin:Repair selection guards PASSED" << std::endl;
+    }
+
     // 11. UX Parity: 0-based Undo/Redo/History Jump Safety (no off-by-one crash & can undo first edit!)
     {
         CHECK(au_project_new(48000.0));
