@@ -906,6 +906,78 @@ char* au_analyze_contrast_json(double fg_t0, double fg_t1, double bg_t0, double 
     } AU_CATCH_ALL_RET(dupCString("{}"))
 }
 
+namespace {
+// Preserve integer lengths for marker labels. Converting the timestamps
+// back into sample counts loses a sample at some clip positions.
+template<typename OnRegion>
+bool scanTrackClipping(WaveTrack& wt, double t0, double t1,
+                       size_t startTh, size_t stopTh, OnRegion onRegion) {
+    double wt0 = t0, wt1 = t1;
+    if (wt1 <= wt0) { wt0 = wt.GetStartTime(); wt1 = wt.GetEndTime(); }
+    wt0 = std::max(wt0, wt.GetStartTime());
+    wt1 = std::min(wt1, wt.GetEndTime());
+    if (wt1 <= wt0) return true;
+
+    const double rate = wt.GetRate();
+    const sampleCount startS = wt.TimeToLongSamples(wt0);
+    const size_t totalS = (wt.TimeToLongSamples(wt1) - startS).as_size_t();
+    if (totalS == 0) return true;
+    wt0 = startS.as_double() / rate;
+
+    auto seq = StretchingSequence::Create(wt, wt.GetClipInterfaces());
+    if (!seq) return false;
+    const bool isStereo = (seq->NChannels() >= 2);
+
+    constexpr size_t kChunk = 65536;
+    std::vector<float> bufL(kChunk, 0.0f), bufR(kChunk, 0.0f);
+
+    size_t clipRun = 0, okRun = 0;
+    size_t runStart = 0;
+    bool inClip = false;
+
+    auto recordRun = [&](size_t s0, size_t s1, size_t count) {
+        onRegion(wt0 + double(s0) / rate, wt0 + double(s1) / rate, count, s1 - s0);
+    };
+
+    size_t processed = 0;
+    while (processed < totalS) {
+        const size_t n = std::min(totalS - processed, kChunk);
+        float* bufs[2] = { bufL.data(), bufR.data() };
+        if (!seq->GetFloats(bufs, startS + static_cast<long long>(processed), n, false))
+            return false;
+        for (size_t j = 0; j < n; ++j) {
+            const size_t i = processed + j;
+            const bool isClipped = std::abs(bufL[j]) >= MAX_AUDIO || (isStereo && std::abs(bufR[j]) >= MAX_AUDIO);
+            if (!inClip) {
+                if (isClipped) {
+                    if (clipRun == 0) runStart = i;
+                    ++clipRun;
+                    if (clipRun >= startTh) { inClip = true; okRun = 0; }
+                } else {
+                    clipRun = 0;
+                }
+            } else {
+                if (isClipped) {
+                    ++clipRun;
+                    okRun = 0;
+                } else {
+                    ++okRun;
+                    if (okRun >= stopTh) {
+                        recordRun(runStart, i - static_cast<size_t>(okRun) + 1, clipRun);
+                        inClip = false;
+                        clipRun = 0;
+                        okRun = 0;
+                    }
+                }
+            }
+        }
+        processed += n;
+    }
+    if (inClip) recordRun(runStart, totalS - okRun, clipRun);
+    return true;
+}
+} // namespace
+
 int au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop_threshold) {
     try {
         auto& st = EngineState::get();
@@ -920,82 +992,73 @@ int au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop
         }
         if (targets.empty()) return 0;
 
-        const size_t startTh = std::max(1, start_threshold);
-        const size_t stopTh = std::max(1, stop_threshold);
+        const size_t startTh = static_cast<size_t>(std::max(1, start_threshold));
+        const size_t stopTh = static_cast<size_t>(std::max(1, stop_threshold));
 
         LabelTrack* lt = nullptr;
         int found = 0;
-        constexpr size_t kChunk = 65536;
-        std::vector<float> bufL(kChunk, 0.0f), bufR(kChunk, 0.0f);
 
         for (WaveTrack* wt : targets) {
-            double wt0 = t0, wt1 = t1;
-            if (wt1 <= wt0) { wt0 = wt->GetStartTime(); wt1 = wt->GetEndTime(); }
-            wt0 = std::max(wt0, wt->GetStartTime());
-            wt1 = std::min(wt1, wt->GetEndTime());
-            if (wt1 <= wt0) continue;
-
-            double rate = wt->GetRate();
-            sampleCount startS = wt->TimeToLongSamples(wt0);
-            const size_t totalS = (wt->TimeToLongSamples(wt1) - startS).as_size_t();
-            if (totalS == 0) continue;
-            wt0 = startS.as_double() / rate;
-
-            auto seq = StretchingSequence::Create(*wt, wt->GetClipInterfaces());
-            if (!seq) continue;
-            const bool isStereo = (seq->NChannels() >= 2);
-
-            size_t clipRun = 0, okRun = 0;
-            size_t runStart = 0;
-            bool inClip = false;
-
-            auto recordRun = [&](size_t s0, size_t s1, size_t count) {
-                if (!lt) lt = LabelTrack::Create(list, wxT("Clipping"));
-                double rt0 = wt0 + double(s0) / rate;
-                double rt1 = wt0 + double(s1) / rate;
-                lt->AddLabel(SelectedRegion(rt0, rt1), utf8ToWx(std::to_string(count) + " of " + std::to_string(s1 - s0)));
-                ++found;
-            };
-
-            size_t processed = 0;
-            while (processed < totalS) {
-                size_t n = std::min(totalS - processed, kChunk);
-                float* bufs[2] = { bufL.data(), bufR.data() };
-                seq->GetFloats(bufs, startS + static_cast<long long>(processed), n, false);
-                for (size_t j = 0; j < n; ++j) {
-                    size_t i = processed + j;
-                    bool isClipped = std::abs(bufL[j]) >= MAX_AUDIO || (isStereo && std::abs(bufR[j]) >= MAX_AUDIO);
-                    if (!inClip) {
-                        if (isClipped) {
-                            if (clipRun == 0) runStart = i;
-                            ++clipRun;
-                            if (clipRun >= startTh) { inClip = true; okRun = 0; }
-                        } else {
-                            clipRun = 0;
-                        }
-                    } else {
-                        if (isClipped) {
-                            ++clipRun;
-                            okRun = 0;
-                        } else {
-                            ++okRun;
-                            if (okRun >= stopTh) {
-                                recordRun(runStart, i - static_cast<size_t>(okRun) + 1, clipRun);
-                                inClip = false;
-                                clipRun = 0;
-                                okRun = 0;
-                            }
-                        }
-                    }
-                }
-                processed += n;
-            }
-            if (inClip) recordRun(runStart, totalS - okRun, clipRun);
+            scanTrackClipping(*wt, t0, t1, startTh, stopTh,
+                [&](double rt0, double rt1, size_t count, size_t length) {
+                    if (!lt) lt = LabelTrack::Create(list, wxT("Clipping"));
+                    lt->AddLabel(SelectedRegion(rt0, rt1),
+                        utf8ToWx(std::to_string(count) + " of " + std::to_string(length)));
+                    ++found;
+                });
         }
 
         if (found > 0) st.pushUndo("Found Clipping", "Find Clipping");
         return found;
     } AU_CATCH_ALL_RET(0)
+}
+
+char* au_track_clipping_json(int64_t track_id, double t0, double t1) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project) {
+            st.setError("No open project");
+            return nullptr;
+        }
+        if (!std::isfinite(t0) || !std::isfinite(t1) || t1 < t0) {
+            st.setError("Invalid time range");
+            return nullptr;
+        }
+        WaveTrack* wt = st.findWaveTrack(track_id);
+        if (!wt) {
+            st.setError("Track not found");
+            return nullptr;
+        }
+
+        constexpr size_t kMaxRegions = 256;
+        size_t count = 0;
+        std::vector<std::pair<double, double>> regions;
+        regions.reserve(kMaxRegions);
+        const bool ok = scanTrackClipping(*wt, t0, t1, 3, 3,
+            [&](double rt0, double rt1, size_t, size_t) {
+                if (regions.size() < kMaxRegions) regions.emplace_back(rt0, rt1);
+                ++count;
+            });
+        if (!ok) {
+            st.setError("Failed to read track audio");
+            return nullptr;
+        }
+
+        rapidjson::Document doc;
+        doc.SetObject();
+        auto& alloc = doc.GetAllocator();
+        doc.AddMember("count", static_cast<uint64_t>(count), alloc);
+        rapidjson::Value arr(rapidjson::kArrayType);
+        for (const auto& r : regions) {
+            rapidjson::Value o(rapidjson::kObjectType);
+            o.AddMember("t0", r.first, alloc);
+            o.AddMember("t1", r.second, alloc);
+            arr.PushBack(o, alloc);
+        }
+        doc.AddMember("regions", arr, alloc);
+        return jsonToCString(doc);
+    } AU_CATCH_ALL_RET(nullptr)
 }
 
 // ============================================================================

@@ -73,10 +73,22 @@ void restoreClips(const QJsonObject& track, const QJsonArray& clips) {
 
 QJsonDocument run(const QJsonObject& request) {
     const auto op = request["op"].toString();
-    const auto plugin = request["plugin"].toString().toUtf8();
+    const auto plugin = op == "denoise" ? QByteArray("builtin:Noise Reduction") : request["plugin"].toString().toUtf8();
     if (op == "effects") return take(au_effects_list_json());
     if (op == "parameters") return take(au_effect_get_params_json(plugin.constData()));
     if (op == "formats") return take(au_export_formats_json());
+    // Jobs have separate projects. Learn the print inside this process, then
+    // remove its audio before importing the actual selection for rendering.
+    if (op == "denoise") {
+        check(au_import_file(file("noise.wav"), -1, 0), "Cannot read the noise print");
+        const auto noise = take(au_state_snapshot_json()).object();
+        const auto rows = noise["tracks"].toArray();
+        check(rows.size() == 1 && rows.first().toObject()["kind"] == "wave", "Expected one noise print");
+        const auto id = rows.first().toObject()["id"].toInteger();
+        check(au_noise_reduction_capture_profile_targeted(id, 0, noise["duration"].toDouble()),
+              "Choose a longer sample of background noise");
+        check(au_track_delete(id), "Cannot remove the noise print track");
+    }
     const auto stems = request["tracks"].toArray();
     if (op == "project") {
         check(au_project_open_version(file(request["extension"] == "aup4" ? "input.aup4" : "input.aup3"), false),
@@ -149,7 +161,8 @@ QJsonDocument run(const QJsonObject& request) {
         return QJsonDocument(QJsonObject{{"tracks",exported}, {"markers",markers}});
     }
     if (op == "loudness") return take(au_analyze_loudness_json(0, snapshot["duration"].toDouble(), false));
-    if (op == "effect") {
+    if (op == "clipping") return take(au_track_clipping_json(first["id"].toInteger(), 0, 0));
+    if (op == "effect" || op == "denoise") {
         auto params = QJsonDocument(request["params"].toObject()).toJson(QJsonDocument::Compact);
         check(au_effect_apply_targeted(plugin.constData(), first["id"].toInteger(),
               request["t0"].toDouble(), request["t1"].toDouble(snapshot["duration"].toDouble()),

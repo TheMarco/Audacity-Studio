@@ -2,6 +2,8 @@
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
+[Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#shortcuts)
+
 ## Software updates
 
 Open **Audacity Studio → Check for Updates…** to check immediately, adjust the daily check and automatic installation options, or skip a release. Signed updates download in the background and install on the next normal quit. Cancelling quit keeps the session open and the current version in place. Older versions through 4.0.4 need one manual upgrade. See [shipping updates](../packaging/AUTOMATIC_UPDATES.md) for the release procedure.
@@ -72,6 +74,19 @@ In the Inspector, type gain in dB, pan in percent, or selection endpoints in sec
 Right-click a waveform in **Waveform** or a clip in **Multitrack** and choose **Split Stems…**. Choose 2 parts (vocals and instrumental), 4 (vocals, drums, bass and other) or 6 (adds guitar and piano). This processes the entire clip you clicked, including its trims. The first use downloads a [Demucs](https://github.com/SplitFireAI/demucs-swift) model. The 2- and 4-part options share a model. Your audio stays on your Mac and no provider credits are required.
 
 Studio places each part on a separate stereo track at the clip’s original start time. **Mute original track** also mutes any other clips on that track, so Studio leaves it off by default on multi-clip tracks. With this option off the new tracks start muted. One Undo removes the stems and restores the original track.
+
+### Restore audio
+
+**Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
+
+**Development builds** group the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
+
+- **Clipping** finds runs of three or more full-scale samples in either channel. Inspect the first 256 regions without changing the selection. Leave some clean audio around the damage. Start with a **Clip threshold** of 95% of the peak level. **Apply Clip Fix** lowers the entire target range by the chosen headroom (9 dB by default) and estimates missing peaks. A clean scan can miss clipping in a recording that was later turned down.
+- **Noise Reduction** learns from a short selection of background noise alone. Choose **Capture Noise Print**, then select the passage to clean or click **Clear** for the entire track.
+- **Clicks & Pops** removes repeated clicks in passages longer than 4,096 samples. For one glitch, zoom in and select 1–128 damaged samples with clean audio beside them, then choose **Repair**.
+- **Spectral Repair** works on a box drawn in the spectrogram. Use **Reduce Band** to turn the sound down or **Spectral Delete** to remove it.
+
+Scanning in the sidebar leaves markers and audio unchanged. After applying a repair, play through both ends of the edit to check for a level change. Compare with **Undo** (⌘Z) and **Redo** (⇧⌘Z).
 
 ### Repair a click
 

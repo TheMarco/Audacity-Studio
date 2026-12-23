@@ -16,6 +16,7 @@ import {demo} from './demo.js';
 import {serve} from './mcp.js';
 import {job,processing,replaceClip,replaceRange,importNative,importProject,renderedLayout,floatWave} from './engine.js';
 import {editSpectrum} from './spectrum.js';
+import {editRestoration} from './restoration.js';
 import {editEffects} from './effects.js';
 import {services} from './services.js';
 
@@ -35,6 +36,7 @@ let position=0,scale=1/RATE,playback,recording,request=0,busy=false,drag;
 let masterRack=[],projectGrid=defaultGrid(),options=settings(),starting=false;
 const preferNative=()=>!!window.__TAURI__&&options.mode!=='web';
 let nativeEngine=false,range=null,clipboard=null;
+const restoration={print:null};
 const single=()=>world.classList.contains('single');
 function selection(value){
   range=value;
@@ -97,6 +99,7 @@ function history(from,to){
   to.push(snapshot());
   ({tracks,markers,projectGrid,masterRack,trackIndex,clipIndex,revision}=from.pop());
   refresh();
+  status(from===past?'Undid last edit':'Redid last edit');
 }
 function buttons(){
   const t=current(), c=selected();
@@ -114,7 +117,7 @@ function buttons(){
   $('#remove').disabled=!c;
   for(const button of document.querySelectorAll('[data-edit]'))
     button.disabled=!!recording||(button.dataset.edit==='paste'?!clipboard:!c);
-  $('#spectrum').disabled=$('#process').disabled=!c||!!recording;
+  $('#restore').disabled=$('#spectrum').disabled=$('#process').disabled=!c||!!recording;
   $('#services').disabled=!!recording;
   $('#marks').disabled=!!recording||!tracks.length;
   $('#marks').textContent=markers.length?'Markers · '+markers.length:'Markers';
@@ -477,6 +480,23 @@ function refresh(){
 }
 
 const snap=(value,e)=>enabled($('#grid'))&&!e.altKey?snapFrame(value,projectGrid):Math.round(value);
+const clipTools=$('#clip-tools');
+world.oncontextmenu=e=>{
+  const el=e.target.closest('.clip');
+  if(!el||!nativeEngine||recording||busy||drag)return;
+  e.preventDefault();
+  choose(Number(el.dataset.track),Number(el.dataset.clip));
+  clipTools.hidden=false;
+  clipTools.style.left=Math.min(e.clientX,innerWidth-clipTools.offsetWidth-4)+'px';
+  clipTools.style.top=Math.min(e.clientY,innerHeight-clipTools.offsetHeight-4)+'px';
+  clipTools.querySelector('button').focus({preventScroll:true});
+};
+clipTools.onclick=e=>{
+  const action=e.target.closest('button')?.dataset.action;
+  if(!action)return;
+  clipTools.hidden=true;
+  $('#'+action).click();
+};
 world.onpointerdown=e=>{
   if(e.button!==0||recording||busy||e.target.closest('.channel,.trackhead'))return;
   const el=e.target.closest('.clip');
@@ -515,7 +535,7 @@ world.onpointermove=e=>{
     const b=clamp(snap(drag.origin+(e.clientX-x)/scale,e)-clip.at,0,clip.frames);
     selection(a===b?null:{start:Math.min(a,b),end:Math.max(a,b)});
     position=clip.at+Math.min(a,b);transport();
-    status(range?'Selected '+time(range.end-range.start)+' · Play, Effects, Spectrum or Delete':'Ready');
+    status(range?'Selected '+time(range.end-range.start)+' · Play, Effects, Restore, Spectrum or Delete':'Ready');
     return;
   }
   if(!drag.active){
@@ -672,12 +692,12 @@ function doEdit(action){
   try{edit(action)}catch(e){status(e.message)}
 }
 for(const b of document.querySelectorAll('[data-edit]'))b.onclick=()=>doEdit(b.dataset.edit);
-document.addEventListener('pointerdown',e=>{
-  if(!e.target.closest('#edit-menu'))$('#edit-menu').open=false;
-});
-document.addEventListener('focusin',e=>{
-  if(!e.target.closest('#edit-menu'))$('#edit-menu').open=false;
-});
+for(const event of ['pointerdown','focusin']){
+  document.addEventListener(event,e=>{
+    if(!e.target.closest('#edit-menu'))$('#edit-menu').open=false;
+    if(!clipTools.contains(e.target))clipTools.hidden=true;
+  });
+}
 
 function dialog(id){
   const d=$(id);
@@ -708,6 +728,7 @@ function resetView(){
   pressed($('#wave'),false);pressed($('#multi'),true);selection(null);
 }
 function replace(newTracks,name,newMarkers=[],grid=defaultGrid(),master=[]){
+  restoration.print=null;
   masterRack=master;
   projectGrid=grid;clearAudio();
   resetView();
@@ -780,6 +801,14 @@ async function editAudio(mode){
   const i=trackIndex,j=clipIndex,t=tracks[i],clip=t?.clips[j];
   if(!clip)return;
   if(t.sourceFX)throw Error(frozenHint);
+  if(mode==='restore'){
+    const result=await editRestoration(t,clip,range,restoration);
+    if(!result)return;
+    const edited=replaceRange(t,j,result.range,result.channels);
+    remember();tracks[i]=edited;refresh();
+    status(result.label+' applied · Undo to restore');
+    return;
+  }
   const part=range?{...clip,start:clip.start+range.start,frames:range.end-range.start}:clip;
   const {effects,spectrum}=processing(t,part,clip);
   const result=await (mode==='spectrum'?editSpectrum(spectrum):editEffects(effects));
@@ -1049,6 +1078,7 @@ $('#marks').onclick=()=>run(async()=>{
 $('#save').onclick=()=>run(save);
 $('#export').onclick=()=>run(mixdown);
 $('#spectrum').onclick=()=>run(()=>editAudio('spectrum'));
+$('#restore').onclick=()=>run(()=>editAudio('restore'));
 $('#process').onclick=()=>run(()=>editAudio('effects'));
 $('#services').onclick=()=>run(async()=>{
   pause();
@@ -1082,6 +1112,10 @@ workspace({
 });
 new ResizeObserver(layout).observe(view);
 document.onkeydown=e=>{
+  if(!clipTools.hidden){
+    if(e.key==='Escape')clipTools.hidden=true;
+    return;
+  }
   if(drag||busy||$('dialog[open]')||e.target.matches('input[type=text],input[type=number],select,textarea'))return;
   const key=e.key.toLowerCase();
   if(!recording&&tracks.length&&e.altKey&&!e.ctrlKey&&!e.metaKey&&key.startsWith('arrow')){
@@ -1113,7 +1147,7 @@ document.onkeydown=e=>{
     if(key==='escape'&&range){pause();selection(null);transport();return}
   }
   const action=e.metaKey||e.ctrlKey ? {'0':'fit','1':'wave','2':'multi','3':'mixer','4':'analyzer',z:e.shiftKey?'redo':'undo',y:'redo',s:'save',o:'add'}[key]
-    : {' ':recording?'stop':'play',home:'home',m:'marks',g:'grid',s:'split',b:'spectrum',e:'process',backspace:'remove',delete:'remove','+':'plus','=':'plus','-':'minus'}[key];
+    : {' ':recording?'stop':'play',home:'home',m:'marks',g:'grid',s:'split',b:'spectrum',e:'process',h:'restore',backspace:'remove',delete:'remove','+':'plus','=':'plus','-':'minus'}[key];
   if(action){
     e.preventDefault();
     if(!e.repeat||action==='plus'||action==='minus')$('#'+action).click();

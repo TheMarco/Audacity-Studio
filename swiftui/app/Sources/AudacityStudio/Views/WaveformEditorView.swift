@@ -274,6 +274,8 @@ struct WaveformEditorView: View {
                         .contextMenu {
                             Button("Split Stems…") { store.openStemSplit(track: track, clip: clip) }
                                 .disabled(store.telemetry.recording)
+                            Button("Restore Audio") { store.openRestoration(track: track, clip: clip) }
+                                .disabled(store.telemetry.recording)
                             Button("Repair…") {
                                 store.selectOnlyWaveTrack(track.id)
                                 store.openEffectEditor("builtin:Repair")

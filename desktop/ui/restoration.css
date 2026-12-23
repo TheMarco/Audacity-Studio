@@ -1,0 +1,83 @@
+.restore-panel {
+  width:min(748px,95vw);
+  max-height:96vh;
+  padding:0;
+  border-color:#4a4e57;
+  background:#202227;
+}
+.restore-panel [hidden]{display:none!important}
+.restore-panel button{font-size:13px}
+.restore-panel button:disabled{opacity:.5}
+.restore-heading,.restore-panel :is(.range-head,.axis,.bounds,.actions,.scan-row,.navigator,.click-modes){
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.restore-heading{padding:13px 20px;background:#27292f;border-bottom:1px solid var(--hair);gap:16px}
+.restore-heading h2{font-size:18px;flex-shrink:0}
+.restore-heading .source-name,.restore-panel .print{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.restore-heading .source-name{color:var(--soft)}
+.restore-heading .close{margin-left:auto;font-size:23px;padding:4px 7px}
+.restore-range{padding:9px 20px 14px;background:#1c1e22}
+.restore-panel .range-head{margin-bottom:7px}
+.restore-panel .range-head button{font-size:12px;padding:3px 7px;color:#9dcaff}
+.restore-panel .sample-count,.restore-panel .axis,.restore-panel .bounds{font-size:12px;color:var(--soft)}
+.restore-panel .sample-count{font-variant-numeric:tabular-nums}
+.restore-wave{
+  position:relative;
+  overflow:hidden;
+  cursor:crosshair;
+  touch-action:none;
+  background:#101619;
+  border-radius:5px;
+  box-shadow:0 0 0 1px #363d44;
+}
+.restore-wave canvas{display:block;height:clamp(82px,14vh,122px)}
+.restore-wave>div{position:absolute;inset-block:0;min-width:2px;pointer-events:none}
+.restore-wave .selected{background:#2684ff36;border-inline:1px solid #57adff}
+.restore-wave .peak{background:#ff975741;border-inline:1px solid #ffb169}
+.restore-panel .axis{justify-content:space-between;font:11px var(--mono);margin:5px 0 8px}
+.restore-panel .bounds label{gap:6px}
+.restore-panel .bounds input{width:118px;font:12px var(--mono);padding:5px 6px;border:1px solid #40444b;background:#131519;border-radius:4px}
+.restore-panel .bounds span{margin-left:auto}
+.restore-body{display:grid;grid-template-columns:180px minmax(0,1fr);min-height:214px;border-block:1px solid var(--hair)}
+.restore-panel .tools{display:flex;flex-direction:column;gap:5px;background:#1a1b20;padding:16px 12px;border-right:1px solid var(--hair)}
+.restore-panel .tools button{justify-content:flex-start;padding:9px 12px}
+.restore-panel .tools button[aria-pressed=true]{background:#24446b;color:#eef7ff;box-shadow:inset 0 0 0 1px #3c82d0}
+.restore-panel .options{padding:18px 20px}
+.restore-panel .options p,.restore-panel .report,.restore-panel .limit{color:#c2c6ce;font-size:12px;line-height:1.5}
+.restore-panel .options p{margin:11px 0 0}
+.restore-panel h3{margin:4px 0;font-size:15px}
+.restore-panel :is(.scan-row,.navigator){gap:12px}
+.restore-panel :is(.navigator,.print){font-variant-numeric:tabular-nums;color:#82decb}
+.restore-panel .navigator{margin-top:8px;gap:4px}
+.restore-panel .navigator button{padding:4px 9px;background:#12151a;color:inherit}
+.restore-panel .navigator :is(.previous,.next){font-size:19px}
+.restore-panel .navigator .limit{margin-left:8px}
+.restore-panel .controls{margin-top:10px}
+.restore-panel .controls label{display:grid;grid-template-columns:122px 1fr 96px;gap:9px;align-items:center;min-height:31px}
+.restore-panel .controls output{text-align:right;font:12px var(--mono);color:#83ddcd}
+.restore-panel input[type=range]{width:100%;min-width:0}
+.restore-panel .click-modes{gap:3px;padding:3px;width:fit-content;border-radius:8px;background:#131519}
+.restore-panel .click-modes button[aria-pressed=true]{background:#40444b}
+.restore-footer{background:#25272d;padding:12px 20px 15px}
+.restore-panel .feedback:not(:empty){color:#ffca87;line-height:1.5;margin-bottom:8px;overflow-wrap:anywhere}
+.restore-panel .apply{min-width:120px}
+#clip-tools{position:fixed;z-index:8;width:165px;padding:5px;background:#292b31;border:1px solid #51545c;border-radius:9px;box-shadow:0 8px 24px #0007}
+#clip-tools button{width:100%;justify-content:flex-start;display:flex;padding:6px 12px}
+#clip-tools button:hover{background:#2266af}
+@media(max-height:660px){
+  .restore-heading{padding-block:9px}
+  .restore-range{padding-block:6px 9px}
+  .restore-panel .options{padding-block:12px}
+  .restore-body{min-height:195px}
+}
+@media(max-width:1060px){
+  body>nav #zoom{width:48px}
+  body>nav button{padding-inline:4px}
+  body>nav i{margin-inline:0}
+}
+@media(max-width:985px){
+  body>nav #grid-settings{max-width:58px;overflow:hidden}
+  body>nav{gap:1px}
+}

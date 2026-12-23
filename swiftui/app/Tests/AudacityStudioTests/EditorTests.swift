@@ -481,6 +481,85 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(store.selectedClip?.end, 1)
 
         try await checkRepairAndStems(store)
+        try checkRestoration(store, in: dir)
+    }
+
+    @MainActor
+    private func checkRestoration(_ store: StudioStore, in dir: URL) throws {
+        XCTAssertTrue(au_project_new(48000))
+        var samples = [Float](repeating: 0, count: 48000)
+        for i in samples.indices {
+            let level = (12000..<24000).contains(i) ? 1.18 : 0.02
+            samples[i] = Float(max(-1, min(1, level * sin(2 * .pi * Double(i) * 440 / 48000))))
+        }
+        samples[36000] = 0.94
+        let file = dir.appendingPathComponent("Restoration.raw")
+        try samples.withUnsafeBytes { try Data($0).write(to: file) }
+        XCTAssertTrue(au_import_raw(file.path, 1, 48000, 32, true, false, 0))
+        let other = au_track_add_wave("Other", 1, 44100)
+        XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", other, 0, 1, -1, -1, "{}"))
+        XCTAssertTrue(store.refreshSnapshot())
+        let track = try XCTUnwrap(store.snapshot.tracks.first)
+        store.openRestoration(track: track, clip: try XCTUnwrap(track.clips?.first))
+        XCTAssertEqual(store.activeSidebarTab, .restore)
+        XCTAssertEqual(store.selectedTrackId, track.id)
+        XCTAssertTrue(au_track_set_selected(other, true))
+        XCTAssertTrue(store.refreshSnapshot())
+        let history = store.snapshot.historyIndex
+        let report = try XCTUnwrap(store.scanRestorationRange())
+        XCTAssertGreaterThan(report.count, 100)
+        XCTAssertEqual(store.snapshot.historyIndex, history)
+        let first = try XCTUnwrap(report.regions.first)
+        let selection = store.snapshot.selection
+        store.inspectClipping(first)
+        XCTAssertEqual(store.editorMode, .waveform)
+        XCTAssertEqual(store.snapshot.selection, selection)
+        XCTAssertEqual(store.telemetry.playhead, (first.t0 + first.t1) / 2, accuracy: 1e-6)
+
+        func peak(_ id: Int64, _ start: Double, _ end: Double) -> Float {
+            var values = [Float](repeating: 0, count: 3)
+            XCTAssertTrue(au_waveform_get_track_peaks(id, 0, start, end, 1, &values))
+            return values[1]
+        }
+        let otherPeak = peak(other, 0.2, 0.55)
+        let fix = RestorationEdit.clipFix(threshold: 95, headroom: 9)
+        store.setSelection(t0: 2, t1: 3)
+        XCTAssertFalse(store.restoreAudio(fix))
+        store.setSelection(t0: 0.2, t1: 0.55, f0: 400, f1: 500)
+        XCTAssertFalse(store.restoreAudio(fix))
+        store.setSelection(t0: 0.2, t1: 0.55)
+        XCTAssertTrue(store.restoreAudio(fix), store.errorMessage ?? "")
+        XCTAssertEqual(store.snapshot.historyIndex, history + 1)
+        // A rebuilt peak rises above a plain -9 dB attenuation of the flat top.
+        XCTAssertGreaterThan(peak(track.id, 0.26, 0.49), 0.37)
+        XCTAssertLessThan(peak(track.id, 0.26, 0.49), 1)
+        XCTAssertEqual(peak(other, 0.2, 0.55), otherPeak, accuracy: 1e-6)
+        XCTAssertEqual(peak(track.id, 0.7, 0.8), 0.94, accuracy: 1e-5)
+        XCTAssertEqual(store.scanRestorationRange()?.count, 0)
+        store.undo()
+        XCTAssertEqual(peak(track.id, 0.26, 0.49), 1, accuracy: 1e-6)
+
+        store.setSelection(t0: 0.6, t1: 0.95)
+        XCTAssertTrue(store.restoreAudio(.clickRemoval(threshold: 200, width: 20)), store.errorMessage ?? "")
+        XCTAssertLessThan(peak(track.id, 0.7, 0.8), 0.1)
+        store.undo()
+        store.setSelection(t0: 0.75, t1: 0.75 + 1 / 48000)
+        XCTAssertFalse(store.restoreAudio(.clickRemoval(threshold: 200, width: 20)))
+        XCTAssertTrue(store.restoreAudio(.repair), store.errorMessage ?? "")
+        XCTAssertLessThan(peak(track.id, 0.7, 0.8), 0.1)
+        store.undo()
+
+        // The other selected track has an incompatible rate. Only the named track
+        // should contribute to the noise print or be processed with it.
+        store.setSelection(t0: 0, t1: 0.2)
+        store.captureNoisePrint(trackID: track.id)
+        XCTAssertTrue(store.snapshot.hasNoiseProfile, store.errorMessage ?? "")
+        XCTAssertEqual(store.snapshot.historyIndex, history)
+        store.setSelection(t0: 0.55, t1: 1)
+        XCTAssertTrue(store.restoreAudio(.noiseReduction(amount: 6, sensitivity: 6, smoothing: 6)),
+                      store.errorMessage ?? "")
+        XCTAssertEqual(store.snapshot.historyIndex, history + 1)
+        store.undo()
     }
 
     @MainActor

@@ -407,6 +407,7 @@ enum EditTool: String, CaseIterable, Identifiable {
 enum SidebarTab: String, CaseIterable, Identifiable, Codable {
     case files      = "Media"
     case effects    = "FX Rack"
+    case restore    = "Restore"
     case markers    = "Markers"
     case history    = "History"
     case properties = "Inspector"
@@ -416,6 +417,7 @@ enum SidebarTab: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .files:      return "folder"
         case .effects:    return "slider.horizontal.3"
+        case .restore:    return "bandage"
         case .markers:    return "bookmark"
         case .history:    return "clock.arrow.circlepath"
         case .properties: return "slider.vertical.3"

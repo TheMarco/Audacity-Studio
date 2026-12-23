@@ -21,6 +21,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="app.js" defer></script>
   <script src="demo.js" defer></script>
+  <script src="restore.js" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main">Skip to content</a>
@@ -118,6 +119,34 @@
       </button>
     </section>
 
+    <section class="wrap repair-example" id="restoration" aria-labelledby="repair-title">
+      <div>
+        <p class="eyebrow">Audio restoration</p>
+        <h2 id="repair-title">Hear the <span class="spectrum">repair.</span></h2>
+        <p>Listen for the buzz on each piano note. Switch to Clip Fix to hear how Studio uses nearby samples to rebuild the flattened peaks.</p>
+        <p>Development builds bring clipping, noise, clicks and spectral repair together in a Mac sidebar and a separate window on Windows and Linux. Today’s downloads have individual effects.</p>
+        <a class="detail-link" href="manual/index.html#restoration">Find the tools in your editor <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <figure class="comparison">
+        <div class="compare-waves" role="group" aria-label="Choose a version to hear" hidden>
+          <button type="button" aria-pressed="true" data-audio="assets/restore/clipped-keys.wav">
+            <span>Clipped</span><img src="assets/restore/clipped-peak.svg" width="552" height="100" loading="lazy" alt="">
+          </button>
+          <button type="button" aria-pressed="false" data-audio="assets/restore/repaired-keys.wav">
+            <span>Clip Fix</span><img src="assets/restore/repaired-peak.svg" width="552" height="100" loading="lazy" alt="">
+          </button>
+        </div>
+        <div class="compare-player" hidden>
+          <button type="button" aria-label="Play comparison"><svg aria-hidden="true"><use href="#play"/></svg></button>
+          <progress value="0" max="4" aria-label="Playback position"></progress>
+          <span>0:04</span>
+        </div>
+        <figcaption>Same take, matched playback levels. Each trace shows the first note in close-up.</figcaption>
+        <p role="status"></p>
+        <noscript><a href="manual/index.html#clip-fix">Try the example in Studio</a></noscript>
+      </figure>
+    </section>
+
     <section class="wrap faq" id="faq" aria-labelledby="questions">
       <div>
         <p class="eyebrow">Getting started</p>
@@ -128,7 +157,8 @@
         <details><summary>Is Audacity Studio free?</summary><p>Yes. Record, edit, mix and export without a subscription or an account. Optional online services such as Suno and ElevenLabs have their own plans and credit costs.</p></details>
         <details><summary>How does it relate to Audacity?</summary><p>Audacity Studio is an independent, open-source editor built on the <a href="https://www.audacityteam.org/">Audacity</a> C++ audio engine. The Mac app uses SwiftUI and Metal. Windows and Linux run the engine in a separate process for project files, analysis and effects. The <a href="https://github.com/TheMarco/Audacity-Studio">source code</a> is available under the GPLv3.</p></details>
         <details><summary>Does Studio get fixes from Audacity?</summary><p>Yes. We review changes to Audacity’s C++ engine and adapt relevant fixes for Studio. GitHub counts commits across both projects, including changes to Audacity’s own interface. Our <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/docs/engine-updates.md">engine update history</a> shows which fixes we’ve tested and whether they’re in a published release.</p></details>
-        <details><summary>Can I split a song into stems without an account?</summary><p>Yes. On Mac 4.0.6 or later, right-click a waveform or clip and choose <a href="manual/#split-stems">Split Stems…</a> to create two, four or six tracks. After the first model download, separation works offline. Your audio stays on your Mac.</p></details>
+        <details><summary>Can I split a song into stems without an account?</summary><p>Yes. On Mac 4.0.6 or later, right-click a waveform or clip and choose <a href="manual/?platform=mac#split-stems">Split Stems…</a> to create two, four or six tracks. After the first model download, separation works offline. Your audio stays on your Mac.</p></details>
+        <details><summary>Can I fix a clipped recording?</summary><p>Clip Fix can soften distortion from flattened peaks. Severe clipping can leave too little detail to recover. <a href="#restoration">Hear an example</a> or follow the steps for <a href="manual/?platform=mac#restoration">Mac</a> or <a href="manual/?platform=desktop#restoration">Windows and Linux</a>.</p></details>
         <details><summary>Will it run on my Mac?</summary><p>You need a Mac with Apple silicon and macOS 14 Sonoma or later. In the Apple menu, choose About This Mac to check your chip and macOS version.</p></details>
         <details><summary>How far along are Windows and Linux?</summary><p>The <a href="#desktop">0.4.0 preview</a> includes recording, waveform and multitrack editing, spectral repair, automation, AI Studio and a local MCP server. The installers passed automated checks on both platforms. Audio hardware coverage is still limited. The preview has a different interface and project format from the Mac app. Keep your originals and save test sessions separately.</p></details>
         <details><summary>Can I open my existing projects?</summary><p>On Mac, choose File → Open Project for .aup3 or .aup4. In Desktop Preview, use Import to bring in rendered tracks. Save as .asdp to keep editable preview sessions. Export .aup3 to move tracks and markers between editors. Some effects and fades become part of the audio, so keep the source project.</p></details>
@@ -164,7 +194,7 @@
               <a class="button" href="https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587/artifacts/17595487216" aria-label="Download Linux x64 AppImage ZIP"><svg aria-hidden="true"><use href="#download-icon"/></svg>AppImage</a>
             </div>
           </div>
-          <div class="file-info"><a href="manual/#desktop">Installation guide</a><a href="desktop-0.4.0-sha256.txt">SHA-256</a><a href="https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587">Build results</a><a href="https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml">All builds</a></div>
+          <div class="file-info"><a href="manual/?platform=desktop#desktop">Installation guide</a><a href="desktop-0.4.0-sha256.txt">SHA-256</a><a href="https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587">Build results</a><a href="https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml">All builds</a></div>
         </div>
       </div>
     </section>

@@ -96,6 +96,7 @@ bool ClickRemovalEffect::CheckWhetherSkipEffect(const EffectSettings&) const
 
 bool ClickRemovalEffect::Process(::EffectInstance&, EffectSettings&)
 {
+    mLastError.clear();
     EffectOutputTracks outputs { *mTracks, GetType(), { { mT0, mT1 } } };
     bool bGoodResult = true;
     mbDidSomething = false;

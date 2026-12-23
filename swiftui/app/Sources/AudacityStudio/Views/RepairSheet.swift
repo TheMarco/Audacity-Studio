@@ -55,12 +55,7 @@ struct RepairSheet: View {
                 Button("Zoom In on Waveform") {
                     let selection = store.snapshot.selection
                     let center = selection.hasTimeRange ? selection.t0 + selection.duration / 2 : store.telemetry.playhead
-                    store.switchEditorMode(.waveform)
-                    let duration = store.activeTrackDuration
-                    let span = min(1, max(store.minimumWaveformSpan, 1024 / range.rate / duration))
-                    let start = min(1 - span, max(0, center / duration - span / 2))
-                    store.waveformViewStartFrac = start
-                    store.waveformViewEndFrac = start + span
+                    store.inspectWaveform(at: center, span: 1024 / range.rate)
                     dismiss()
                 }.disabled(store.selectedTrack?.clips?.isEmpty != false)
                 Spacer()

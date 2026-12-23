@@ -28,7 +28,7 @@ struct SidebarPanelsView: View {
                                 .frame(height: 15)
                             if store.sidebarWidth >= 276 {
                                 Text(tab.rawValue)
-                                    .font(StudioTheme.captionFont)
+                                    .font(!store.showInspector && store.sidebarWidth < 324 ? StudioTheme.detailFont : StudioTheme.captionFont)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.9)
                             }
@@ -64,6 +64,7 @@ struct SidebarPanelsView: View {
                 switch store.activeSidebarTab {
                 case .files:      filesPanel
                 case .effects:    effectsRackPanel
+                case .restore:    RestorationPanel(store: store)
                 case .markers:    markersPanel
                 case .history:    historyPanel
                 case .properties: StudioInspector(store: store)

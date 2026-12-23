@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="rack-presets.css">
 <link rel="stylesheet" href="grid.css">
 <link rel="stylesheet" href="spectrum.css" data-spx>
+<link rel="stylesheet" href="restoration.css">
 <link rel="stylesheet" href="effects.css">
 <link rel="stylesheet" href="providers.css">
 <script src="studio.js" type="module"></script>
@@ -59,6 +60,7 @@
   <i></i>
   <button id="spectrum" class="engine" hidden title="Select and process a frequency band in the selected clip (B)">Spectrum</button>
   <button id="process" class="engine" hidden title="Apply an effect or measure clip loudness (E)">Effects</button>
+  <button id="restore" class="engine" hidden title="Restore the selected audio (H)">Restore</button>
   <button id="services" hidden title="Create songs, voice and sound with MCP services">AI Studio</button>
   <span class="spacer"></span>
   <button id="fit" title="Fit entire session">Fit</button>
@@ -67,6 +69,11 @@
   <button id="plus" data-icon="plus" aria-label="Zoom in"></button>
   <i></i><button id="inspect" aria-label="Track inspector" data-icon="side" aria-pressed="false" title="Toggle track inspector"></button>
 </nav>
+<div id="clip-tools" hidden role="group" aria-label="Clip tools">
+  <button data-action="restore">Restore Audio…</button>
+  <button data-action="spectrum">Spectrum…</button>
+  <button data-action="process">Effects…</button>
+</div>
 <main>
   <section id="view" aria-label="Multitrack timeline">
     <div id="world">

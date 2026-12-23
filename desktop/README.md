@@ -2,6 +2,8 @@
 
 The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
+[Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#shortcuts)
+
 ## Install the preview
 
 Sign in to GitHub and choose a [Windows or Linux preview ZIP](https://themarco.github.io/Audacity-Studio/#preview-downloads). The [0.4.0 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587) passed the Windows and Linux installer checks. If an archive has expired, open **Artifacts** in a recent successful [desktop workflow](https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml) and download the **studio-desktop** archive for your OS. The **studio-engine** archives are components for the build system.
@@ -48,6 +50,19 @@ Set the cursor, then click **Record** to overdub while listening to the existing
 If you close or replace a modified session, choose **Save Project** to save before continuing. Canceling the file picker or encountering a write error leaves your edits open. **Discard** continues without saving.
 
 Choose **Export → WAV → All tracks as stems** for a ZIP of numbered, aligned stereo files. Every track starts at zero and runs to the session end. Each file includes track gain, pan, fades and effects. Mute, solo and the shared master rack are ignored. Use 32-bit float to preserve peaks above full scale. The WAV and ZIP formats used here have a 4 GB limit.
+
+### Restore audio
+
+**Desktop Preview 0.4.0** has individual tools. Select a clip or range and press **E** for **Effects**. Search for **Clip Fix**, **Click Removal** or **Repair**. Use **Spectrum** (**B**) to capture a noise print or edit a frequency band. [Follow the Windows and Linux instructions](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration).
+
+**Development builds with the engine** have a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
+
+- **Clipping** scans for runs of three or more full-scale samples in either channel. Step through the first 256 results without changing the edit range. Include clean audio around a damaged peak. Start with a **Clip threshold** of 95% of the peak level. **Clip Fix** lowers the whole edit range by the chosen headroom (9 dB by default) and estimates the missing peaks. A recording that was turned down after clipping may still sound distorted after a clean scan.
+- **Noise Reduction** learns from a short selection of background noise alone. Choose **Capture Noise Print** with at least 2,048 samples, then select the passage to clean or click **Entire clip**. The print stays available for other clips in this session.
+- **Clicks & Pops** removes repeated clicks in passages longer than 4,096 samples. To repair an isolated glitch, zoom in and select 1–128 samples with clean audio beside them, then choose **Single glitch**.
+- **Spectral Repair** opens the spectrogram for the chosen range. Draw around the unwanted sound and preview a gain change or spectral deletion.
+
+Use **Play Original** and **Preview** to compare up to ten seconds. The blue button applies the repair to the full range. Listen across both boundaries for a level change. Press **Ctrl Z** to undo. If the clip uses Source FX, keep the render or return to the original before changing its samples.
 
 ### Work with the Audacity engine
 

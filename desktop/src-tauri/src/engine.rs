@@ -77,6 +77,8 @@ fn execute(binary: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
     let multi = op == "save" && info["tracks"].is_array();
     let expected = if multi {
         info["tracks"].as_array().unwrap().len()
+    } else if op == "denoise" {
+        2
     } else if matches!(op, "effects" | "parameters" | "formats") {
         0
     } else {
@@ -98,6 +100,8 @@ fn execute(binary: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
             .ok_or("Incomplete audio")? as usize;
         let leaf = if multi {
             format!("track-{idx}.wav")
+        } else if op == "denoise" && idx == 1 {
+            "noise.wav".to_owned()
         } else {
             format!("input.{ext}")
         };
@@ -166,7 +170,7 @@ fn execute(binary: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
                 add(format!("track-{i}.wav"))?;
             }
         }
-        "convert" | "effect" => {
+        "convert" | "effect" | "denoise" => {
             let format = info["format"]
                 .as_str()
                 .unwrap_or("WAV")

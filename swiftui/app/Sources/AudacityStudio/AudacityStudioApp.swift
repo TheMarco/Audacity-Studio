@@ -515,6 +515,7 @@ struct AudacityStudioApp: App {
                     Divider()
                 }
 
+                Button("Show Audio Restoration") { store.revealSidebar(.restore) }
                 Button("Capture Noise Print (Selection)") { store.captureNoisePrint() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Noise Reduction…") { store.openEffectEditor("builtin:Noise Reduction") }

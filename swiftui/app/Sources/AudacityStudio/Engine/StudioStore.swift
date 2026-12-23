@@ -2035,13 +2035,13 @@ final class StudioStore {
         _ = applyEffect(pluginId: last)
     }
 
-    func captureNoisePrint() {
+    func captureNoisePrint(trackID: Int64 = -1) {
         let sel = snapshot.selection
         guard sel.hasTimeRange else {
             errorMessage = "Select a noise-only region on the timeline first to capture Noise Print"
             return
         }
-        let ok = au_noise_reduction_capture_profile(sel.t0, sel.t1)
+        let ok = au_noise_reduction_capture_profile_targeted(trackID, sel.t0, sel.t1)
         reportLastErrorIf(ok, successMsg: "Captured Noise Print (\(String(format: "%.2fs", sel.duration)))")
         refreshSnapshot()
     }
@@ -2158,6 +2158,13 @@ final class StudioStore {
         let count = au_analyze_find_clipping(sel.hasTimeRange ? sel.t0 : 0, sel.hasTimeRange ? sel.t1 : 0, 3, 3)
         statusMessage = count > 0 ? "Found \(count) clipped regions (added to Clipping marker track)" : "No clipping detected"
         refreshSnapshot()
+    }
+
+    func scanRestorationRange() -> ClippingReport? {
+        guard !telemetry.recording, let range = restorationRange, range.canProcess else { return nil }
+        let report: ClippingReport? = fetchJSON(au_track_clipping_json(range.trackID, range.start, range.end))
+        reportLastErrorIf(report != nil)
+        return report
     }
 
     // MARK: - ITU-R BS.1770-4 Loudness & 4x True Peak Analysis + Normalization

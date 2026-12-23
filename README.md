@@ -17,30 +17,36 @@
 
 ## Split a mix on your Mac
 
-Right-click a waveform or multitrack clip and choose [**Split Stems…**](https://themarco.github.io/Audacity-Studio/manual/#split-stems). Separate vocals and backing, or open four or six parts as individual tracks at the original clip position. After a one-time model download, separation runs locally with [Demucs](https://github.com/SplitFireAI/demucs-swift). No account or credits required.
+Right-click a waveform or multitrack clip and choose [**Split Stems…**](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#split-stems). Separate vocals and backing, or open four or six parts as individual tracks at the original clip position. After a one-time model download, separation runs locally with [Demucs](https://github.com/SplitFireAI/demucs-swift). No account or credits required.
 
 ## From a song idea to twelve tracks
+
+On Windows and Linux, [open AI Studio → Suno](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#suno) and choose **Vocals + music** or **12 stems** on a finished take.
+
+**On Mac**
 
 1. **Create a song.** Open **AI & MCP Studio**, connect Suno and describe the sound. Bring your own lyrics or start with a song from your library.
 2. **Choose a take.** Listen inside Studio, then choose **Get stems** for vocals and accompaniment or twelve individual parts.
 3. **Make it yours.** Choose **Open in Multitrack**. The parts land on separate tracks at the same starting point. Mute the original vocal, record a new one and ride the faders.
 
-[Follow the Suno walkthrough](https://themarco.github.io/Audacity-Studio/manual/#suno) · [Try the three-track mixer in your browser](https://themarco.github.io/Audacity-Studio/#mixer-demo)
+[Follow the Mac Suno walkthrough](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#suno) · [Try the three-track mixer in your browser](https://themarco.github.io/Audacity-Studio/#mixer-demo)
 
 <p>
-  <a href="https://themarco.github.io/Audacity-Studio/manual/#suno"><img width="49%" src="website/assets/screens/suno.webp" alt="Example song prompt and settings in the Suno composer"></a>
-  <a href="https://themarco.github.io/Audacity-Studio/manual/#mixing"><img width="49%" src="website/assets/screens/mix.webp" alt="The mixer and track controls in a Studio session"></a>
+  <a href="https://themarco.github.io/Audacity-Studio/manual/?platform=mac#suno"><img width="49%" src="website/assets/screens/suno.webp" alt="Example song prompt and settings in the Suno composer"></a>
+  <a href="https://themarco.github.io/Audacity-Studio/manual/?platform=mac#mixing"><img width="49%" src="website/assets/screens/mix.webp" alt="The mixer and track controls in a Studio session"></a>
 </p>
 
 ## An assistant at the mixer
 
-**“Solo the drums.”** Connect a compatible assistant through [Agent Hub on Mac](https://themarco.github.io/Audacity-Studio/manual/#agent-hub) or the [local MCP server on Windows and Linux](desktop/README.md#connect-an-assistant). Ask it to list the tracks, change the mix or play a passage. The changes happen in the session you have open.
+**“Solo the drums.”** Connect a compatible assistant through [Agent Hub on Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#agent-hub) or the [local MCP server on Windows and Linux](desktop/README.md#connect-an-assistant). Ask it to list the tracks, change the mix or play a passage. The changes happen in the session you have open.
 
 Studio also works as an **MCP client**. Direct a voiceover with ElevenLabs, explore Scenario models, or connect another [compatible provider](https://themarco.github.io/Audacity-Studio/manual/#providers). Recording, editing, mixing and Mac Voices work locally without a provider account. Online services may charge separately for generation, stem separation and downloads.
 
 ## Listen closely
 
-Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whistle without cutting time, [select its frequency range in the spectrogram](https://themarco.github.io/Audacity-Studio/manual/#waveform) and use Band EQ or Spectral Delete. Shape individual tracks with Audio Units, VST3 and Nyquist effects. Check loudness, stereo phase and true peak before [exporting the mix](https://themarco.github.io/Audacity-Studio/manual/#export).
+**Repair a recording.** [Hear the same take before and after Clip Fix](https://themarco.github.io/Audacity-Studio/#restoration). It estimates the curves of flattened peaks. Heavy distortion can remain. The manual covers the individual effects in current downloads and the new **Restore** tools in development. On [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration), work beside the timeline in a sidebar. On [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration), a separate window lets you preview a clip before applying a change.
+
+Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whistle without cutting time, [select its frequency range in the spectrogram](https://themarco.github.io/Audacity-Studio/manual/#waveform) and use Band EQ or Spectral Delete. Mac supports Audio Units, VST3 and Nyquist. On Windows and Linux, open **Source FX** to render compatible VST3 effects. Check loudness, stereo phase and true peak before [exporting the mix](https://themarco.github.io/Audacity-Studio/manual/#export).
 
 [![Stereo waveform and frequency detail in the Studio spectrogram](website/assets/screens/spectral.webp)](https://themarco.github.io/Audacity-Studio/manual/#waveform)
 
@@ -52,11 +58,11 @@ Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whis
 | **Windows x64 · Preview 0.4.0** | [Setup EXE and MSI](https://themarco.github.io/Audacity-Studio/#preview-downloads) · Requires WebView2 |
 | **Linux x64 · Preview 0.4.0** | [Debian package and AppImage](https://themarco.github.io/Audacity-Studio/#preview-downloads) · Tested on Ubuntu 24.04 |
 
-Sign in to GitHub to download the unsigned preview ZIPs. Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, aligned stem export, AI Studio and 28 local MCP tools. Keep your original projects and save preview sessions as .asdp. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/#desktop) · [Preview guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587)
+Sign in to GitHub to download the unsigned preview ZIPs. Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, aligned stem export, AI Studio and 28 local MCP tools. Keep your original projects and save preview sessions as .asdp. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#desktop) · [Preview guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51171649587)
 
 Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upgrading from 4.0.4 or earlier, save your work and quit Studio first. Starting with 4.0.5, choose **Audacity Studio → Check for Updates…** to manage automatic updates.
 
-[Start your first session](https://themarco.github.io/Audacity-Studio/manual/#first-session) or browse the [keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/#shortcuts).
+Choose the [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#first-session) or the [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#first-session) for your first session. [Compare keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=both#shortcuts) when switching editors.
 
 ## Under the hood
 

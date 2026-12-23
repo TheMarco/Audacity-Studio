@@ -16,12 +16,15 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
     def job(op, src=None, **params):
         folder = root / str(len(list(root.iterdir())))
         folder.mkdir()
+        extras = params.pop("extra_files", {})
         if isinstance(src, list):
             for i, track in enumerate(src):
                 shutil.copy(track, folder / f'track-{i}.wav')
         elif src:
             shutil.copy(src, folder / ("input" + src.suffix))
             params["extension"] = src.suffix[1:]
+        for name, path in extras.items():
+            shutil.copy(path, folder / name)
         (folder / "request.json").write_text(json.dumps({"op": op, **params}))
         subprocess.run([worker], cwd=folder, check=True, timeout=90)
         return folder, json.loads((folder / "response.json").read_bytes())
@@ -78,4 +81,81 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
         samples = struct.unpack("<48000h", f.readframes(rate))
         assert max(map(abs,samples[13000:23000])) < 5 and max(samples[25000:26000]) > 9000
     print("PASS clip boundaries, gaps and Unicode region marker")
+
+    stereo = root / "stereo clipped.wav"
+    with wave.open(str(stereo), "wb") as f:
+        f.setparams((2, 2, rate, 0, "NONE", ""))
+        f.writeframes(b"".join(struct.pack("<hh", 0, -32768 if 10000 <= i < 10006 else 0)
+                             for i in range(rate)))
+    clip_folder, clip_state = job("clipping", stereo)
+    assert clip_state["count"] == 1, clip_state
+    assert not (clip_folder / "output.wav").exists(), "clipping returns JSON only"
+    region, = clip_state["regions"]
+    assert [round(region[t] * rate) for t in ("t0", "t1")] == [10000, 10006], region
+    _, clean_state = job("clipping", src)
+    assert clean_state["count"] == 0 and clean_state["regions"] == [], clean_state
+    print("PASS clipping detects right-channel run, clean audio is empty, no output audio")
+
+    # The first flat peak straddles the engine's 65,536-frame read boundary.
+    many = root / "many peaks.wav"
+    with wave.open(str(many), "wb") as f:
+        f.setparams((1, 2, rate, 0, "NONE", ""))
+        f.writeframes(bytes(65534 * 2) + struct.pack("<7h", -32768, -32768, -32768, -32768, 0, 0, 0) * 300)
+    _, peaks = job("clipping", many)
+    assert peaks["count"] == 300 and len(peaks["regions"]) == 256
+    assert round(peaks["regions"][0]["t1"] * rate) == 65538
+    print("PASS clipping crosses chunk boundaries and limits navigation without losing the total")
+
+    # Single-click Repair gets only the 256 clean frames on each side, as in engine.js.
+    for frames, plugin, args in [
+        (513, "builtin:Repair", dict(t0=256 / rate, t1=257 / rate)),
+        (rate, "builtin:Click removal", dict(params={"Threshold": 200, "Width": 20}))
+    ]:
+        glitch = root / "click.wav"
+        with wave.open(str(glitch), "wb") as f:
+            f.setparams((1, 2, rate, 0, "NONE", ""))
+            f.writeframes(b"".join(struct.pack("<h", 30000 if i == frames // 2 else
+                round(600 * math.sin(2 * math.pi * 440 * i / rate))) for i in range(frames)))
+        fixed_dir, _ = job("effect", glitch, plugin=plugin, **args)
+        with wave.open(str(fixed_dir / "output.wav"), "rb") as f:
+            assert f.getnframes() == frames
+            cleaned = struct.unpack(f"<{frames}h", f.readframes(frames))
+            assert max(map(abs, cleaned)) < 1200, plugin
+    print("PASS single-sample repair and automatic click removal preserve duration")
+
+    bg_rate_hz, bg_amp = 2200, 800
+    noise = root / "noise.wav"
+    with wave.open(str(noise), "wb") as f:
+        f.setparams((1, 2, rate, 0, "NONE", ""))
+        f.writeframes(b"".join(struct.pack("<h", round(bg_amp * math.sin(
+            2 * math.pi * bg_rate_hz * i / rate))) for i in range(rate)))
+    noisy = root / "noisy.wav"
+    with wave.open(str(noisy), "wb") as f:
+        f.setparams((1, 2, rate, 0, "NONE", ""))
+        f.writeframes(b"".join(struct.pack("<h", round(
+            6000 * math.sin(2 * math.pi * 440 * i / rate)
+            + bg_amp * math.sin(2 * math.pi * bg_rate_hz * i / rate)))
+            for i in range(rate)))
+    den_folder, _ = job("denoise", noisy, extra_files={"noise.wav": noise},
+                        params={"Noise Gain": 12, "Sensitivity": 6,
+                                "Frequency Smoothing Bands": 6, "Noise Reduction Choice": 0})
+    keep, reduce = tones(den_folder)
+    assert keep > 4000 and abs(reduce) < bg_amp * 0.5, (keep, reduce)
+    print("PASS denoise attenuates background profile tone, keeps length and voice tone")
+
+    flat = root / "flat.wav"
+    flat_top = 10000
+    with wave.open(str(flat), "wb") as f:
+        f.setparams((1, 2, rate, 0, "NONE", ""))
+        f.writeframes(b"".join(struct.pack("<h", max(-flat_top, min(flat_top, round(
+            20000 * math.sin(2 * math.pi * 440 * i / rate))))) for i in range(rate)))
+    fix_folder, _ = job("effect", flat, plugin="nyquist:clipfix",
+                        params={"THRESHOLD": 95, "GAIN": -9})
+    with wave.open(str(fix_folder / "output.wav"), "rb") as f:
+        assert (f.getnframes(), f.getnchannels(), f.getframerate()) == (rate, 1, rate)
+        fixed = struct.unpack("<%dh" % f.getnframes(), f.readframes(f.getnframes()))
+    simple_attenuated = flat_top * 10 ** (-9 / 20)
+    assert max(map(abs, fixed)) > simple_attenuated + 500, (
+        max(map(abs, fixed)), simple_attenuated)
+    print("PASS clipfix rebuilds flattened tone above plain -9dB attenuation, frame count matches")
     print("PASS WAV, FLAC, project reopen, invert, spectral repair and independent float stems")

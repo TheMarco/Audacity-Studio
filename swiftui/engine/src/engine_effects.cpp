@@ -1222,6 +1222,14 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
         const auto error = repair->GetLastError();
         st.setError(error.empty() ? "Repair could not rebuild this selection. Leave some undamaged audio beside it." : error);
     }
+    if (auto* clicks = dynamic_cast<au::effects::ClickRemovalEffect*>(plugin); !ok && clicks) {
+        const auto error = clicks->GetLastError();
+        st.setError(error.empty() ? "Click Removal could not process this range." : error);
+    }
+    if (auto* noise = dynamic_cast<au::effects::NoiseReductionEffect*>(plugin); !ok && noise) {
+        const auto error = noise->GetLastError();
+        st.setError(error.empty() ? "Noise Reduction could not process this range." : error);
+    }
     if (auto* scan = dynamic_cast<FindClippingBase*>(plugin); ok && scan && !scan->RegionsFound()) {
         appendEffectMessage("No clipping detected.");
         return true;
@@ -1288,7 +1296,7 @@ const char* au_effect_last_message(void) {
     return getLastEffectMessage().c_str();
 }
 
-bool au_noise_reduction_capture_profile(double t0, double t1) {
+bool au_noise_reduction_capture_profile_targeted(int64_t track_id, double t0, double t1) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
@@ -1299,11 +1307,15 @@ bool au_noise_reduction_capture_profile(double t0, double t1) {
         auto it = st.effects.find("builtin:Noise Reduction");
         EffectSettings& settings = (it != st.effects.end()) ? it->second->settings : st.noiseReductionSettings;
         au::effects::NoiseReductionEffect::GetSettings(settings).mDoProfile = true;
-        bool ok = executeEffectOnProject(st, nr, settings, -1, t0, t1, -1.0, -1.0, true);
+        bool ok = executeEffectOnProject(st, nr, settings, track_id, t0, t1, -1.0, -1.0, true);
         au::effects::NoiseReductionEffect::GetSettings(settings).mDoProfile = false;
         st.hasNoiseProfile = (ok && nr->mStatistics != nullptr);
         return st.hasNoiseProfile;
     } AU_CATCH_ALL_RET(false)
+}
+
+bool au_noise_reduction_capture_profile(double t0, double t1) {
+    return au_noise_reduction_capture_profile_targeted(-1, t0, t1);
 }
 
 bool au_noise_reduction_has_profile(void) {

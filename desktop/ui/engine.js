@@ -143,6 +143,8 @@ export function processing(track,clip,parent=clip){
   const base={name:track.name,channels,rate:RATE};
   return {
     effects:{...base,repairError,
+      clipping:async()=>(await job({op:'clipping'},source())).state,
+      denoise:async(params,print)=>pcm((await job({op:'denoise',params,float32:true},[source()[0],print])).files[0]),
       catalog:async()=>(await job({op:'effects'})).state,
       parameters:async plugin=>(await job({op:'parameters',plugin})).state,
       loudness:async()=>(await job({op:'loudness'},source())).state,

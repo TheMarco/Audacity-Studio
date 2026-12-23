@@ -307,6 +307,12 @@ char* au_analyze_contrast_json(double fg_t0, double fg_t1, double bg_t0, double 
 /// Find Clipping across selected tracks and add markers to a LabelTrack -> returns count found.
 int   au_analyze_find_clipping(double t0, double t1, int start_threshold, int stop_threshold);
 
+/// Read-only per-track clipping scan -> owned JSON {"count":Int,"regions":[{"t0":Double,"t1":Double}]}.
+/// Equal t0/t1 means the full track. First 256 regions are returned with the full count.
+/// Returns NULL (with au_engine_last_error set) on reversed/nonfinite bounds, missing track, or read failure.
+/// Never changes project history, markers, selection, or audio.
+char* au_track_clipping_json(int64_t track_id, double t0, double t1);
+
 /// Offline ITU-R BS.1770-4 Loudness & 4x True Peak analysis over [t0, t1] (or full mix if t1 <= t0).
 char* au_analyze_loudness_json(double t0, double t1, bool selected_tracks_only);
 
@@ -336,6 +342,7 @@ const char* au_effect_last_message(void);
 
 /// Noise Reduction two-step Audition-style workflow (Capture Noise Print + Apply)
 bool  au_noise_reduction_capture_profile(double t0, double t1);
+bool  au_noise_reduction_capture_profile_targeted(int64_t track_id, double t0, double t1);
 bool  au_noise_reduction_has_profile(void);
 
 /// Nyquist Prompt: run arbitrary Nyquist Lisp code on selection, returns JSON { ok, output, error }.

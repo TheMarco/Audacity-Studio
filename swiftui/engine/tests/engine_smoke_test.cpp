@@ -525,6 +525,21 @@ int main(int argc, char** argv) {
         // Find Clipping must detect clipping on right channel!
         int clipsFound = au_analyze_find_clipping(0.0, 2.0, 3, 3);
         CHECK(clipsFound > 0);
+        // Read-only per-track clipping JSON must agree and change nothing.
+        auto histBefore = parseAndFree(au_state_snapshot_json());
+        size_t histSizeBefore = histBefore["history"].Size();
+        size_t tracksBefore = histBefore["tracks"].Size();
+        auto clipJson = parseAndFree(au_track_clipping_json(stereoId, 0.0, 2.0));
+        CHECK(clipJson["count"].GetUint64() == static_cast<uint64_t>(clipsFound));
+        CHECK(clipJson["regions"].Size() > 0);
+        CHECK(clipJson["regions"][0]["t0"].GetDouble() < clipJson["regions"][0]["t1"].GetDouble());
+        auto clipFull = parseAndFree(au_track_clipping_json(stereoId, 0.0, 0.0));
+        CHECK(clipFull["count"].GetUint64() == static_cast<uint64_t>(clipsFound));
+        CHECK(au_track_clipping_json(stereoId, 2.0, 1.0) == nullptr);
+        CHECK(au_track_clipping_json(-9999, 0.0, 2.0) == nullptr);
+        auto histAfter = parseAndFree(au_state_snapshot_json());
+        CHECK(histAfter["history"].Size() == histSizeBefore);
+        CHECK(histAfter["tracks"].Size() == tracksBefore);
         std::cout << "[TEST] UX Parity: Stereo R-only analyzers (specPeak=" << maxSpecDb
                   << " dB, rms=" << contrastDoc["fgRmsDb"].GetDouble()
                   << " dB, clipsFound=" << clipsFound << ") PASSED" << std::endl;

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="canonical" href="https://themarco.github.io/Audacity-Studio/manual/">
   <title>Audacity Studio manual — Mac, Windows and Linux</title>
-  <meta name="description" content="Get started with Desktop Preview for Windows and Linux or explore the full Mac manual for recording, editing, effects, Suno stems and export.">
+  <meta name="description" content="Choose Mac or Windows and Linux for step-by-step help with recording, audio restoration, mixing, Suno stems, shortcuts and export.">
   <meta property="og:title" content="Audacity Studio manual">
   <meta property="og:image" content="https://themarco.github.io/Audacity-Studio/assets/social.jpg">
   <link rel="icon" href="../favicon.png" type="image/png">
@@ -19,17 +19,28 @@
     <a class="button small" href="../index.html#download">Download</a>
   </header>
   <main class="wrap">
-    <aside>
-      <label for="search">Search the manual</label>
-      <input type="search" id="search" placeholder="Try “stems” or “fade”" autocomplete="off" aria-controls="chapters">
+    <aside id="guide-options">
+      <div class="platform-choice" hidden>
+        <span id="platform-label">Your editor</span>
+        <div role="group" aria-labelledby="platform-label">
+          <button type="button" data-show="mac" aria-pressed="false">Mac</button>
+          <button type="button" data-show="desktop" aria-pressed="false">Windows &amp; Linux</button>
+          <button type="button" data-show="both" aria-pressed="true">Both</button>
+        </div>
+      </div>
+      <div class="manual-search">
+        <label for="search">Search the manual</label>
+        <input type="search" id="search" placeholder="Try “stems” or “fade”" autocomplete="off" aria-controls="chapters">
+      </div>
       <nav aria-label="Chapters">
         <a href="#install">Install on Mac</a>
-        <a href="#desktop">Windows and Linux</a>
+        <a href="#desktop">Install on Windows and Linux</a>
         <a href="#first-session">First session</a>
         <a href="#recording">Recording</a>
         <a href="#timeline">Timeline and clips</a>
         <a href="#waveform">Waveform and spectral editing</a>
-        <a href="#split-stems">Split stems on Mac</a>
+        <a href="#restoration">Restore audio</a>
+        <a href="#split-stems">Split stems</a>
         <a href="#mixing">Mixing and effects</a>
         <a href="#workspaces">Workspaces and panels</a>
         <a href="#providers">Providers and AI tools</a>
@@ -43,8 +54,8 @@
     <article class="guide" id="chapters">
       <p class="eyebrow">Mac 4.0.6 · Desktop Preview 0.4.0</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
-      <p class="lead">Start with the <a href="#desktop">Windows and Linux guide</a> or follow the Mac chapters from your first recording to the finished mix.</p>
-<section id="install">
+      <p class="lead">Follow the instructions for your editor, or choose <strong>Both</strong> to compare layouts. Click a screenshot to see the full workspace.</p>
+<section id="install" data-exclusive="mac">
 <h2>Install on Mac</h2>
 <p>You’ll need a Mac with Apple silicon running macOS 14 or later. To check, choose About This Mac from the Apple menu.</p>
 <ol>
@@ -58,56 +69,84 @@
 <p>Studio includes effects, generators and Nyquist plug-ins. It can also load compatible Audio Units and VST3 plug-ins installed on your Mac. Some formats, including M4A, AC3, WMA and Matroska, require a separate FFmpeg installation. Restart Studio after installing it.</p>
 </section>
 
-<section id="desktop">
-<h2>Windows and Linux</h2>
-<p>Desktop Preview 0.4.0 is an unsigned x64 build. It includes the Audacity C++ engine and has its own interface. Keep a copy of your original projects. The other chapters in this manual describe the Mac edition.</p>
+<section id="desktop" data-exclusive="desktop">
+<h2>Install on Windows and Linux</h2>
+<p>Desktop Preview 0.4.0 is an unsigned x64 build. It includes the Audacity C++ engine and has its own interface. Keep a copy of your original projects.</p>
 <h3>Install the preview</h3>
 <p>Sign in to GitHub, choose your <a href="../#preview-downloads">preview ZIP</a> and extract it. If the link has expired, open a recent successful <a href="https://github.com/TheMarco/Audacity-Studio/actions/workflows/studio-desktop.yml">desktop build</a>. Under <strong>Artifacts</strong>, choose the <strong>studio-desktop</strong> archive for your system. The separate studio-engine archives are build components.</p>
 <ul>
 <li><strong>Windows x64</strong> requires WebView2. Open the nsis folder and run the setup EXE, or use the MSI in the msi folder. Install only one.</li>
 <li><strong>Linux x64</strong> was tested on Ubuntu 24.04. Open the .deb in your package manager, or make the AppImage executable and run it. The AppImage needs GTK 3, WebKitGTK 4.1 and the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/src-tauri/engine.conf.json">listed audio libraries</a>.</li>
 </ul>
-<h3>Make a first mix</h3>
-<img src="../assets/screens/desktop-preview.webp" width="2640" height="1728" loading="lazy" alt="Desktop Preview playing four tracks with the spectrum analyzer open">
-<ol>
-<li>Choose <strong>Try the demo</strong> or drop a set of WAV stems into the window. Press <kbd>Space</kbd> to listen. Choose <strong>Audio</strong> in the footer to set the input and output before recording.</li>
-<li>Click a clip and press <kbd>S</kbd> to split it. Press <kbd>W</kbd> for Waveform or <kbd>B</kbd> for Spectrum. Select a region in time and frequency to repair it.</li>
-<li>Open <strong>FX → Realtime FX</strong> for built-in filters. Use <strong>Source FX</strong> for compatible VST3 processors. Changes render on the whole source. Choose <strong>Hear original</strong> to compare.</li>
-<li>Choose <strong>Save</strong> for an editable .asdp session. For aligned audio files, choose <strong>Export → WAV → All tracks as stems</strong>. This includes muted tracks and skips the master rack.</li>
-</ol>
-<h3>Bring in music or voice</h3>
-<p>Open <strong>AI Studio</strong> to connect Suno, ElevenLabs, Scenario or another compatible MCP service. In Suno, choose a take, request separation if offered, then import the parts as individual tracks. Provider availability and credit costs vary. To control the editor from an assistant, follow the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/README.md#connect-an-assistant">desktop MCP setup</a>.</p>
-<h3>Move a session between editors</h3>
-<p>Use <strong>Import</strong> to open an Audacity project as rendered tracks. Choose <strong>Export → Audacity project</strong> to share an .aup3 file. Some effects and fades are rendered into the audio. Keep your .asdp session to retain editable settings and the original takes. Read the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/README.md">full preview guide</a> for hardware options, shortcuts and limitations.</p>
+<h3>Update Desktop Preview</h3>
+<p>Open <strong>Updates</strong> in the footer to check now, enable daily checks or install a downloaded update on quit. Background checks pause in MCP sessions. If you installed the Linux .deb, update through your package manager or download the new package.</p>
+<p><a href="#first-session">Start your first session</a> or see the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/README.md">full preview guide</a> for build details and limits.</p>
 </section>
 
 <section id="first-session">
 <h2>First session</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>For a quick tour, open the demo session from More tools (…). Press <kbd>Space</kbd> to listen, then click a clip to see its controls in the Inspector.</p>
-<img src="../assets/screens/multitrack.webp" width="2920" height="1800" loading="lazy" alt="Multitrack timeline with the Media panel on the left, the Inspector on the right and mixer below">
+<figure><a href="../assets/screens/multitrack.webp"><img src="../assets/screens/multitrack.webp" width="2920" height="1800" loading="lazy" alt="Multitrack timeline with the Media panel on the left, the Inspector on the right and mixer below"></a><figcaption>Mac · Switch between Waveform and Multitrack at the top left. The Inspector sits on the right.</figcaption></figure>
 <ol>
 <li>Choose File → New Multitrack Session to start fresh. Use File → Open Project for an existing .aup3 or .aup4 file.</li>
 <li>Drag a recording onto the timeline or choose File → Import → Audio Files.</li>
 <li>Choose Save Project. To try a different edit while keeping the original, use Save Project As.</li>
 </ol>
-<p>The numbers on the display describe your project. An empty session starts at 120 BPM, 4/4 and 48 kHz. Click the tempo area to change the grid tempo or time signature. Importing a song leaves its original speed intact.</p>
+<p>The numbers on the display describe your project. A new session uses 120 BPM, 4/4 and 48 kHz by default. Click the tempo area to change the grid tempo or time signature. Importing a song leaves its original speed intact.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Choose <strong>Try the demo</strong> to open the four-track Midnight session. Press <kbd>Space</kbd> to play. Click <strong>FX</strong> on a track to see its controls on the right.</p>
+<figure><a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" width="2640" height="1728" loading="lazy" alt="Windows and Linux layout with the Midnight demo, transport at the top, four audio tracks and the spectrum analyzer below"></a><figcaption>Windows and Linux · Choose a layout from the top left. Look in the footer for audio devices and meters.</figcaption></figure>
+<ol>
+<li>Choose <strong>New</strong> for an empty session. Click <strong>Import</strong> or press <kbd>Ctrl</kbd> <kbd>O</kbd> to open a saved .asdp session or bring in audio.</li>
+<li>Drop several WAV stems together to put each on a separate track at time zero. Use <strong>M</strong> to mute or <strong>S</strong> on a track header to solo it.</li>
+<li>Click <strong>Save</strong> to keep an editable .asdp session. Use <strong>Export</strong> when you want a file to play elsewhere.</li>
+</ol>
+<p>The interval beside <strong>Snap</strong> opens grid settings. Choose a time interval or set a tempo, time signature and note division.</p>
+</div>
 </section>
 
 <section id="recording">
 <h2>Recording</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Choose Transport → Audio Hardware and Preferences. Select your input, output, sample rate and buffer size. Try a smaller buffer if the monitor sounds delayed, or a larger one if you hear crackles.</p>
+<figure class="guide-detail" style="--x:232;--y:121;--w:194;--h:90">
+<a href="../assets/screens/multitrack.webp"><img src="../assets/screens/multitrack.webp" loading="lazy" width="2920" height="1800" alt="Track header showing M, S, R and I under Electric Piano"></a>
+<figcaption>Mac · Click the track’s R button to arm it. Pressing the R key selects the Razor.</figcaption>
+</figure>
 <ol>
 <li>In Multitrack, add a mono track for one microphone or a stereo track for a pair.</li>
-<li>Click <kbd>R</kbd> in the track header to arm the track. For live monitoring, put on headphones and enable input monitoring in Transport.</li>
+<li>Click <strong>R</strong> in the track header to arm the track. For live monitoring, put on headphones and enable input monitoring in Transport.</li>
 <li>Speak or play your loudest passage. Turn down the input on your interface if the meter reaches the top.</li>
 <li>Click the ruler where the take should start, or press <kbd>Home</kbd> to go to the beginning.</li>
 <li>Click Record. When you finish, click Stop and save the project.</li>
 </ol>
 <p>For a second take, disarm the first track and arm a new one. Use the Mute and Solo buttons to compare them.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<figure class="guide-detail" style="--x:776;--y:694;--w:230;--h:26">
+<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Audio device selector beside the vertical scale in the footer"></a>
+<figcaption>Windows and Linux · Click Audio in the lower right. Its label includes the current device.</figcaption>
+</figure>
+<ol>
+<li>Open <strong>Audio</strong> in the footer. Start with <strong>Prefer native</strong>, <strong>Auto per device</strong> and an automatic buffer. Choose an input, an output and the output pair.</li>
+<li>Under <strong>Record from</strong>, select the microphone channel. For two adjacent inputs, enable <strong>Record a stereo pair</strong>. Use headphones for monitoring.</li>
+<li>For an overdub, enable <strong>Play existing tracks while recording</strong>. Click <strong>Apply</strong>, then click the ruler where you want the take to start.</li>
+<li>Click the red <strong>Record</strong> button. Press <kbd>Space</kbd> to stop. Studio adds the take on a new track. Use Mute and Solo to compare takes.</li>
+</ol>
+<p>If a take consistently arrives late, enter a positive value in <strong>Move recording earlier (ms)</strong>. Compatibility mode pauses existing tracks while you record.</p>
+</div>
 </section>
 
 <section id="timeline">
 <h2>Timeline and clips</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Use <kbd>V</kbd> to move clips, <kbd>T</kbd> to select a time range and <kbd>R</kbd> to cut with the Razor. Hold Shift when choosing the Razor to cut all tracks together.</p>
 <ol>
 <li>Drag the clip header to move it. Drag either edge to trim it.</li>
@@ -115,34 +154,158 @@
 <li>Place the playhead and choose Edit → Split Clip at Playhead. Use Join Clips to reconnect the pieces.</li>
 <li>Drag the diamonds on a selected clip to fade in or out. Use Equal Power Crossfade Clips to blend adjacent takes.</li>
 </ol>
-<h3>Zoom and playback speed</h3>
-<p>Press <kbd>+</kbd> or <kbd>−</kbd> to zoom, <kbd>⌘</kbd> <kbd>E</kbd> to fill the view with a selection, or <kbd>⌘</kbd> <kbd>0</kbd> to fit the whole session. At the bottom right, drag the slider between the magnifying glasses to zoom. The separate speed slider changes how fast you hear the recording. Double-click the speed slider to return to 1×.</p>
+<h4>Zoom and playback speed</h4>
+<figure class="guide-detail" style="--x:656;--y:479;--w:279;--h:30">
+<a href="../assets/screens/multitrack.webp"><img src="../assets/screens/multitrack.webp" loading="lazy" width="2920" height="1800" alt="Playback speed, Fit and the zoom slider at the bottom of the Mac timeline"></a>
+<figcaption>Mac · The slider between the magnifying glasses zooms. The slider beside 1.00× changes playback speed.</figcaption>
+</figure>
+<p>Press <kbd>+</kbd> or <kbd>−</kbd> to zoom, <kbd>⌘</kbd> <kbd>E</kbd> to fill the view with a selection, or <kbd>⌘</kbd> <kbd>0</kbd> to fit the whole session. Double-click the speed slider to return to 1×.</p>
 <p>Use <kbd>L</kbd> to loop a passage and <kbd>M</kbd> to add a marker. For exact edits, type selection endpoints in seconds in the Inspector. Press Return to apply or Escape to cancel.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<ul>
+<li>Drag a clip to move it or drag an edge to trim it. Shift-drag the body of a trimmed clip to slip the audio under its boundaries. Shift-drag the right edge to change duration while keeping pitch.</li>
+<li>Select a clip, place the playhead and press <kbd>S</kbd> to split it. <kbd>Shift</kbd> <kbd>S</kbd> splits all tracks. For repeated cuts, press <kbd>R</kbd>, click the waveform and press <kbd>Escape</kbd> when finished.</li>
+<li>Drag the gold corners to fade. Overlap two clips on the same track and choose <strong>Edit → Crossfade overlap</strong>.</li>
+<li>Press <kbd>V</kbd> and click to add volume points. Shift-click a point to remove it. Press <kbd>V</kbd> again to finish.</li>
+<li>Press <kbd>M</kbd> to mark the playhead or a selected range. Open <strong>Markers</strong> in the footer to jump, rename or remove a marker.</li>
+</ul>
+<h4>Grid and zoom</h4>
+<figure class="guide-detail" style="--x:855;--y:59;--w:245;--h:38">
+<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Fit and zoom beside the Inspector button in the top toolbar"></a>
+<figcaption>Windows and Linux · Look for the zoom slider next to Fit, above the timeline.</figcaption>
+</figure>
+<p>Press <kbd>G</kbd> to toggle snapping. Hold <kbd>Alt</kbd> during a drag for free placement. Click <strong>Fit</strong> to see the whole session. In Waveform, <kbd>Ctrl</kbd> <kbd>E</kbd> zooms to the selection. The vertical scale in the footer changes only the display.</p>
+</div>
 </section>
 
 <section id="waveform">
 <h2>Waveform and spectral editing</h2>
+<p>For clipping, noise prints and click removal, see <a href="#restoration">Restore audio</a>.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Select a track and press <kbd>⌘</kbd> <kbd>1</kbd>. Waveform view shows amplitude over time. The spectrogram below it shows low frequencies at the bottom and high frequencies at the top.</p>
-<img src="../assets/screens/spectral.webp" width="2920" height="1800" loading="lazy" alt="A selection spans the piano waveform and the same interval in the spectrogram">
-<h3>Repair a click</h3>
+<figure><a href="../assets/screens/spectral.webp"><img src="../assets/screens/spectral.webp" width="2920" height="1800" loading="lazy" alt="A selection spans the piano waveform and the same interval in the spectrogram"></a><figcaption>Mac · The same time selection spans the waveform and the spectrogram.</figcaption></figure>
+<h4>Repair a click</h4>
 <p>Place the playhead on the click, right-click the waveform and choose <strong>Repair… → Zoom In on Waveform</strong>. Drag across just the damaged samples. Leave clean audio on at least one side so Studio can reconstruct the sound.</p>
 <p>Right-click again and choose <strong>Repair…</strong>. Check the sample count and click <strong>Repair Selection</strong>. The limit is 128 samples, about 2.67 milliseconds at 48 kHz.</p>
-<h3>Clean up a noisy pause</h3>
+<h4>Clean up a noisy pause</h4>
 <ol>
 <li>Select the problem area with Time Selection and zoom in. Press <kbd>Z</kbd> to move the cut boundaries to nearby zero crossings.</li>
 <li>Use Silence Audio to preserve timing or ripple Delete to close the gap. For a quieter phrase, adjust the gain of the selection.</li>
 <li>For steady background noise, select a sample of the noise alone and choose Capture Noise Print. Select the passage to repair, then preview Noise Reduction.</li>
 </ol>
-<h3>Remove a whistle without shortening the recording</h3>
+<h4>Remove a whistle without shortening the recording</h4>
 <p><strong>Requires 4.0.5 or later.</strong> In older versions, Delete can remove the entire time range and shorten your recording.</p>
 <p>Open Waveform and press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>D</kbd> if the spectrogram is hidden. Drag a rectangle around the whistle in the colored display below the waveform. In Multitrack, press <kbd>B</kbd> and drag over the colored part of the clip.</p>
 <p>Check the frequency range in Hz before editing. Choose <strong>Spectral Delete</strong> to remove that band during the selected time, or use <strong>Band EQ</strong> to reduce it by 6 dB. The Inspector lets you refine the time and frequency limits. Press <kbd>⌘</kbd> <kbd>Z</kbd> to undo.</p>
 <p>Only use the Delete key for a band when the blue Spectral Delete button is visible. You can also use the button itself.</p>
 <p>Listen from just before the edit to catch any discontinuity. Press <kbd>⌘</kbd> <kbd>2</kbd> to return to Multitrack.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Click the clip and press <kbd>W</kbd> to focus its track. Drag over the waveform to select time. Drag the title to move the clip. Press <kbd>Escape</kbd> to clear a selection. Press <kbd>W</kbd> again to return to Multitrack.</p>
+<h4>Reduce a whistle or hiss in Desktop Preview 0.4.0</h4>
+<figure class="guide-detail" style="--x:505;--y:59;--w:119;--h:38">
+<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Spectrum and Effects buttons side by side"></a>
+<figcaption>Windows and Linux · Choose Spectrum for a frequency edit. Effects opens the processor list.</figcaption>
+</figure>
+<ol>
+<li>Press <kbd>B</kbd> or click <strong>Spectrum</strong>. An existing time selection limits the audio that opens. Clear it first if you need the entire clip.</li>
+<li>For a whistle, draw a tight box around the sound. Lower <strong>Gain (dB)</strong> or choose <strong>Spectral Delete</strong>. Compare <strong>Preview original</strong> and <strong>Preview processed</strong>, then click <strong>Apply</strong>.</li>
+<li>For steady hiss, select an interval of noise alone. Choose <strong>Capture noise print</strong>. Adjust <strong>Strength</strong>, select the passage and choose <strong>Preview denoise</strong>. Finish with <strong>Denoise time range</strong> or <strong>Denoise whole clip</strong>. Noise reduction uses all frequencies in the interval.</li>
+</ol>
+<p>The main editor’s Delete key cuts audio in time. Use the controls inside Spectrum for frequency edits. Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo.</p>
+</div>
+</section>
+
+<section id="restoration" data-keywords="declip de-clip declipping de-clipping clipfix denoise de-noise declick de-click crackle distortion">
+<h2>Restore audio</h2>
+<p class="build-note"><strong>Which version do I have?</strong> The new Restore controls are in development. If you have Mac 4.0.6 or Desktop Preview 0.4.0, use the individual tools listed below.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p><strong>In 4.0.6</strong>, select the damaged audio and open <strong>Effects → Nyquist Plugins → Clip fix</strong>. For clipping markers, choose <strong>Analyze → Quick Clipping Scan (3 Samples)</strong>. See the <a href="#waveform">waveform guide</a> for Repair, noise prints and spectral editing.</p>
+<p><strong>In development builds</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
+<figure>
+  <div class="restore-map mac-map" aria-hidden="true">
+    <div class="map-tools"><strong>Restore</strong><b>⌄ Clipping</b><span>Scan for Clipping</span><span>Clip threshold</span><span>Headroom</span><b>Apply Clip Fix</b></div>
+    <div class="map-editor"><strong>Waveform</strong><div class="map-sound"></div></div>
+  </div>
+  <figcaption>Mac layout guide · In the development build, select audio in the main editor. Expand a tool on the left to change its settings.</figcaption>
+</figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p><strong>In Preview 0.4.0</strong>, select a clip or time range, press <kbd>E</kbd> for <strong>Effects</strong> and search for <strong>Clip Fix</strong>, <strong>Click Removal</strong> or <strong>Repair</strong>. For hiss or a whistle, use <a href="#waveform">Spectrum</a>.</p>
+<p><strong>In development builds</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
+<figure>
+  <div class="restore-map desktop-map" aria-hidden="true">
+    <strong>Restore Audio</strong>
+    <div class="map-sound"></div>
+    <div class="map-tools"><b>Clipping</b><span>Noise Reduction</span><span>Clicks &amp; Pops</span><span>Spectral Repair</span></div>
+    <div class="map-controls"><strong>Scan for Clipping</strong><span>Clip threshold</span><span>Headroom</span></div>
+    <div class="map-actions"><span>Play Original</span><span>Preview</span><b>Clip Fix</b></div>
+  </div>
+  <figcaption>Windows and Linux layout guide · In the development build, select audio at the top of the Restore Audio window. Choose a tool on the left, then compare and apply at the bottom.</figcaption>
+</figure>
+</div>
+<h3 id="clip-fix">Fix clipped audio</h3>
+<p>When a loud note hits the recording limit, the tops of the peaks can flatten and sound raspy. Clip Fix estimates the missing curves from nearby samples. Severe distortion may remain. If the recording itself is clean and only the mix overloads, turn down the tracks or master instead.</p>
+<p>Using a published build? <a href="#restoration">Find Clip Fix in your editor</a> and start with a 95% threshold and a −9 dB gain change. The steps below use the new Restore controls.</p>
+<ol>
+<li>In a development build, open <strong>Restore → Clipping</strong> and select the passage with a little clean audio on both sides. Choose <strong>Scan for Clipping</strong>. This scan finds runs of at least three full-scale samples in either channel. It leaves the audio, history and markers alone.</li>
+<li>Use the arrows and time readout to inspect the peaks. Zooming keeps the edit range intact. You can visit the first 256 regions. For more, select a shorter passage and scan again.</li>
+<li>Start with <strong>Clip threshold</strong> at 95% and <strong>Headroom</strong> at 9 dB. The threshold is relative to the loudest peak in the range. Headroom lowers <em>all</em> of that range to give rebuilt peaks room. Listen across both boundaries for a jump in volume.</li>
+</ol>
+<div data-edition="mac">
+<h4 class="edition-name">Mac</h4>
+<p>Click a result’s time to see the peak in Waveform. Choose <strong>Apply Clip Fix</strong> in the sidebar, then play through the edit. Press <kbd>⌘</kbd> <kbd>Z</kbd> to undo.</p>
+</div>
+<div data-edition="desktop">
+<h4 class="edition-name">Windows and Linux</h4>
+<p>The window zooms to the first peak. Compare <strong>Play Original</strong> and <strong>Preview</strong>, then click <strong>Clip Fix</strong> to apply to the full edit range. Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo.</p>
+</div>
+<p>If the level was reduced after recording, the scan can miss audible clipping. Zoom in and look for flat peaks. Try Clip Fix on a copy of a short passage first.</p>
+<p><a href="../index.html#restoration">Hear the level-matched example</a> or <a href="../assets/restore/clipped-keys.wav" download>download the clipped keys (WAV)</a> to try these settings. Start at a low playback volume.</p>
+<h3 id="noise-print">Reduce steady hiss</h3>
+<p>In Restore, select a short patch of background noise with no speech or music. Choose <strong>Noise Reduction → Capture Noise Print</strong>. This teaches Studio what to remove. Now select the audio you want to clean. Start with 6 dB of reduction. Sensitivity controls how readily Studio treats sound as noise. Smoothing spreads the reduction across neighboring frequency bands. If speech sounds watery, try less reduction or lower sensitivity.</p>
+<div data-edition="mac">
+<h4 class="edition-name">Mac</h4>
+<p>Wait for <strong>Noise print ready</strong>. Choose <strong>Clear</strong> for the whole track or drag over a passage, then click <strong>Reduce Noise</strong>. Use a print captured at the same sample rate as the track.</p>
+</div>
+<div data-edition="desktop">
+<h4 class="edition-name">Windows and Linux</h4>
+<p>Capture at least 2,048 samples (about 43 ms). The window shows the print’s duration and source. Choose <strong>Entire clip</strong> or drag over a new range, then use <strong>Preview</strong> and <strong>Noise Reduction</strong>. The print can be reused across clips until you change sessions or quit.</p>
+</div>
+<h3 id="declick">Remove clicks and pops</h3>
+<p>For repeated crackle, open Restore and select more than 4,096 samples. In <strong>Clicks &amp; Pops</strong>, start with a threshold of 200 and a maximum width of 20 samples. Lower the threshold to catch more clicks. Listen for softened drum hits. For one glitch, select only 1–128 damaged samples, about 2.67 ms at most at 48 kHz. Leave clean audio on at least one side.</p>
+<div data-edition="mac">
+<h4 class="edition-name">Mac</h4>
+<p>Choose <strong>Remove Clicks</strong> for a passage. For one glitch, use <strong>Zoom In</strong>, drag across the damage in Waveform and click <strong>Repair</strong>.</p>
+</div>
+<div data-edition="desktop">
+<h4 class="edition-name">Windows and Linux</h4>
+<p>Choose <strong>Repeated clicks → Remove Clicks</strong> for a passage. For one glitch, choose <strong>Single glitch</strong>, zoom in on the window’s waveform, select the damaged samples and click <strong>Repair</strong>.</p>
+</div>
+<h3 id="spectral-repair">Quiet a whistle and compare the result</h3>
+<p>Use <strong>Restore → Spectral Repair</strong> for a sound you can isolate by frequency. Drag a narrow rectangle around the unwanted sound in the spectrogram. Try lowering its level first. <strong>Spectral Delete</strong> removes that band during the selected interval and keeps the timing intact.</p>
+<div data-edition="mac">
+<h4 class="edition-name">Mac</h4>
+<p>Click <strong>Show Spectrogram</strong> if needed. Set <strong>Band gain</strong> and choose <strong>Reduce Band</strong>. For a time-only repair, click <strong>Use the full frequency range</strong> if a frequency box is still selected.</p>
+<p>For any repair, listen in the editor after applying. Use <strong>Undo</strong> (<kbd>⌘</kbd> <kbd>Z</kbd>) and <strong>Redo</strong> (<kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>Z</kbd>) to compare.</p>
+</div>
+<div data-edition="desktop">
+<h4 class="edition-name">Windows and Linux</h4>
+<p>Choose <strong>Open Spectrogram…</strong>, adjust <strong>Gain (dB)</strong> and compare <strong>Preview original</strong> with <strong>Preview processed</strong> before clicking <strong>Apply</strong>.</p>
+<p>For the other repairs, use <strong>Play Original</strong> and <strong>Preview</strong> to compare up to ten seconds. The blue button applies the repair to the full edit range. Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo.</p>
+</div>
 </section>
 
 <section id="split-stems">
-<h2>Split stems on your Mac</h2>
+<h2>Split stems</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>In Mac 4.0.6 or later, you can separate any audio clip without a provider account or credits. Your audio stays on your Mac.</p>
 <ol>
 <li>Right-click the waveform in Waveform view or a clip in Multitrack. Choose <strong>Split Stems…</strong>. Studio uses the entire clip you clicked, even if you selected a shorter passage.</li>
@@ -150,42 +313,95 @@
 <li>Choose <strong>Download &amp; Split</strong> the first time you use a model. The 2- and 4-stem options share a model. Once it’s on your Mac, choose <strong>Split Stems</strong> to work offline.</li>
 </ol>
 <p>The new tracks start at the same time as the original clip. <strong>Mute original track</strong> silences every clip on that track. Studio leaves it off by default on tracks with multiple clips and starts the stems muted to avoid doubling the mix. Press <kbd>⌘</kbd> <kbd>Z</kbd> once to undo the split.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Local <strong>Split Stems…</strong> is a Mac feature. For a song generated with Suno, use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
+<p><strong>Export → WAV → All tracks as stems</strong> writes the tracks you already have as separate files. It can’t isolate instruments from a finished stereo mix.</p>
+</div>
 </section>
 
 <section id="mixing">
 <h2>Mixing and effects</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Press <kbd>⌘</kbd> <kbd>3</kbd> for the mixer. Start with the most important voice or instrument, then bring up the other tracks one by one. Check the balance at a low listening volume.</p>
+<figure class="guide-detail" style="--x:0;--y:67;--w:230;--h:40">
+<a href="../assets/screens/multitrack.webp"><img src="../assets/screens/multitrack.webp" loading="lazy" width="2920" height="1800" alt="FX Rack tab between Media and Markers"></a>
+<figcaption>Mac · Open FX Rack from the left sidebar.</figcaption>
+</figure>
 <ol>
 <li>Adjust the faders and pan controls. To enter precise values, type gain in dB and pan in percent in the Inspector. Negative pan moves left.</li>
 <li>Open the FX Rack and choose Track FX or Master Bus. Each rack has up to 16 slots. Start with an EQ or compressor and compare with the effect bypassed.</li>
 <li>Use the Effects menu for Audio Units, VST3 and Nyquist. Repeat Last Effect reuses the previous settings.</li>
 <li>Use Mix and Render to New Track to keep an editable version of the arrangement alongside a rendered mix. Solo the render so you hear it once.</li>
 </ol>
-<img src="../assets/screens/mastering.webp" width="2920" height="1800" loading="lazy" alt="Mastering workspace with track spectrograms and the analysis dock">
-<p>Press <kbd>⌘</kbd> <kbd>4</kbd> for Meters &amp; Scope. Watch the spectrum and stereo phase, then run Broadcast Loudness and True Peak and Quick Clipping Scan before delivery.</p>
+<figure><a href="../assets/screens/mastering.webp"><img src="../assets/screens/mastering.webp" width="2920" height="1800" loading="lazy" alt="Mastering workspace with track spectrograms and the analysis dock"></a><figcaption>Mac · Mastering workspace with the analysis panel below the tracks.</figcaption></figure>
+<p>Press <kbd>⌘</kbd> <kbd>4</kbd> for Meters &amp; Scope. Watch the spectrum and stereo phase, then run Broadcast Loudness and True Peak before delivery. <strong>Analyze → Quick Clipping Scan (3 Samples)</strong> adds markers to the project. For a read-only scan in development builds, see <a href="#restoration">Restore audio</a>.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Open <strong>Mixer</strong> with <kbd>Ctrl</kbd> <kbd>3</kbd> to balance multiple tracks. Choose the processing path that fits the edit.</p>
+<figure class="guide-detail" style="--x:0;--y:129;--w:171;--h:89">
+<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Glass keys track header with mute, solo, FX and volume"></a>
+<figcaption>Windows and Linux · Click FX to adjust gain, pan, shelf EQ and clip fades in the right inspector.</figcaption>
+</figure>
+<ul>
+<li><strong>Realtime FX</strong> processes a track during playback. Open <strong>Mixer → Master FX</strong> for the output. Each rack holds up to 16 built-in processors. Bypass or reorder them as you listen.</li>
+<li><strong>Source FX → Add processor</strong> renders Audacity effects and compatible VST3 plug-ins across the source. Use <strong>Hear original</strong> to compare. Before editing samples, choose <strong>Keep current sound</strong> or <strong>Restore original</strong>. Both choices support Undo.</li>
+<li><strong>Effects</strong> (<kbd>E</kbd>) opens the effects browser for the current clip or selection. Preview the result before applying. Use <strong>Spectrum</strong> (<kbd>B</kbd>) for a frequency edit.</li>
+</ul>
+<p>Press <kbd>Ctrl</kbd> <kbd>4</kbd> for <strong>Meters &amp; Scope</strong> and its live spectrum. Desktop Preview uses its own parameter controls. Audio Units and native plug-in windows are unavailable.</p>
+</div>
 </section>
 
 <section id="workspaces">
 <h2>Workspaces and panels</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Open Workspace and choose Multitrack, Spectral Edit, Mastering or Voice / Podcast. Each preset remembers a different arrangement of editors and panels.</p>
+<figure class="guide-detail" style="--x:888;--y:23;--w:180;--h:43">
+<a href="../assets/screens/multitrack.webp"><img src="../assets/screens/multitrack.webp" loading="lazy" width="2920" height="1800" alt="Workspace menu with three panel toggles"></a>
+<figcaption>Mac · The three buttons beside Workspace toggle the sidebar, bottom panel and Inspector.</figcaption>
+</figure>
 <ol>
-<li>Use the buttons beside Workspace to toggle the sidebar, bottom panel and Inspector. Drag a divider to resize or double-click it to restore the default.</li>
+<li>Drag a divider to resize a panel or double-click it to restore the default.</li>
 <li>Choose Focus Editor to hide the panels temporarily. Choose Restore Panels to bring them back.</li>
 <li>Use the Inspector’s (…) menu to move it into the sidebar. With Solo Sections on, opening a section folds the others.</li>
 <li>Choose Save Workspace As to name your layout. Update stores later changes. Save as Startup opens Studio with your chosen layout.</li>
 </ol>
 <p>Layouts also remember track height, grid and follow settings, time format and spectral display options. Deleting a custom workspace leaves the project open.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<figure class="guide-detail" style="--x:0;--y:0;--w:177;--h:59">
+<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Audacity Studio menu above the Midnight session name"></a>
+<figcaption>Windows and Linux · Click the app name above the session title to choose or save a layout.</figcaption>
+</figure>
+<ol>
+<li>With audio loaded, open <strong>Audacity Studio ▾</strong>. Choose <strong>Multitrack</strong>, <strong>Mixing</strong>, <strong>Waveform</strong> or <strong>Analysis</strong>.</li>
+<li>Adjust <strong>Track height</strong>. Drag the inspector or mixer divider to resize it. Double-click a divider to reset it.</li>
+<li>Enter a layout name and click <strong>Save layout</strong>. Return to this menu to recall it or remove it.</li>
+</ol>
+<p>Use the inspector button at the right of the top toolbar. <strong>Mixer</strong> and <strong>Meters &amp; Scope</strong> are in the footer.</p>
+</div>
 </section>
 
 <section id="providers">
 <h2>Providers and AI tools</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Open More tools (…) → AI &amp; MCP Studio → Connect. Choose the service you want. Online providers can charge credits for requests. Review the model, inputs and price before running a job.</p>
-<h3>Make a voiceover on your Mac</h3>
+<figure class="guide-detail" style="--x:985;--y:23;--w:183;--h:43">
+<a href="../assets/screens/multitrack.webp"><img src="../assets/screens/multitrack.webp" loading="lazy" width="2920" height="1800" alt="More tools button with three dots beside Export"></a>
+<figcaption>Mac · Click the three dots just to the left of Export for AI &amp; MCP Studio.</figcaption>
+</figure>
+<h4>Make a voiceover on your Mac</h4>
 <p>Choose Free / Local → Open Mac Voices. Type a script or try an example, choose an installed voice and set the speaking rate. Click Generate speech. Listen in Results, then add the take at the playhead or on a new track. This works locally without an account.</p>
-<img src="../assets/screens/mac.webp" width="2760" height="1790" loading="lazy" alt="Example Mac Voices script, voice choice and speaking rate">
-<h3 id="agent-hub">Control Studio from an assistant</h3>
+<figure><a href="../assets/screens/mac.webp"><img src="../assets/screens/mac.webp" width="2760" height="1790" loading="lazy" alt="Example Mac Voices script, voice choice and speaking rate"></a><figcaption>Mac · Mac Voices runs locally and uses voices installed on your Mac.</figcaption></figure>
+<h4 id="agent-hub" data-counterpart="desktop-mcp">Connect an assistant on Mac</h4>
 <p>Open <strong>AI &amp; MCP → Agent Hub</strong> to configure the local MCP server. Follow the setup instructions for your assistant, start the server and ask it to list the tracks in the current session. Try “Solo the drums” and listen to the change. Use the AI &amp; MCP menu to stop the server when you finish.</p>
-<h3>Connect other tools</h3>
+<h4>Connect other tools</h4>
 <ul>
 <li><strong>ElevenLabs.</strong> Sign in through the browser and select a workspace. For Voiceover, write your script, choose a voice and check the model.</li>
 <li><strong>Scenario.</strong> Choose a team and project, then search Public models or Project models. You can also use Run a workflow when available.</li>
@@ -193,11 +409,31 @@
 <li><strong>Custom MCP servers.</strong> Add the server in Connect. All tools lists the actions the server makes available. Switch to JSON for complex inputs.</li>
 </ul>
 <p>For queued jobs, choose Check progress in Results. Use Get job output if the provider offers a separate download step. Sign out from Connect on shared Macs.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Open <strong>AI Studio</strong> in the top toolbar. Pick a provider or a custom HTTPS MCP server and finish sign-in in your browser. Check the tool, inputs and credit cost before sending a request. Connections last until you disconnect or quit.</p>
+<figure class="guide-detail" style="--x:577;--y:59;--w:135;--h:38">
+<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="AI Studio button beside Effects"></a>
+<figcaption>Windows and Linux · AI Studio sits next to Effects in the top toolbar.</figcaption>
+</figure>
+<ul>
+<li><strong>ElevenLabs.</strong> Choose <strong>Create voiceover</strong>. If available, choose a voice by name and use the recommended model. Local Mac Voices is exclusive to the Mac app.</li>
+<li><strong>Scenario and fal.ai.</strong> Look for a team, project, model or workflow picker. Available controls depend on the tools your account exposes.</li>
+<li><strong>Reuse a result.</strong> Choose <strong>Use in…</strong> to fill in text or an HTTPS audio link for another service. Review the form before choosing Run.</li>
+</ul>
+<h4 id="desktop-mcp" data-counterpart="agent-hub">Connect an assistant on Windows and Linux</h4>
+<p>Follow the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/README.md#connect-an-assistant">desktop MCP setup</a>. Configure your assistant to launch the installed executable with <code>--mcp</code>. On Windows use <code>audacity-studio-desktop.exe</code>. On Linux use the executable or AppImage.</p>
+<p>Import audio into the window that says <strong>MCP connected</strong> in the footer. Ask the assistant to list tracks or solo the drums. You choose the files and handle saves and exports. Launching Studio normally leaves this connection off.</p>
+</div>
 </section>
 
 <section id="suno">
 <h2>Suno music and stems</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Choose More tools (…) → AI &amp; MCP Studio → Connect → Music &amp; SFX → Sign in with Suno. Complete sign-in in the browser. Creating a song and splitting it into stems can each use song credits. Downloading the parts can use a separate download credit.</p>
+<figure><a href="../assets/screens/suno.webp"><img src="../assets/screens/suno.webp" width="2760" height="1790" loading="lazy" alt="Suno song prompt and settings in AI and MCP Studio"></a><figcaption>Mac · Start with a description in the Suno composer. Check Results for finished takes.</figcaption></figure>
 <ol>
 <li>Choose Song, describe the music and click Create song. For your own words, select My lyrics and provide a style. You can also open Recent songs to work with an existing track.</li>
 <li>In Results, choose Listen, then press Play in the embedded player. Previewing a song does not request a paid download.</li>
@@ -205,11 +441,27 @@
 <li>Choose a take and a format. Click Open in Multitrack and review any download charge. The parts arrive on separate tracks at 0:00. One Undo removes the entire import.</li>
 </ol>
 <p>If you stop waiting for a split, Suno may still finish it. Reopen the same result during this Studio session and check progress before starting another job.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<ol>
+<li>Open <strong>AI Studio → Suno</strong> and sign in. Choose <strong>Create a song</strong>. Describe it and add lyrics or select an instrumental if offered. Review any credit cost before running the tool.</li>
+<li>Choose <strong>Listen</strong> on a finished take. Choose <strong>Import song</strong> for a single mix.</li>
+<li>For separate parts, choose <strong>Vocals + music</strong> or <strong>12 stems</strong> if available. Check the cost before confirming separation or downloading. Select a take to import. Once all files load, the parts appear on separate tracks at zero.</li>
+</ol>
+<p><strong>Recent results</strong> holds the last ten results for this connection. Check it before repeating a request. Disconnecting or quitting clears the list.</p>
+</div>
 </section>
 
 <section id="export">
 <h2>Export and project files</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Save the editable project first. Export creates an audio file you can share with someone who doesn’t have Studio.</p>
+<figure class="guide-detail" style="--x:1065;--y:23;--w:103;--h:43">
+<a href="../assets/screens/multitrack.webp"><img src="../assets/screens/multitrack.webp" loading="lazy" width="2920" height="1800" alt="Blue Export button at the top right"></a>
+<figcaption>Mac · The blue Export button also opens the export controls.</figcaption>
+</figure>
 <ol>
 <li>Listen through the mix, check the fades and choose Edit Metadata Tags to add the title and artist.</li>
 <li>Choose File → Export → Export Audio. Pick the format, sample rate, bit depth and channels required for delivery.</li>
@@ -217,14 +469,31 @@
 <li>Open the exported file in another player and check the start, end and loudness.</li>
 </ol>
 <p>Keep the .aup3 or .aup4 file for revisions. For repeated exports, explore Macros and Batch Processing.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Use <strong>Save</strong> for an editable .asdp session. It includes source samples, edits, grid and racks. Open it again with <strong>Import</strong>. For a file to share, choose <strong>Export</strong>.</p>
+<figure class="guide-detail" style="--x:926;--y:0;--w:174;--h:59">
+<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Save and Export in the top right"></a>
+<figcaption>Windows and Linux · Use Save to keep editing. Use Export to make a mix or send stems.</figcaption>
+</figure>
+<ul>
+<li><strong>Mix or excerpt.</strong> Choose <strong>Full mix</strong>, <strong>Selected time</strong> across audible tracks, or <strong>Current track</strong>. For WAV, set the sample rate and choose 16-bit, 24-bit or 32-bit float.</li>
+<li><strong>Aligned tracks.</strong> Choose WAV and <strong>All tracks as stems (.zip)</strong>. Each file starts at zero and includes its track effects. Muted tracks are included. Solo and the master rack are ignored.</li>
+<li><strong>Exchange with Audacity.</strong> Choose <strong>Audacity project</strong> for .aup3. Track effects and fades are rendered. Markers and compatible cuts carry over. Shared master effects cannot be split across tracks. Keep the .asdp for future edits.</li>
+</ul>
+<p>Importing an Audacity project brings in rendered tracks. Check the timing and mix before continuing. To move a session to Mac, use .aup3 or aligned WAV tracks.</p>
+</div>
 </section>
 
 <section id="shortcuts">
 <h2>Keyboard shortcuts</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
 <p>Tool keys apply when you’re working in the editor. With a slider, knob or fader focused, press the arrow keys to adjust it, Return to reset or Escape to release focus.</p>
-<table>
+<table aria-label="Mac keyboard shortcuts">
 <thead>
-<tr><th>Action</th><th>Shortcut</th></tr>
+<tr><th scope="col">Action</th><th scope="col">Mac shortcut</th></tr>
 </thead>
 <tbody>
 <tr><td>Play or pause</td><td><kbd>Space</kbd></td></tr>
@@ -289,19 +558,78 @@
 <tr><td>Deselect all</td><td><kbd>Escape</kbd></td></tr>
 </tbody>
 </table>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Use the keyboard with focus in the editor. Press <kbd>W</kbd> for the waveform or <kbd>B</kbd> for a frequency selection.</p>
+<table aria-label="Windows and Linux keyboard shortcuts">
+<thead>
+<tr><th scope="col">Action</th><th scope="col">Windows / Linux shortcut</th></tr>
+</thead>
+<tbody>
+<tr><td>Play or pause, or stop recording</td><td><kbd>Space</kbd></td></tr>
+<tr><td>Split the selected clip at the playhead</td><td><kbd>S</kbd></td></tr>
+<tr><td>Split all tracks at the playhead</td><td><kbd>Shift</kbd> <kbd>S</kbd></td></tr>
+<tr><td>Turn the Razor tool on or off</td><td><kbd>R</kbd></td></tr>
+<tr><td>Turn the volume envelope on or off</td><td><kbd>V</kbd></td></tr>
+<tr><td>Switch between Waveform and Multitrack</td><td><kbd>W</kbd></td></tr>
+<tr><td>Open the Spectrum view</td><td><kbd>B</kbd></td></tr>
+<tr><td>Open Restore (development builds)</td><td><kbd>H</kbd></td></tr>
+<tr><td>Open Effects for the selected clip</td><td><kbd>E</kbd></td></tr>
+<tr><td>Turn snapping on or off</td><td><kbd>G</kbd></td></tr>
+<tr><td>Mark the cursor or the selected range</td><td><kbd>M</kbd></td></tr>
+<tr><td>Go to the start of the session</td><td><kbd>Home</kbd></td></tr>
+<tr><td>Zoom in</td><td><kbd>+</kbd> or <kbd>=</kbd></td></tr>
+<tr><td>Zoom out</td><td><kbd>-</kbd></td></tr>
+<tr><td>Delete the selection or the selected clip</td><td><kbd>Delete</kbd> or <kbd>Backspace</kbd></td></tr>
+<tr><td>Select the previous or next track</td><td><kbd>Alt</kbd> <kbd>Up</kbd> or <kbd>Alt</kbd> <kbd>Down</kbd></td></tr>
+<tr><td>Move to the previous or next clip</td><td><kbd>Alt</kbd> <kbd>Left</kbd> or <kbd>Alt</kbd> <kbd>Right</kbd></td></tr>
+<tr><td>Cut</td><td><kbd>Ctrl</kbd> <kbd>X</kbd></td></tr>
+<tr><td>Copy</td><td><kbd>Ctrl</kbd> <kbd>C</kbd></td></tr>
+<tr><td>Paste</td><td><kbd>Ctrl</kbd> <kbd>V</kbd></td></tr>
+<tr><td>Duplicate to a new track</td><td><kbd>Ctrl</kbd> <kbd>D</kbd></td></tr>
+<tr><td>Select the clip audio</td><td><kbd>Ctrl</kbd> <kbd>A</kbd></td></tr>
+<tr><td>Zoom to the selection</td><td><kbd>Ctrl</kbd> <kbd>E</kbd></td></tr>
+<tr><td>Undo</td><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td></tr>
+<tr><td>Redo</td><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd> or <kbd>Ctrl</kbd> <kbd>Y</kbd></td></tr>
+<tr><td>Save the session</td><td><kbd>Ctrl</kbd> <kbd>S</kbd></td></tr>
+<tr><td>Import audio</td><td><kbd>Ctrl</kbd> <kbd>O</kbd></td></tr>
+<tr><td>Show the Waveform view</td><td><kbd>Ctrl</kbd> <kbd>1</kbd></td></tr>
+<tr><td>Show the Multitrack view</td><td><kbd>Ctrl</kbd> <kbd>2</kbd></td></tr>
+<tr><td>Show the mixer</td><td><kbd>Ctrl</kbd> <kbd>3</kbd></td></tr>
+<tr><td>Show Meters and Scope</td><td><kbd>Ctrl</kbd> <kbd>4</kbd></td></tr>
+<tr><td>Fit the session in the view</td><td><kbd>Ctrl</kbd> <kbd>0</kbd></td></tr>
+<tr><td>Close the menu, leave the active tool or clear the selection</td><td><kbd>Escape</kbd></td></tr>
+</tbody>
+</table>
+</div>
 </section>
 <section id="troubleshooting">
 <h2>Troubleshooting</h2>
-<h3>No sound or no input</h3>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<h4>No sound or no input</h4>
 <p>Check your cables and select the input and output in Audio Hardware and Preferences. For recording, check microphone access in System Settings and arm the track. Check for a muted track or another track in Solo.</p>
-<h3>Clicks at edit points</h3>
+<h4>Where is the Restore sidebar?</h4>
+<p>In a development build, choose <strong>Effects → Show Audio Restoration</strong>. Stop recording to enable the controls. If you have Mac 4.0.6, follow the <a href="#restoration">individual effect paths</a>.</p>
+<h4>Clicks at edit points</h4>
 <p>Zoom into the cut, press <kbd>Z</kbd> to find zero crossings and add short fades. For adjacent clips, try Equal Power Crossfade Clips.</p>
-<h3>Playback sounds too fast or slow</h3>
+<h4>Playback sounds too fast or slow</h4>
 <p>Double-click the playback speed slider at the bottom of the window to reset it to 1×.</p>
-<h3>Missing formats or plug-ins</h3>
+<h4>Missing formats or plug-ins</h4>
 <p>Install a compatible FFmpeg runtime for additional formats and restart Studio. Rescan Audio Units and VST3 plug-ins from Effects.</p>
-<h3>A panel disappeared</h3>
+<h4>A panel disappeared</h4>
 <p>Choose Workspace → Restore Panels, or reset the current built-in layout. To bring a single panel back, use its toggle beside the workspace menu.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<h4>No sound or delayed recording</h4>
+<p>Open <strong>Audio</strong> in the footer. Check the input and output pairs, microphone permission and Mute or Solo. Try automatic rates and buffer size. If the device won’t open, try Compatibility. For overdubbing, switch back to native audio.</p>
+<h4>Restore is missing or won’t apply</h4>
+<p>Desktop Preview 0.4.0 has <strong>Effects</strong> and <strong>Spectrum</strong>. The <a href="#restoration">Restore window</a> needs a newer development build with the audio engine. Select a clip and stop recording. If Source FX is active, open the track inspector and choose <strong>Keep current sound</strong> or <strong>Restore original</strong> first.</p>
+<h4>Missing plug-in, installer or panel</h4>
+<p>Install a compatible VST3 and reopen Source FX. If an installer link has expired, use the <a href="#desktop">latest successful build</a>. To bring back panels, choose a layout from <strong>Audacity Studio ▾</strong>.</p>
+</div>
 </section>
       <a class="detail-link" href="#top">Back to top ↑</a>
     </article>
