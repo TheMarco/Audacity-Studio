@@ -1,4 +1,4 @@
-# Audacity Studio 4.0.8 for macOS
+# Audacity Studio 4.0.9 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
@@ -79,7 +79,7 @@ Right-click a waveform in **Waveform** or a clip in **Multitrack** and choose **
 
 Studio places each part on a separate stereo track at the clip’s original start time. **Mute original track** also mutes any other clips on that track, so Studio leaves it off by default on multi-clip tracks. With this option off the new tracks start muted. One Undo removes the stems and restores the original track.
 
-#### New in the Mac source preview
+#### Acceleration and model choices
 
 Under **Separate**, choose **Vocals & instrumental** or **4 stems** to switch between Standard and Fine-tuned Demucs. The fine-tuned model runs one pass per isolated part. **6 stems** uses its own model. Native inference runs in the bundled **StudioStemWorker** helper with overlapping windows. Studio stops the helper on sustained memory pressure, a stall or cancellation.
 
@@ -95,7 +95,7 @@ With uv installed, use `uv tool install --python 3.12 'audio-separator[cpu]==0.4
 
 ### Restore audio
 
-**Mac 4.0.8** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
+**Mac 4.0.9** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
 
 **Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
 
@@ -161,7 +161,7 @@ export STUDIO_DIST_DIR="$PWD/swiftui/dist/qt-sdk"
 ./swiftui/scripts/build_app.sh
 ```
 
-The current Mac source build imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. The released 4.0.8 app may still require FFmpeg for M4A import. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
+Mac 4.0.9 imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
 
 ### Run the engine and editor tests
 

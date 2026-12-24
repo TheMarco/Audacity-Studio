@@ -1,4 +1,4 @@
-# Audacity Studio Desktop Preview 0.4.2
+# Audacity Studio Desktop Preview 0.4.3
 
 The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
@@ -6,10 +6,10 @@ The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker b
 
 ## Install the preview
 
-Choose a [Windows or Linux installer](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.2). The [0.4.2 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51450021492) passed the Windows and Linux installer checks. [SHA-256 checksums](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/SHA256SUMS.txt) are available for all four packages.
+Choose a [Windows or Linux installer](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.3). The [0.4.3 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/51536147169) passed the Windows and Linux installer checks. [SHA-256 checksums](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/SHA256SUMS.txt) are available for all four packages.
 
-- **Windows x64** — Run the [setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_x64-setup.exe) or [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_x64_en-US.msi). Use one installer. WebView2 is required.
-- **Linux x64** — On Ubuntu 24.04, install the [.deb](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_amd64.deb) with your package manager, or make the [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_amd64.AppImage) executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
+- **Windows x64** — Run the [setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/Audacity-Studio-Preview_0.4.3_x64-setup.exe) or [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/Audacity-Studio-Preview_0.4.3_x64_en-US.msi). Use one installer. WebView2 is required.
+- **Linux x64** — On Ubuntu 24.04, install the [.deb](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/Audacity-Studio-Preview_0.4.3_amd64.deb) with your package manager, or make the [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/Audacity-Studio-Preview_0.4.3_amd64.AppImage) executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
 
 The preview installers are unsigned. Studio verifies signed update manifests for the EXE, MSI and AppImage. Keep original projects and save test sessions to separate files.
 
@@ -49,9 +49,9 @@ Set the cursor, then click **Record** to overdub while listening to the existing
 
 If you close or replace a modified session, choose **Save Project** to save before continuing. Canceling the file picker or encountering a write error leaves your edits open. **Discard** continues without saving.
 
-### Local stem separation (development builds)
+### Local stem separation
 
-The public 0.4.2 installers predate this feature. In a Windows or Linux preview built with the stem worker, right-click a clip in Multitrack or Waveform and choose **Split Stems…**. You can also use **Edit → Split Stems…**. The entire trimmed clip is processed, even with a shorter time selection.
+Right-click a clip in Multitrack or Waveform and choose **Split Stems…**. You can also use **Edit → Split Stems…**. The entire trimmed clip is processed, even with a shorter time selection.
 
 - Choose **Vocals & instrumental**, **Drums & backing**, **4 stems** or **6 stems**. The first three share the standard Demucs model (84 MB). Six stems adds separate guitar and piano tracks (55 MB). Fine-tuned vocals and four stems share a 336 MB download. Fine-tuned four stems runs four passes.
 - **Automatic** tries DirectML on Windows. Linux starts on CPU and tries CUDA after you install the optional runtime by selecting **CUDA · NVIDIA** once. CUDA requires compatible NVIDIA drivers, CUDA 12 and cuDNN 9. Allow another 215 MB on Windows or 283 MB on Linux for the runtime download. Choose **CPU** to avoid GPU use. CPU work is limited to four threads.
@@ -63,7 +63,7 @@ Choose **Export → WAV → All tracks as stems** for a ZIP of numbered, aligned
 
 ### Restore audio
 
-**Desktop Preview 0.4.2** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
+**Desktop Preview 0.4.3** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
 
 **Desktop Preview 0.4.0** has individual tools. Select a clip or range and press **E** for **Effects**. Search for **Clip Fix**, **Click Removal** or **Repair**. Use **Spectrum** (**B**) to capture a noise print or edit a frequency band. [Follow the Windows and Linux instructions](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration).
 

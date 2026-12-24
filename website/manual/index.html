@@ -52,7 +52,7 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Mac 4.0.8 · Desktop Preview 0.4.2</p>
+      <p class="eyebrow">Mac 4.0.9 · Desktop Preview 0.4.3</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Follow the instructions for your editor, or choose <strong>Both</strong> to compare layouts. Click a screenshot to see the full workspace.</p>
 <section id="install" data-exclusive="mac">
@@ -71,9 +71,9 @@
 
 <section id="desktop" data-exclusive="desktop">
 <h2>Install on Windows and Linux</h2>
-<p>Desktop Preview 0.4.2 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
+<p>Desktop Preview 0.4.3 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
 <h3>Install the preview</h3>
-<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.2">preview release</a>.</p>
+<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.3">preview release</a>.</p>
 <ul>
 <li><strong>Windows x64</strong> requires WebView2. Run the setup EXE or choose the MSI if you use Windows Installer. Install only one.</li>
 <li><strong>Linux x64</strong> was tested on Ubuntu 24.04. Open the .deb in your package manager, or make the AppImage executable and run it. The AppImage needs GTK 3, WebKitGTK 4.1 and the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/src-tauri/engine.conf.json">listed audio libraries</a>.</li>
@@ -94,7 +94,7 @@
 <li>Drag a recording onto the timeline or choose File → Import → Audio Files.</li>
 <li>Choose Save Project. To try a different edit while keeping the original, use Save Project As.</li>
 </ol>
-<p>The latest Mac source build opens AAC and M4A files, including Apple Lossless, directly. If you’re using Mac 4.0.8 or earlier, M4A import may still require FFmpeg.</p>
+<p>Mac 4.0.9 opens mono and stereo AAC and M4A files, including Apple Lossless, directly. M4A export still requires FFmpeg.</p>
 <p>The numbers on the display describe your project. A new session uses 120 BPM, 4/4 and 48 kHz by default. Click the tempo area to change the grid tempo or time signature. Importing a song leaves its original speed intact.</p>
 </div>
 <div data-edition="desktop">
@@ -126,7 +126,7 @@
 <li>Click the ruler where the take should start, or press <kbd>Home</kbd> to go to the beginning.</li>
 <li>Click Record. When you finish, click Stop and save the project.</li>
 </ol>
-<p class="build-note">In Mac 4.0.8, <strong>Recording stopped · Take not saved</strong> means capture has ended. Keep the project open, free up disk space, click <strong>Retry</strong> and save the project. Retry keeps the audio captured before the failure. If you try to quit, choose <strong>Keep Project Open</strong> to return to the take. Confirm <strong>Discard Recording</strong> only if you want to delete this take permanently. Other edits stay in the project.</p>
+<p class="build-note">In Mac 4.0.9, <strong>Recording stopped · Take not saved</strong> means capture has ended. Keep the project open, free up disk space, click <strong>Retry</strong> and save the project. Retry keeps the audio captured before the failure. If you try to quit, choose <strong>Keep Project Open</strong> to return to the take. Confirm <strong>Discard Recording</strong> only if you want to delete this take permanently. Other edits stay in the project.</p>
 <p>Mac 4.0.7 can still show Record after a disk error. If you suspect capture has stopped, keep Studio open, free up space, click <strong>Stop</strong> and check the end of the take before saving.</p>
 <p>For a second take, disarm the first track and arm a new one. Use the Mute and Solo buttons to compare them.</p>
 </div>
@@ -228,7 +228,7 @@
 <p class="build-note"><strong>Which version do I have?</strong> The Restore sidebar is available in Mac 4.0.7 and later. Windows and Linux have a separate Restore Audio window in Preview 0.4.1 and later. Older releases have individual effects.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
-<p><strong>In Mac 4.0.8</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
+<p><strong>In Mac 4.0.9</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
 <figure>
   <div class="restore-map mac-map" aria-hidden="true">
     <div class="map-tools"><strong>Restore</strong><b>⌄ Clipping</b><span>Scan for Clipping</span><span>Clip threshold</span><span>Headroom</span><b>Apply Clip Fix</b></div>
@@ -240,7 +240,7 @@
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<p><strong>In Preview 0.4.2</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
+<p><strong>In Preview 0.4.3</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
 <figure>
   <div class="restore-map desktop-map" aria-hidden="true">
     <strong>Restore Audio</strong>
@@ -312,12 +312,12 @@
 <p>In Mac 4.0.6 or later, you can separate any audio clip without a provider account or credits. Your audio stays on your Mac.</p>
 <ol>
 <li>Right-click the waveform in Waveform view or a clip in Multitrack. Choose <strong>Split Stems…</strong>. Studio uses the entire clip you clicked, even if you selected a shorter passage.</li>
-<li>Choose <strong>2 stems</strong> for vocals and instrumental, <strong>4 stems</strong> for vocals, drums, bass and other instruments, or <strong>6 stems</strong> to separate guitar and piano as well.</li>
+<li>Under <strong>Separate</strong>, choose <strong>Vocals &amp; instrumental</strong> for two tracks, <strong>4 stems</strong> for vocals, drums, bass and other instruments, or <strong>6 stems</strong> to separate guitar and piano as well.</li>
 <li>Choose <strong>Download &amp; Split</strong> the first time you use a model. The 2- and 4-stem options share a model. Once it’s on your Mac, choose <strong>Split Stems</strong> to work offline.</li>
 </ol>
 <p>The new tracks start at the same time as the original clip. <strong>Mute original track</strong> silences every clip on that track. Studio leaves it off by default on tracks with multiple clips and starts the stems muted to avoid doubling the mix. Press <kbd>⌘</kbd> <kbd>Z</kbd> once to undo the split.</p>
-<h4>New in the Mac source preview</h4>
-<p>Under <strong>Separate</strong>, choose <strong>Vocals &amp; instrumental</strong> or <strong>4 stems</strong> to choose between Standard and Fine-tuned Demucs. Fine-tuned runs a model for each isolated part and can take longer. The 6-stem option uses its own Demucs model.</p>
+<h4>Acceleration and model choices in Mac 4.0.9</h4>
+<p>For <strong>Vocals &amp; instrumental</strong> or <strong>4 stems</strong>, use the <strong>Model</strong> menu to switch between Standard and Fine-tuned Demucs. The 6-stem option uses its own Demucs model.</p>
 <p>On Apple Silicon, leave <strong>Engine</strong> on <strong>Automatic · Apple Silicon</strong> for faster splitting with any Demucs model. Fine-tuned vocals runs just the vocal model. Fine-tuned four-stem separation runs four models in sequence, so it takes longer. The first split can also take longer while the Mac prepares the model.</p>
 <p>Studio switches to the original engine during setup if acceleration is unavailable. To compare results or retry after a GPU error, choose <strong>Original · Demucs</strong>. Both engines use the same download and keep your audio on your Mac.</p>
 <p>For <strong>Lead &amp; backing vocals</strong> and <strong>Individual drums</strong>, the <strong>Demucs engine</strong> menu controls the first step. Audio Separator then splits the isolated vocals or drums. With <strong>BS-RoFormer</strong>, Audio Separator handles the entire split, so there’s no engine menu.</p>
@@ -332,8 +332,8 @@
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<p><strong>Desktop Preview 0.4.2</strong> does not include local splitting. For a song generated with Suno, use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
-<h4>Development builds with local Split Stems</h4>
+<p>In <strong>Desktop Preview 0.4.3</strong>, split a clip locally without an account or credits. For a song generated with Suno, you can also use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
+<h4>Split a clip on this computer</h4>
 <ol>
 <li>Right-click the waveform or a Multitrack clip and choose <strong>Split Stems…</strong>, or select a clip and use <strong>Edit → Split Stems…</strong>. Studio processes the whole trimmed clip. Split the clip first to isolate a shorter passage.</li>
 <li>Choose vocals and instrumental, drums and backing, four stems, or six stems including guitar and piano. For vocals or four stems you can choose <strong>Fine-tuned</strong>. Fine-tuned four stems takes four passes.</li>
@@ -357,7 +357,7 @@
 <ol>
 <li>Adjust the faders and pan controls. To enter precise values, type gain in dB and pan in percent in the Inspector. Negative pan moves left.</li>
 <li>Open the FX Rack and choose Track FX or Master Bus. Each rack has up to 16 slots. Start with an EQ or compressor and compare with the effect bypassed.</li>
-<li>Use the Effects menu for Audio Units, VST3 and Nyquist. <strong>Repeat Last Effect</strong> (<kbd>⌘</kbd> <kbd>R</kbd>) reuses the previous settings. In Mac 4.0.8, Repeat keeps a single-track edit on the original track. Focus that track and make a new selection. For Band EQ or Spectral Delete, draw a new frequency selection.</li>
+<li>Use the Effects menu for Audio Units, VST3 and Nyquist. <strong>Repeat Last Effect</strong> (<kbd>⌘</kbd> <kbd>R</kbd>) reuses the previous settings. In Mac 4.0.9, Repeat keeps a single-track edit on the original track. Focus that track and make a new selection. For Band EQ or Spectral Delete, draw a new frequency selection.</li>
 <li>Use Mix and Render to New Track to keep an editable version of the arrangement alongside a rendered mix. Solo the render so you hear it once.</li>
 </ol>
 <p class="build-note"><strong>On Mac 4.0.7</strong>, Repeat can also change other selected tracks. For a single-track edit, deselect the other tracks and run the original tool again.</p>
@@ -433,7 +433,7 @@
 <li><strong>fal.ai, Scenario and Replicate.</strong> Use Find a model, search by task and select Set up. If a version is missing, check the provider’s model page for its exact ID.</li>
 <li><strong>Custom MCP servers.</strong> Add the server in Connect. All tools lists the actions the server makes available. Switch to JSON for complex inputs.</li>
 </ul>
-<p>In Mac 4.0.8, changing a local server’s command or arguments clears its saved keys. Enter the keys and environment values for the new command before saving. In Mac 4.0.7, add the new command as a separate server to avoid reusing the previous keys.</p>
+<p>In Mac 4.0.9, changing a local server’s command or arguments clears its saved keys. Enter the keys and environment values for the new command before saving. In Mac 4.0.7, add the new command as a separate server to avoid reusing the previous keys.</p>
 <p>For queued jobs, choose Check progress in Results. Use Get job output if the provider offers a separate download step. Sign out from Connect on shared Macs.</p>
 </div>
 <div data-edition="desktop">

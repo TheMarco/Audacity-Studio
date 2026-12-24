@@ -53,7 +53,7 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="heading">
       <div class="hero-copy">
-        <a class="version" href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.8"><span><i></i>Mac 4.0.8</span>What’s new<svg aria-hidden="true"><use href="#next"/></svg></a>
+        <a class="version" href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.9"><span><i></i>Mac 4.0.9</span>What’s new<svg aria-hidden="true"><use href="#next"/></svg></a>
         <h1 id="heading">Audacity,<br><span>remastered.</span></h1>
         <p class="lead">A free, AI-first audio editor. Record your own takes, bring in Suno stems and mix them side by side.</p>
         <div class="actions">
@@ -107,10 +107,10 @@
 
     <section class="desktop wrap" id="desktop" aria-labelledby="preview-title">
       <div class="desktop-copy">
-        <p class="eyebrow">Desktop Preview 0.4.2</p>
+        <p class="eyebrow">Desktop Preview 0.4.3</p>
         <h2 id="preview-title">Windows<br> <span class="spectrum">and Linux.</span></h2>
         <p>Record over a backing track, remove a whistle in the spectrogram and mix with real-time effects. Try a VST3 plug-in, then switch back to the original take.</p>
-        <p>Import a Suno song as separate tracks. Ask an assistant to solo the drums, then export aligned WAV stems. Studio’s built-in MCP server gives your assistant 28 tools.</p>
+        <p>Split a recording into stems on your computer or import separate tracks from Suno. Ask an assistant to solo the drums with Studio’s built-in MCP server, then export aligned WAV files.</p>
         <a class="detail-link" href="#preview-downloads">Get the preview <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
       <button type="button" class="screen" data-full aria-label="Enlarge the Windows and Linux preview">
@@ -157,10 +157,10 @@
         <details><summary>Is Audacity Studio free?</summary><p>Yes. Record, edit, mix and export without a subscription or an account. Optional online services such as Suno and ElevenLabs have their own plans and credit costs.</p></details>
         <details><summary>How does it relate to Audacity?</summary><p>Audacity Studio is an independent, open-source editor built on the <a href="https://www.audacityteam.org/">Audacity</a> C++ audio engine. The Mac app uses SwiftUI and Metal. Windows and Linux run the engine in a separate process for project files, analysis and effects. The <a href="https://github.com/TheMarco/Audacity-Studio">source code</a> is available under the GPLv3.</p></details>
         <details><summary>Does Studio get fixes from Audacity?</summary><p>Yes. We review changes to Audacity’s C++ engine and adapt relevant fixes for Studio. GitHub counts commits across both projects, including changes to Audacity’s own interface. Our <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/docs/engine-updates.md">engine update history</a> shows which fixes we’ve tested and whether they’re in a published release.</p></details>
-        <details><summary>Can I split a song into stems without an account?</summary><p>Yes. On Mac 4.0.6 or later, right-click a waveform or clip and choose <a href="manual/?platform=mac#split-stems">Split Stems…</a> to create two, four or six tracks. After the first model download, separation works offline. Your audio stays on your Mac.</p></details>
+        <details><summary>Can I split a song into stems without an account?</summary><p>Yes. On <a href="manual/?platform=mac#split-stems">Mac</a> or <a href="manual/?platform=desktop#split-stems">Windows and Linux</a>, right-click a waveform or clip and choose <strong>Split Stems…</strong> to create two, four or six tracks. After the first model download, separation works offline. Your audio stays on your computer.</p></details>
         <details><summary>Can I fix a clipped recording?</summary><p>Clip Fix can soften distortion from flattened peaks. Severe clipping can leave too little detail to recover. <a href="#restoration">Hear an example</a> or follow the steps for <a href="manual/?platform=mac#restoration">Mac</a> or <a href="manual/?platform=desktop#restoration">Windows and Linux</a>.</p></details>
         <details><summary>Will it run on my Mac?</summary><p>You need a Mac with Apple silicon and macOS 14 Sonoma or later. In the Apple menu, choose About This Mac to check your chip and macOS version.</p></details>
-        <details><summary>How far along are Windows and Linux?</summary><p>The <a href="#desktop">0.4.2 preview</a> includes recording, waveform and multitrack editing, Restore Audio, spectral repair, automation, AI Studio and a local MCP server. The installers passed automated checks on both platforms. Audio hardware coverage is still limited. The preview has a different interface and project format from the Mac app. Keep your originals and save test sessions separately.</p></details>
+        <details><summary>How far along are Windows and Linux?</summary><p>The <a href="#desktop">0.4.3 preview</a> includes recording, waveform and multitrack editing, Restore Audio, spectral repair, local stem separation, automation, AI Studio and a local MCP server. The installers passed automated checks on both platforms. Audio hardware coverage is still limited. The preview has a different interface and project format from the Mac app. Keep your originals and save test sessions separately.</p></details>
         <details><summary>Can I open my existing projects?</summary><p>On Mac, choose File → Open Project for .aup3 or .aup4. In Desktop Preview, use Import to bring in rendered tracks. Save as .asdp to keep editable preview sessions. Export .aup3 to move tracks and markers between editors. Some effects and fades become part of the audio, so keep the source project.</p></details>
         <details><summary>Can I use my own plug-ins?</summary><p>Mac supports Audio Units, VST3 and Nyquist. Windows and Linux offer built-in real-time racks and compatible VST3 processors through Source FX. Source FX renders changes and keeps the original audio. The preview doesn’t open live vendor plug-in windows or support Mac Audio Units.</p></details>
         <details><summary>How do I update Studio?</summary><p>On Mac 4.0.5 or later, choose Audacity Studio → Check for Updates… For earlier versions, quit Studio and replace the app in Applications. On Windows and Linux, open Updates in the footer. The EXE, MSI and AppImage support signed updates. Use your package manager to install a newer .deb.</p></details>
@@ -174,30 +174,30 @@
       <div class="downloads">
         <div class="package">
           <div>
-            <h3>Mac <span>4.0.8 · Stable</span></h3>
+            <h3>Mac <span>4.0.9 · Stable</span></h3>
             <p>Apple silicon · macOS 14 or later</p>
           </div>
-          <a class="button primary" href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.8/Audacity-Studio-4.0.8-macos-arm64.dmg"><svg aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
+          <a class="button primary" href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.9/Audacity-Studio-4.0.9-macos-arm64.dmg"><svg aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
         </div>
-        <div class="file-info"><span>Signed DMG · 31.2 MB</span><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.8/Audacity-Studio-4.0.8-macos-arm64.dmg.sha256">SHA-256</a><a href="https://github.com/TheMarco/Audacity-Studio/releases">Releases</a></div>
+        <div class="file-info"><span>Signed DMG · 39.2 MB</span><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.0.9/Audacity-Studio-4.0.9-macos-arm64.dmg.sha256">SHA-256</a><a href="https://github.com/TheMarco/Audacity-Studio/releases">Releases</a></div>
         <div id="preview-downloads">
-          <h3>Desktop Preview <span>0.4.2 · x64</span></h3>
+          <h3>Desktop Preview <span>0.4.3 · x64</span></h3>
           <p>Choose one installer for your system. These preview installers are unsigned.</p>
           <div class="package">
             <div><h4>Windows</h4><p>x64 · Requires WebView2</p></div>
             <div class="formats">
-              <a class="button" href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_x64-setup.exe" aria-label="Download Windows x64 setup EXE"><svg aria-hidden="true"><use href="#download-icon"/></svg>Setup EXE</a>
-              <a class="button" href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_x64_en-US.msi" aria-label="Download Windows x64 MSI"><svg aria-hidden="true"><use href="#download-icon"/></svg>MSI</a>
+              <a class="button" href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/Audacity-Studio-Preview_0.4.3_x64-setup.exe" aria-label="Download Windows x64 setup EXE"><svg aria-hidden="true"><use href="#download-icon"/></svg>Setup EXE</a>
+              <a class="button" href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/Audacity-Studio-Preview_0.4.3_x64_en-US.msi" aria-label="Download Windows x64 MSI"><svg aria-hidden="true"><use href="#download-icon"/></svg>MSI</a>
             </div>
           </div>
           <div class="package">
             <div><h4>Linux</h4><p>x64 · Tested on Ubuntu 24.04</p></div>
             <div class="formats">
-              <a class="button" href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_amd64.deb" aria-label="Download Linux x64 Debian package"><svg aria-hidden="true"><use href="#download-icon"/></svg>.deb</a>
-              <a class="button" href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/Audacity-Studio-Preview_0.4.2_amd64.AppImage" aria-label="Download Linux x64 AppImage"><svg aria-hidden="true"><use href="#download-icon"/></svg>AppImage</a>
+              <a class="button" href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/Audacity-Studio-Preview_0.4.3_amd64.deb" aria-label="Download Linux x64 Debian package"><svg aria-hidden="true"><use href="#download-icon"/></svg>.deb</a>
+              <a class="button" href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/Audacity-Studio-Preview_0.4.3_amd64.AppImage" aria-label="Download Linux x64 AppImage"><svg aria-hidden="true"><use href="#download-icon"/></svg>AppImage</a>
             </div>
           </div>
-          <div class="file-info"><a href="manual/?platform=desktop#desktop">Installation guide</a><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.2/SHA256SUMS.txt">SHA-256</a><a href="https://github.com/TheMarco/Audacity-Studio/actions/runs/51450021492">Build results</a><a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.2">Release notes</a></div>
+          <div class="file-info"><a href="manual/?platform=desktop#desktop">Installation guide</a><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/SHA256SUMS.txt">SHA-256</a><a href="https://github.com/TheMarco/Audacity-Studio/actions/runs/51536147169">Build results</a><a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.3">Release notes</a></div>
         </div>
       </div>
     </section>
