@@ -139,6 +139,16 @@ jobs:
       - name: Restore Linux worker permissions
         run: chmod +x desktop/src-tauri/studio-runtime/studio-engine
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Package CPU stem worker with optional NVIDIA support
+        working-directory: desktop
+        run: |
+          python -m pip install -r stems/requirements.txt
+          python test/stem_worker.py
+          python scripts/build_stems.py
+
       - name: Build Tauri app (deb + AppImage)
         working-directory: desktop
         run: npm run tauri -- build --bundles deb,appimage --ci --config src-tauri/engine.conf.json
@@ -182,6 +192,7 @@ jobs:
           dpkg-deb -x src-tauri/target/release/bundle/deb/*.deb "$RUNNER_TEMP/debian"
           worker=$(find "$RUNNER_TEMP/debian" -type f -path '*/engine/studio-engine' -print -quit)
           test -x "$worker"
+          python test/installed_stems.py "$(dirname "$worker")/stems/studio-stems"
           python3 -u ../swiftui/engine/tests/desktop_roundtrip.py "$worker"
           python3 -u test/codec-smoke.py "$worker"
           xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$RUNNER_TEMP/debian/usr/bin/audacity-studio-desktop" --engine --native-audio
@@ -251,6 +262,18 @@ jobs:
           name: studio-engine-windows-x64
           path: desktop/src-tauri/studio-runtime
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Package DirectML stem worker with optional NVIDIA support
+        working-directory: desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r stems/requirements.txt
+          python test/stem_worker.py
+          python scripts/build_stems.py
+
       - name: Build Tauri app (NSIS + MSI)
         working-directory: desktop
         run: npm run tauri -- build --bundles nsis,msi --ci --config src-tauri/engine.conf.json
@@ -277,6 +300,8 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'StudioInstall'
           $install = Start-Process -FilePath $setup.FullName -ArgumentList @('/S', "/D=$dest") -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Install failed ($($install.ExitCode))" }
+          python test/installed_stems.py "$dest/engine/stems/studio-stems.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed stem worker test failed' }
           python ../swiftui/engine/tests/desktop_roundtrip.py "$dest/engine/studio-engine.exe"
           if ($LASTEXITCODE -ne 0) { throw 'Installed engine test failed' }
           python -u test/codec-smoke.py "$dest/engine/studio-engine.exe"
@@ -294,6 +319,8 @@ jobs:
           if ($admin.ExitCode -ne 0) { throw "MSI extraction failed ($($admin.ExitCode))" }
           $app = Get-ChildItem $dest -Recurse -Filter audacity-studio-desktop.exe | Select-Object -First 1
           if (!$app -or !(Test-Path (Join-Path $app.DirectoryName 'engine/studio-engine.exe'))) { throw 'Incomplete MSI' }
+          & (Join-Path $app.DirectoryName 'engine/stems/studio-stems.exe') --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'MSI stem worker test failed' }
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4

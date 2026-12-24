@@ -2,6 +2,7 @@ import {sourceEditor} from './source-editor.js';
 import {frozenHint} from './source-fx.js';
 import {saveParts} from './document.js';
 import {zipStream,stemName} from './stem-zip.js';
+import {splitStems} from './stems.js';
 import {workspace} from './workspace.js';
 import {rackEditor,slot,validRack} from './rack.js';
 import {razor,slip,crossfade,stretch} from './clip-tools.js';
@@ -118,6 +119,7 @@ function buttons(){
   for(const button of document.querySelectorAll('[data-edit]'))
     button.disabled=!!recording||(button.dataset.edit==='paste'?!clipboard:!c);
   $('#restore').disabled=$('#spectrum').disabled=$('#process').disabled=!c||!!recording;
+  $('#split-stems').disabled=!c||!!recording;
   $('#services').disabled=!!recording;
   $('#marks').disabled=!!recording||!tracks.length;
   $('#marks').textContent=markers.length?'Markers · '+markers.length:'Markers';
@@ -1079,6 +1081,20 @@ $('#save').onclick=()=>run(save);
 $('#export').onclick=()=>run(mixdown);
 $('#spectrum').onclick=()=>run(()=>editAudio('spectrum'));
 $('#restore').onclick=()=>run(()=>editAudio('restore'));
+$('#split-stems').onclick=()=>run(async()=>{
+  $('#edit-menu').open=false;
+  const source=current(),clip=selected(),index=trackIndex;
+  if(!clip)return;
+  pause();
+  const result=await splitStems(source,clip);
+  if(!result){status('Split cancelled');return}
+  if(current()!==source||selected()!==clip||index!==trackIndex)throw Error('The source changed. Split the clip again.');
+  remember();
+  tracks.splice(index,1,result.source,...result.stems);
+  trackIndex=index+1;clipIndex=0;
+  refresh();showWave(false);
+  status(result.stems.length+' stems added · '+result.backend+' · Undo to restore');
+});
 $('#process').onclick=()=>run(()=>editAudio('effects'));
 $('#services').onclick=()=>run(async()=>{
   pause();
@@ -1158,6 +1174,11 @@ if(window.__TAURI__){
   nativeEngine=await window.__TAURI__.core.invoke('engine_available').catch(()=>false);
   if(nativeEngine){
     for(const button of document.querySelectorAll('.engine'))button.hidden=false;
+    const stems=await window.__TAURI__.core.invoke('stem_options').catch(()=>null);
+    if(stems?.available){
+      $('#split-stems').hidden=false;
+      $('[data-action="split-stems"]').hidden=false;
+    }
     $('#edition').textContent='Audacity engine';
     $('#welcome .note').textContent='Open .asdp sessions, import Audacity projects or drop a set of stems.';
     for(const [ext,label] of [['flac','FLAC'],['mp3','MP3'],['ogg','Ogg Vorbis'],['aup3','Audacity project (.aup3)']])

@@ -49,6 +49,16 @@ Set the cursor, then click **Record** to overdub while listening to the existing
 
 If you close or replace a modified session, choose **Save Project** to save before continuing. Canceling the file picker or encountering a write error leaves your edits open. **Discard** continues without saving.
 
+### Local stem separation (development builds)
+
+The public 0.4.2 installers predate this feature. In a Windows or Linux preview built with the stem worker, right-click a clip in Multitrack or Waveform and choose **Split Stems…**. You can also use **Edit → Split Stems…**. The entire trimmed clip is processed, even with a shorter time selection.
+
+- Choose **Vocals & instrumental**, **Drums & backing**, **4 stems** or **6 stems**. The first three share the standard Demucs model (84 MB). Six stems adds separate guitar and piano tracks (55 MB). Fine-tuned vocals and four stems share a 336 MB download. Fine-tuned four stems runs four passes.
+- **Automatic** tries DirectML on Windows. Linux starts on CPU and tries CUDA after you install the optional runtime by selecting **CUDA · NVIDIA** once. CUDA requires compatible NVIDIA drivers, CUDA 12 and cuDNN 9. Allow another 215 MB on Windows or 283 MB on Linux for the runtime download. Choose **CPU** to avoid GPU use. CPU work is limited to four threads.
+- The editor downloads models once to its cache. Audio stays local. Allow temporary disk space for the clip and each stereo stem, plus memory for the new tracks. Cancel leaves the project intact. A successful split opens Multitrack with the stems aligned to the original clip. **Mute original track** affects every clip on that track. Leave it off to keep the current mix and start the stems muted. Undo once to revert the split.
+
+### Export existing tracks
+
 Choose **Export → WAV → All tracks as stems** for a ZIP of numbered, aligned stereo files. Every track starts at zero and runs to the session end. Each file includes track gain, pan, fades and effects. Mute, solo and the shared master rack are ignored. Use 32-bit float to preserve peaks above full scale. The WAV and ZIP formats used here have a 4 GB limit.
 
 ### Restore audio
@@ -125,7 +135,15 @@ cmake --build build-engine --target studio-engine --parallel 4
 python swiftui/engine/stage_desktop.py build-engine desktop/src-tauri/studio-runtime
 ```
 
-For development, set STUDIO_DEV_ENGINE to the absolute path of the staged studio-engine executable (.exe on Windows). With the engine staged, build the installers from this directory.
+For development, set STUDIO_DEV_ENGINE to the absolute path of the staged studio-engine executable (.exe on Windows). For local separation, use a clean x64 Python 3.12 virtual environment and run these commands from `desktop/` after staging the engine. The installer bundles the worker and its dependencies. Users do not need Python.
+
+```sh
+python -m pip install -r stems/requirements.txt
+python test/stem_worker.py
+python scripts/build_stems.py
+```
+
+For debug builds, set STUDIO_DEV_STEMS to the absolute path of `src-tauri/studio-runtime/stems/studio-stems` (.exe on Windows). With both workers staged, build the installers from this directory.
 
 | System | Packaging command | Output |
 | --- | --- | --- |

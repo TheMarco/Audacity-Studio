@@ -4,6 +4,7 @@ mod audio;
 mod document;
 mod engine;
 mod providers;
+mod stems;
 mod updates;
 use std::io::Write;
 use tauri::ipc::{InvokeBody, Request};
@@ -87,6 +88,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(audio::Audio::default())
         .manage(document::Documents::default())
+        .manage(stems::Stems::default())
         .manage(updates::Updater::default())
         .manage(providers::Providers::default())
         .invoke_handler(tauri::generate_handler![
@@ -111,6 +113,13 @@ fn main() {
             providers::provider_audio,
             engine::engine_available,
             engine::engine_job,
+            stems::stem_options,
+            stems::stem_begin,
+            stems::stem_write,
+            stems::stem_start,
+            stems::stem_poll,
+            stems::stem_read,
+            stems::stem_end,
             document::document_begin,
             document::document_write,
             document::document_end,
@@ -131,7 +140,10 @@ fn main() {
                         let _ = window.close();
                     }
                 }
-                tauri::RunEvent::Exit => updates::install_on_exit(app),
+                tauri::RunEvent::Exit => {
+                    app.state::<stems::Stems>().stop();
+                    updates::install_on_exit(app);
+                }
                 _ => {}
             }
         });

@@ -332,7 +332,15 @@
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<p>Local <strong>Split Stems…</strong> is a Mac feature. For a song generated with Suno, use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
+<p><strong>Desktop Preview 0.4.2</strong> does not include local splitting. For a song generated with Suno, use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
+<h4>Development builds with local Split Stems</h4>
+<ol>
+<li>Right-click the waveform or a Multitrack clip and choose <strong>Split Stems…</strong>, or select a clip and use <strong>Edit → Split Stems…</strong>. Studio processes the whole trimmed clip. Split the clip first to isolate a shorter passage.</li>
+<li>Choose vocals and instrumental, drums and backing, four stems, or six stems including guitar and piano. For vocals or four stems you can choose <strong>Fine-tuned</strong>. Fine-tuned four stems takes four passes.</li>
+<li>Leave <strong>Engine</strong> on <strong>Automatic</strong> to try DirectML on Windows. Linux uses CPU until you choose <strong>CUDA · NVIDIA</strong> to download the optional runtime. CUDA on either platform requires compatible NVIDIA drivers, CUDA 12 and cuDNN 9. Choose <strong>CPU</strong> if the graphics driver struggles.</li>
+<li>Check <strong>Mute original track</strong> to hear the new tracks in place of the original. This mutes every clip on the original track. Leave it off to start the stems muted and keep the current mix.</li>
+<li>Choose <strong>Download &amp; Split</strong> the first time, then <strong>Split Stems</strong> for cached models. Audio stays on this computer. Cancel leaves the session unchanged. When finished, the parts appear at the original clip’s position in Multitrack. Press <kbd>Ctrl</kbd> <kbd>Z</kbd> once to undo.</li>
+</ol>
 <p><strong>Export → WAV → All tracks as stems</strong> writes the tracks you already have as separate files. It can’t isolate instruments from a finished stereo mix.</p>
 </div>
 </section>

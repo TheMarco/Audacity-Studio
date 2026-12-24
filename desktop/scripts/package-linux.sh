@@ -45,4 +45,6 @@ test "$("$work/Studio.AppImage" --appimage-offset)" = "$offset"
 mkdir "$work/verify"
 (cd "$work/verify" && "$work/Studio.AppImage" --appimage-extract >/dev/null)
 cmp "$root/AppRun" "$work/verify/squashfs-root/AppRun"
+worker=$(find "$work/verify/squashfs-root" -type f -path '*/engine/stems/studio-stems' -print -quit)
+"$worker" --self-test
 mv "$work/Studio.AppImage" "$image"
