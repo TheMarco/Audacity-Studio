@@ -1299,7 +1299,7 @@ struct ExportStudioSheetView: View {
                 Text("No export formats are available. Restart Audacity Studio and try again.")
                     .font(.caption)
             } else if !store.exportFormats.contains(where: { $0.formatId == "FFMPEG" }) {
-                Text("For additional formats such as M4A, install FFmpeg and restart Audacity Studio.")
+                Text("To export M4A, install FFmpeg and restart Studio. AAC and M4A import is built in.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

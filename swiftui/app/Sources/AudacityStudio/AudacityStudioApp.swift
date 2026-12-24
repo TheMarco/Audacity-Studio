@@ -730,7 +730,10 @@ struct StudioRootWorkspaceView: View {
                     Text(err)
                         .font(StudioTheme.captionFont)
                         .foregroundStyle(StudioTheme.textPrimary)
-                        .lineLimit(2)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .help(err)
                     Spacer()
                     Button {
                         store.errorMessage = nil

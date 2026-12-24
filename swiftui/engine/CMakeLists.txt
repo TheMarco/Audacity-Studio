@@ -276,8 +276,8 @@ add_library(AudacityEngine ${engine_type}
 )
 
 if(APPLE)
-    target_sources(AudacityEngine PRIVATE src/engine_plugin_ui.mm)
-    set_source_files_properties(src/engine_plugin_ui.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    target_sources(AudacityEngine PRIVATE src/engine_plugin_ui.mm src/engine_native_import.mm)
+    set_source_files_properties(src/engine_plugin_ui.mm src/engine_native_import.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 endif()
 
 target_include_directories(AudacityEngine
@@ -303,7 +303,7 @@ target_compile_definitions(AudacityEngine
 
 if(APPLE)
     target_compile_options(AudacityEngine PRIVATE -w)
-    foreach(fw IN ITEMS AppKit AudioToolbox AudioUnit CoreAudio CoreAudioKit CoreFoundation)
+    foreach(fw IN ITEMS AppKit AVFoundation AudioToolbox AudioUnit CoreAudio CoreAudioKit CoreFoundation)
         find_library(${fw}_FW ${fw} REQUIRED)
         target_link_libraries(AudacityEngine PRIVATE ${${fw}_FW})
     endforeach()
@@ -379,7 +379,7 @@ target_include_directories(audacity_engine_smoke_test PRIVATE "${CMAKE_CURRENT_L
 target_compile_definitions(audacity_engine_smoke_test PRIVATE AU4_DEFAULT_SHARE_DIR="${AU4_ROOT}/share")
 
 add_executable(audacity_project_test tests/project_test.cpp)
-target_link_libraries(audacity_project_test PRIVATE AudacityEngine rapidjson::rapidjson sqlite)
+target_link_libraries(audacity_project_test PRIVATE AudacityEngine rapidjson::rapidjson sqlite Qt6::Core)
 target_compile_definitions(audacity_project_test PRIVATE AU4_DEFAULT_SHARE_DIR="${AU4_ROOT}/share")
 
 add_executable(audacity_meter_test tests/meter_test.cpp)

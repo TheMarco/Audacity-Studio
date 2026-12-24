@@ -684,18 +684,20 @@ bool au_clip_delete(int64_t track_id, int64_t clip_id, bool ripple) {
     } AU_CATCH_ALL_RET(false)
 }
 
-int au_clip_stem_audio(int64_t track_id, int64_t clip_id, float* left, float* right, int frames) {
+static int readStemAudio(int64_t track_id, int64_t clip_id, int first, float* left, float* right,
+                         int frames, bool whole) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         auto* track = st.findWaveTrack(track_id);
         auto clip = track ? st.findClip(track, clip_id) : nullptr;
         if (!clip || track->NChannels() < 1 || track->NChannels() > 2) return 0;
-        const auto start = clip->GetPlayStartSample();
-        const auto length = clip->GetPlayEndSample() - start;
+        const auto length = clip->GetPlayEndSample() - clip->GetPlayStartSample();
         if (length <= 0 || length > std::numeric_limits<int>::max()) return 0;
-        if (!left && !right) return static_cast<int>(length.as_size_t());
-        if (!left || !right || length != frames) return 0;
+        if (whole && !left && !right) return static_cast<int>(length.as_size_t());
+        if (!left || !right || first < 0 || frames <= 0 || (whole && length != frames)
+            || frames > length || first > length - frames) return 0;
+        const auto start = clip->GetPlayStartSample() + first;
 
         // Reading the clip directly avoids changing selection, solo, mute or
         // transport state to isolate a track for a temporary mixdown.
@@ -720,6 +722,14 @@ int au_clip_stem_audio(int64_t track_id, int64_t clip_id, float* left, float* ri
     } AU_CATCH_ALL_RET(0)
 }
 
+int au_clip_stem_audio(int64_t track_id, int64_t clip_id, float* left, float* right, int frames) {
+    return readStemAudio(track_id, clip_id, 0, left, right, frames, true);
+}
+
+int au_clip_stem_range(int64_t track_id, int64_t clip_id, int first, float* left, float* right, int frames) {
+    return readStemAudio(track_id, clip_id, first, left, right, frames, false);
+}
+
 bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
                        const float* const* planes, int count, int frames, bool mute_source) {
     try {
@@ -727,7 +737,8 @@ bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* nam
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         auto* source = st.findWaveTrack(track_id);
         auto clip = source ? st.findClip(source, clip_id) : nullptr;
-        if (!clip || !names || !planes || frames < 1 || count < 2 || count > 6 ||
+        // Six individual drum parts can be accompanied by a non-drum residual.
+        if (!clip || !names || !planes || frames < 1 || count < 2 || count > 7 ||
             clip->GetPlayEndSample() - clip->GetPlayStartSample() != frames) return false;
 
         auto& factory = WaveTrackFactory::Get(*st.project);

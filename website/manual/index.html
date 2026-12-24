@@ -66,7 +66,7 @@
 <h3>Update Studio</h3>
 <p>Using 4.0.4 or earlier? Save your work, quit Studio and install the latest <a href="https://github.com/TheMarco/Audacity-Studio/releases/latest">Mac disk image</a> manually. Replace the app in Applications, then open it from there.</p>
 <p>In 4.0.5 and later, choose <strong>Audacity Studio → Check for Updates…</strong> to check now or change your preferences. You can enable daily checks, skip a version or have Studio install a signed update when you quit.</p>
-<p>Studio includes effects, generators and Nyquist plug-ins. It can also load compatible Audio Units and VST3 plug-ins installed on your Mac. Some formats, including M4A, AC3, WMA and Matroska, require a separate FFmpeg installation. Restart Studio after installing it.</p>
+<p>Studio includes effects, generators and Nyquist plug-ins. It can also load compatible Audio Units and VST3 plug-ins installed on your Mac. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart Studio.</p>
 </section>
 
 <section id="desktop" data-exclusive="desktop">
@@ -94,6 +94,7 @@
 <li>Drag a recording onto the timeline or choose File → Import → Audio Files.</li>
 <li>Choose Save Project. To try a different edit while keeping the original, use Save Project As.</li>
 </ol>
+<p>The latest Mac source build opens AAC and M4A files, including Apple Lossless, directly. If you’re using Mac 4.0.8 or earlier, M4A import may still require FFmpeg.</p>
 <p>The numbers on the display describe your project. A new session uses 120 BPM, 4/4 and 48 kHz by default. Click the tempo area to change the grid tempo or time signature. Importing a song leaves its original speed intact.</p>
 </div>
 <div data-edition="desktop">
@@ -315,6 +316,19 @@
 <li>Choose <strong>Download &amp; Split</strong> the first time you use a model. The 2- and 4-stem options share a model. Once it’s on your Mac, choose <strong>Split Stems</strong> to work offline.</li>
 </ol>
 <p>The new tracks start at the same time as the original clip. <strong>Mute original track</strong> silences every clip on that track. Studio leaves it off by default on tracks with multiple clips and starts the stems muted to avoid doubling the mix. Press <kbd>⌘</kbd> <kbd>Z</kbd> once to undo the split.</p>
+<h4>New in the Mac source preview</h4>
+<p>Under <strong>Separate</strong>, choose <strong>Vocals &amp; instrumental</strong> or <strong>4 stems</strong> to choose between Standard and Fine-tuned Demucs. Fine-tuned runs a model for each isolated part and can take longer. The 6-stem option uses its own Demucs model.</p>
+<p>On Apple Silicon, leave <strong>Engine</strong> on <strong>Automatic · Apple Silicon</strong> for faster splitting with any Demucs model. Fine-tuned vocals runs just the vocal model. Fine-tuned four-stem separation runs four models in sequence, so it takes longer. The first split can also take longer while the Mac prepares the model.</p>
+<p>Studio switches to the original engine during setup if acceleration is unavailable. To compare results or retry after a GPU error, choose <strong>Original · Demucs</strong>. Both engines use the same download and keep your audio on your Mac.</p>
+<p>For <strong>Lead &amp; backing vocals</strong> and <strong>Individual drums</strong>, the <strong>Demucs engine</strong> menu controls the first step. Audio Separator then splits the isolated vocals or drums. With <strong>BS-RoFormer</strong>, Audio Separator handles the entire split, so there’s no engine menu.</p>
+<p>For <strong>BS-RoFormer</strong>, <strong>Lead &amp; backing vocals</strong> or <strong>Individual drums</strong>, install <a href="https://github.com/nomadkaraoke/python-audio-separator#installation">Audio Separator</a> and FFmpeg. Use <strong>Choose Tool…</strong> to locate the <code>audio-separator</code> executable if Studio can’t find it. The first split may download model files. Audio stays on your Mac.</p>
+<ul>
+<li>BS-RoFormer separates vocals from the instrumental.</li>
+<li>Lead &amp; backing vocals isolates the vocals first, then separates the lead from the harmonies. The instrumental stays on its own track.</li>
+<li>Individual drums gives you kick, snare, toms, hi-hat, ride, crash and a mix without drums.</li>
+</ul>
+<p>Use <strong>Include more clips</strong> to queue other clips in the project. Studio processes one at a time. <strong>Cancel</strong> stops the active clip and keeps finished clips. Choose <strong>Resume Queue</strong> in the same window to retry unfinished clips. Undo once per finished clip.</p>
+<p>If a split stalls or memory runs low, Studio stops the helper. Close other apps or try a shorter clip before retrying.</p>
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
@@ -621,7 +635,9 @@
 <h4>Playback sounds too fast or slow</h4>
 <p>Double-click the playback speed slider at the bottom of the window to reset it to 1×.</p>
 <h4>Missing formats or plug-ins</h4>
-<p>Install a compatible FFmpeg runtime for additional formats and restart Studio. Rescan Audio Units and VST3 plug-ins from Effects.</p>
+<p>If an export format is missing, install a compatible FFmpeg runtime and restart Studio. To find newly installed Audio Units and VST3 plug-ins, rescan from Effects.</p>
+<h4>Studio reports no readable audio</h4>
+<p>Check that the download finished and try opening the file in QuickTime Player. If it won’t play, download a fresh copy. If the original opens elsewhere, export it as WAV or AIFF and import that copy. Changing the filename extension alone won’t convert the audio.</p>
 <h4>A panel disappeared</h4>
 <p>Choose Workspace → Restore Panels, or reset the current built-in layout. To bring a single panel back, use its toggle beside the workspace menu.</p>
 </div>

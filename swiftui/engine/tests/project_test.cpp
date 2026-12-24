@@ -3,6 +3,7 @@
 
 #include <rapidjson/document.h>
 #include <sqlite3.h>
+#include <QProcess>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -981,6 +982,65 @@ static int checkTrackEdits(const fs::path& dir) {
     return 0;
 }
 
+static int checkMacImports(const fs::path& wav) {
+    const auto dir = wav.parent_path();
+    const auto m4a = dir / "Nativé audio.m4a";
+    const auto aac = dir / "ADTS.aac";
+    const auto alac = dir / "Lossless.m4a";
+    auto encode = [&](const fs::path& out, const char* container, const char* codec, int channels) {
+        return QProcess::execute("/usr/bin/afconvert", {"-f", container, "-d", codec, "-c",
+            QString::number(channels), QString::fromStdString(wav.string()), QString::fromStdString(out.string())}) == 0;
+    };
+    CHECK(encode(m4a, "m4af", "aac", 2));
+    CHECK(encode(aac, "adts", "aac", 1));
+    CHECK(encode(alac, "m4af", "alac", 1));
+    const auto renamed = dir / "Disguised.wav";
+    const auto misplaced = dir / "Actually PCM.m4a";
+    fs::copy_file(m4a, renamed);
+    fs::copy_file(wav, misplaced);
+    for (const auto& path : {m4a, aac, alac, renamed, misplaced}) {
+        CHECK(au_project_new(44100));
+        CHECK(au_import_file(path.c_str(), -1, 0.5));
+        const auto state = snapshot();
+        CHECK(state["tracks"].Size() == 1);
+        const auto& track = state["tracks"][0];
+        CHECK(track["channels"].GetInt() == (path == m4a || path == renamed ? 2 : 1));
+        CHECK(track["sampleRate"].GetDouble() == 48000);
+        CHECK(track["name"].GetString() == path.stem().string());
+        CHECK(track["clips"][0]["start"].GetDouble() == 0.5);
+        CHECK(std::abs(track["clips"][0]["duration"].GetDouble() - 0.25) < (path == aac ? 0.075 : 0.001));
+        float peak[3]{};
+        CHECK(au_waveform_get_track_peaks(track["id"].GetInt64(), 0, 0.6, 0.7, 1, peak) && peak[1] > 0.2);
+        CHECK(au_history_undo() && snapshot()["tracks"].Empty());
+    }
+    const auto broken = dir / "Damaged.m4a";
+    std::ofstream(broken, std::ios::binary) << "unrecognized file contents";
+    const auto partial = dir / "Incomplete.m4a";
+    fs::copy_file(m4a, partial);
+    fs::resize_file(partial, 32);
+    // Keep the packet table, but cut the download short during audio data.
+    const auto cut = dir / "Missing tail.m4a";
+    fs::copy_file(m4a, cut);
+    CHECK(fs::file_size(cut) > 512);
+    fs::resize_file(cut, fs::file_size(cut) - 512);
+    const char* names[] = {"One", "Two"};
+    const char* parts[] = {m4a.c_str(), alac.c_str()};
+    CHECK(au_import_stems(parts, names, 2, 0.25));
+    CHECK(snapshot()["tracks"].Size() == 2);
+    const int history = snapshot()["historyIndex"].GetInt();
+    for (const auto& bad : {broken, partial, cut}) {
+        CHECK(!au_import_file(bad.c_str(), -1, 0));
+        CHECK(std::string(au_engine_last_error()).find("FFmpeg") == std::string::npos);
+        CHECK(std::string(au_engine_last_error()).find("WAV") != std::string::npos);
+        parts[1] = bad.c_str();
+        CHECK(!au_import_stems(parts, names, 2, 0));
+        CHECK(std::string(au_engine_last_error()).find("Stem 2") != std::string::npos);
+        CHECK(snapshot()["tracks"].Size() == 2 && snapshot()["historyIndex"].GetInt() == history);
+    }
+    CHECK(au_history_undo() && snapshot()["tracks"].Empty());
+    return 0;
+}
+
 static int checkStemsImport(const fs::path& dir) {
     CHECK(au_project_new(48000));
     const auto src = au_track_add_wave("StemSrc", 1, 48000);
@@ -1033,6 +1093,7 @@ static int checkStemsImport(const fs::path& dir) {
     CHECK(!au_import_stems(corruptPaths, stemNames, 2, 0.0));
     CHECK(snapshot()["tracks"].Empty());
     CHECK(snapshot()["historyIndex"].GetInt() == history);
+    CHECK(checkMacImports(first) == 0);
     return 0;
 }
 
@@ -1056,6 +1117,12 @@ int main(int argc, char** argv) {
     struct Shutdown {
         ~Shutdown() { au_engine_shutdown(); }
     } shutdown;
+
+    if (argc > 2 && std::string(argv[2]) == "--without-ffmpeg") {
+        const auto formats = parse(au_export_formats_json());
+        for (const auto& format : formats.GetArray()) CHECK(format["formatId"] != "FFMPEG");
+        return checkStemsImport(dir);
+    }
 
     CHECK(au_project_new(44100));
     const auto track = au_track_add_wave("Voice", 1, 44100);

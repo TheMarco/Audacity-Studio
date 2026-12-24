@@ -1,18 +1,6 @@
 import Foundation
 import CAudacityEngine
-import Demucs
-
-enum StemMix: String, CaseIterable {
-    case two = "2 stems", four = "4 stems", six = "6 stems"
-    var model: DemucsModel { self == .six ? .sixStem : .fourStem }
-    var parts: String {
-        switch self {
-        case .two: return "Vocals and instrumental"
-        case .four: return "Vocals, drums, bass and other instruments"
-        case .six: return "Vocals, drums, bass, guitar, piano and other instruments"
-        }
-    }
-}
+import StemKit
 
 struct StemSource: Identifiable {
     let id = UUID()
@@ -38,69 +26,6 @@ struct StemSource: Identifiable {
     }
 }
 
-struct SeparatedPart {
-    let name: String
-    let left: [Float]
-    let right: [Float]
-}
-
-struct StemFailure: LocalizedError {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
-}
-
-struct StemAudio {
-    let left: [Float]
-    let right: [Float]
-    let rate: UInt32
-
-    @MainActor
-    static func read(_ source: StemSource, mix: StemMix) throws -> Self {
-        let frames = au_clip_stem_audio(source.trackID, source.clip.id, nil, nil, 0)
-        guard frames > 0, let rate = UInt32(exactly: source.rate), rate > 0 else {
-            throw StemFailure("Choose a clip with audio at a whole-number sample rate.")
-        }
-        // Demucs materializes planar inputs, outputs and bridge copies. Bound
-        // peak memory before allocating for a very long recording.
-        let samples = UInt64(frames) * UInt64(mix == .six ? 6 : 4)
-        guard samples * 32 < ProcessInfo.processInfo.physicalMemory / 2 else {
-            throw StemFailure("This clip is too long to separate in memory. Split it into shorter clips first.")
-        }
-        var l = [Float](repeating: 0, count: Int(frames))
-        var r = [Float](repeating: 0, count: Int(frames))
-        guard au_clip_stem_audio(source.trackID, source.clip.id, &l, &r, frames) == frames else {
-            throw StemFailure("Studio couldn’t read this clip. Reopen Split Stems and try again.")
-        }
-        return Self(left: l, right: r, rate: rate)
-    }
-
-    func separate(using engine: DemucsEngine, mix: StemMix,
-                  progress: @Sendable @escaping (Double) -> Void) async throws -> [SeparatedPart] {
-        let result = try await engine.separate(left: left, right: right, sampleRate: rate) { p in
-            progress(p.fraction)
-        }
-        try Task.checkCancellation()
-        let order: [StemKind] = mix == .six ? [.vocals, .drums, .bass, .guitar, .piano, .other]
-                                           : [.vocals, .drums, .bass, .other]
-        let parts = try order.map { kind -> SeparatedPart in
-            guard let stem = result.first(where: { $0.kind == kind }),
-                  stem.left.count == left.count, stem.right.count == right.count else {
-                throw StemFailure("A stem was incomplete. No tracks were added.")
-            }
-            return SeparatedPart(name: kind.rawValue.capitalized, left: stem.left, right: stem.right)
-        }
-        guard mix == .two else { return parts }
-        // The two parts must sum back to the exact input, including any
-        // residual that the model didn't assign to an instrument.
-        let vocals = parts[0]
-        let backing = SeparatedPart(name: "Instrumental",
-                                   left: zip(left, vocals.left).map(-),
-                                   right: zip(right, vocals.right).map(-))
-        return [vocals, backing]
-    }
-}
-
 extension StudioStore {
     func openStemSplit(track: TrackModel, clip: ClipModel) {
         guard !telemetry.hasRecordingTake, !hasOpenSheet else { return }
@@ -108,34 +33,77 @@ extension StudioStore {
         activeSheet = .splitStems(StemSource(track: track, clip: clip, projectRate: snapshot.sampleRate))
     }
 
-    func addSeparatedParts(_ parts: [SeparatedPart], to source: StemSource, muteSource: Bool) throws {
-        guard !telemetry.hasRecordingTake, source.matches(snapshot), (2...6).contains(parts.count),
-              let frames = Int32(exactly: parts[0].left.count), frames > 0,
-              parts.allSatisfy({ $0.left.count == frames && $0.right.count == frames }) else {
-            throw StemFailure("The clip or its audio changed. No tracks were added.")
+    func stageStemAudio(_ source: StemSource, mode: StemMode, engine: StemEngine = .automatic,
+                        in directory: URL) async throws -> StemJob {
+        let frames = au_clip_stem_audio(source.trackID, source.clip.id, nil, nil, 0)
+        guard frames > 0, let rate = UInt32(exactly: source.rate), rate > 0 else {
+            throw StemFailure("Choose a clip with audio at a whole-number sample rate.")
+        }
+        // Allow for the input, outputs, optional intermediate WAVs and AU3 blocks.
+        let required = Int64(frames) * 8 * Int64(1 + mode.names.count * (mode.specialist ? 3 : 2))
+        if let free = try directory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+           Int64(free) < required + 256 * 1024 * 1024 {
+            throw StemFailure("There isn’t enough temporary disk space. Free up space or shorten the clip.")
+        }
+        let job = StemJob(mode: mode, frames: Int(frames), rate: rate, directory: directory, engine: engine)
+        let left = try job.writer(0)
+        let right = try job.writer(1)
+        defer { try? left.close(); try? right.close() }
+        let block = min(job.frames, 131072)
+        var l = [Float](repeating: 0, count: block)
+        var r = l
+        for offset in stride(from: 0, to: job.frames, by: block) {
+            try Task.checkCancellation()
+            let count = min(job.frames - offset, block)
+            guard !telemetry.hasRecordingTake, source.matches(snapshot),
+                  au_clip_stem_range(source.trackID, source.clip.id, Int32(offset), &l, &r, Int32(count)) == count else {
+                throw StemFailure("The clip changed or couldn’t be read. Reopen Split Stems and try again.")
+            }
+            try l.withUnsafeBytes { try left.write(contentsOf: $0.prefix(count * 4)) }
+            try r.withUnsafeBytes { try right.write(contentsOf: $0.prefix(count * 4)) }
+            await Task.yield()
+        }
+        try left.close()
+        try right.close()
+        try JSONEncoder().encode(job).write(to: job.request)
+        return job
+    }
+
+    func addSeparatedParts(_ job: StemJob, to source: StemSource, muteSource: Bool, prefix: String = "") throws {
+        try Task.checkCancellation()
+        let names = job.mode.names.map { (prefix + $0) as NSString }
+        guard !telemetry.hasRecordingTake, source.matches(snapshot), Double(job.rate) == source.rate,
+              let frames = Int32(exactly: job.frames), frames > 0 else {
+            throw StemFailure("The clip or its audio changed. No tracks were added for this clip.")
         }
         if telemetry.playing || telemetry.paused { stopTransport() }
-        let names = parts.map { $0.name as NSString }
-        let planes = parts.flatMap { [$0.left, $0.right] }
-        // Nest the buffer lifetimes so the engine can import every channel in
-        // one undo step without copying the audio into intermediate WAV files.
+        // Only map completed, closed output files. AU3 reads each plane while
+        // building detached tracks, then adds the complete set in one Undo.
+        let planes = try names.indices.flatMap { part in
+            try [job.mapped(0, part: part), job.mapped(1, part: part)]
+        }
         func insert(_ pointers: [UnsafePointer<Float>?]) -> Bool {
             if pointers.count == planes.count {
                 return withExtendedLifetime(names) {
                     au_clip_add_stems(source.trackID, source.clip.id, names.map(\.utf8String),
-                                      pointers, Int32(parts.count), frames, muteSource)
+                                      pointers, Int32(names.count), frames, muteSource)
                 }
             }
-            return planes[pointers.count].withUnsafeBufferPointer { insert(pointers + [$0.baseAddress]) }
+            return planes[pointers.count].withUnsafeBytes { bytes in
+                guard let base = bytes.baseAddress, Int(bitPattern: base).isMultiple(of: MemoryLayout<Float>.alignment) else { return false }
+                return insert(pointers + [base.assumingMemoryBound(to: Float.self)])
+            }
         }
-        guard insert([]) else { throw StemFailure("Couldn’t insert the separated tracks. Check free disk space and try again.") }
+        guard insert([]) else {
+            throw StemFailure("Couldn’t insert the separated tracks. Check free disk space and try again.")
+        }
         switchEditorMode(.multitrack)
         refreshSnapshot(invalidateWaveforms: true)
-        if let first = snapshot.tracks.filter(\.isWave).suffix(parts.count).first {
+        if let first = snapshot.tracks.filter(\.isWave).suffix(names.count).first {
             selectOnlyWaveTrack(first.id)
             revealTrackToken &+= 1
         }
         seek(to: source.clip.start)
-        statusMessage = "Added \(parts.count) stems · " + (muteSource ? "Original track muted" : "New tracks muted")
+        statusMessage = "Added \(names.count) stems · " + (muteSource ? "Original track muted" : "New tracks muted")
     }
 }

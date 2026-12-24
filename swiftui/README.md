@@ -26,7 +26,7 @@ If **Recording stopped · Take not saved** appears, Studio has stopped capturing
 ## Requirements (macOS Apple Silicon)
 
 - macOS 14.0+ (arm64) & Xcode Command Line Tools (Swift 6.2 or newer, `clang++`)
-- Python 3 for packaging the app's native libraries. The build includes Qt in the app bundle. Formats provided by FFmpeg use a separately installed FFmpeg runtime.
+- Python 3 for packaging the app’s native libraries. The build includes Qt in the app bundle.
 - `cmake`, `ninja`, and Homebrew `qtbase` (for `Qt6::Core`/`Network`/`Gui` used by `au3-strings`, `au3-network-manager`, `au3-musehub`; QtQuick/QML is **not** required):
   ```bash
   brew install cmake ninja qtbase
@@ -78,6 +78,20 @@ In the Inspector, type gain in dB, pan in percent, or selection endpoints in sec
 Right-click a waveform in **Waveform** or a clip in **Multitrack** and choose **Split Stems…**. Choose 2 parts (vocals and instrumental), 4 (vocals, drums, bass and other) or 6 (adds guitar and piano). This processes the entire clip you clicked, including its trims. The first use downloads a [Demucs](https://github.com/SplitFireAI/demucs-swift) model. The 2- and 4-part options share a model. Your audio stays on your Mac and no provider credits are required.
 
 Studio places each part on a separate stereo track at the clip’s original start time. **Mute original track** also mutes any other clips on that track, so Studio leaves it off by default on multi-clip tracks. With this option off the new tracks start muted. One Undo removes the stems and restores the original track.
+
+#### New in the Mac source preview
+
+Under **Separate**, choose **Vocals & instrumental** or **4 stems** to switch between Standard and Fine-tuned Demucs. The fine-tuned model runs one pass per isolated part. **6 stems** uses its own model. Native inference runs in the bundled **StudioStemWorker** helper with overlapping windows. Studio stops the helper on sustained memory pressure, a stall or cancellation.
+
+On Apple Silicon, leave **Engine** on **Automatic · Apple Silicon** for accelerated local separation with Standard, Fine-tuned and six-stem Demucs. Fine-tuned vocals loads just the vocal model. Fine-tuned four-stem separation runs all four models in sequence and reuses the same Metal Performance Shaders Graph and input spectrum. Both engines use the same download and preserve clip timing. Small numerical differences are expected.
+
+Studio uses the original engine if the installed weights differ from the supported files or acceleration is unavailable at setup. Choose **Original · Demucs** to compare results or retry after a GPU error. For **Lead & backing vocals** and **Individual drums**, the **Demucs engine** setting applies to the first stage. The optional Audio Separator tool runs the second stage. Standalone **BS-RoFormer** uses only Audio Separator.
+
+**Include more clips** queues other project clips. Studio splits them one at a time. **Cancel** stops the current clip and keeps completed ones. **Resume Queue** retries unfinished clips while the sheet remains open. Each completed clip has its own Undo.
+
+The optional local [Audio Separator CLI](https://github.com/nomadkaraoke/python-audio-separator#installation) and FFmpeg enable three more choices. **BS-RoFormer** isolates vocals. **Lead & backing vocals** uses Mel-Band RoFormer on the Demucs vocal track and keeps the instrumental. **Individual drums** runs DrumSep on the Demucs drum track, returning kick, snare, toms, hi-hat, ride, crash and the remaining mix.
+
+With uv installed, use `uv tool install --python 3.12 'audio-separator[cpu]==0.49.2'`. Studio looks in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Use **Choose Tool…** to point to another local `audio-separator` executable. The CLI may download models on first use. Review the chosen model’s terms before use.
 
 ### Restore audio
 
@@ -147,7 +161,7 @@ export STUDIO_DIST_DIR="$PWD/swiftui/dist/qt-sdk"
 ./swiftui/scripts/build_app.sh
 ```
 
-The app bundles Qt and its required libraries. For M4A, AC3, WMA and Matroska support, install a compatible FFmpeg runtime separately and restart the app. The available formats depend on the encoders installed.
+The current Mac source build imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. The released 4.0.8 app may still require FFmpeg for M4A import. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
 
 ### Run the engine and editor tests
 
@@ -157,10 +171,15 @@ After configuring the engine, run these commands from the repository root with t
 engine_dir="${STUDIO_ENGINE_BUILD_DIR:-swiftui/build-engine}"
 cmake --build "$engine_dir" --target audacity_core_test audacity_engine_smoke_test audacity_project_test audacity_meter_test audacity_recording_test
 ctest --test-dir "$engine_dir" -R '^studio\.' --output-on-failure
-swift test --package-path swiftui/app --filter EditorTests
+swift build --package-path swiftui/app --product StudioStemWorker
+swift test --package-path swiftui/app --filter 'EditorTests|StemWorkerTests'
 ```
 
-The recording test feeds generated samples to the capture track without opening a microphone. The meter test accepts an optional duration in seconds for a real-time stereo endurance run, for example `"$engine_dir/audacity_meter_test" 600`. On a machine without FFmpeg, run `"$engine_dir/audacity_engine_smoke_test" "$PWD/share" --without-ffmpeg` to verify the format list and export error handling.
+The stem tests use local fixtures by default. To exercise live inference, set `STUDIO_TEST_STEM_MODELS` to a directory containing the cached four- and six-stem Demucs weights. Set `STUDIO_TEST_AUDIO_SEPARATOR` to the absolute path of an installed `audio-separator` executable to exercise the specialist models. The CLI may download about 2 GB of weights. Set `AUDIO_SEPARATOR_MODEL_DIR` to reuse a dedicated model cache.
+
+The recording test feeds generated samples to the capture track without opening a microphone. The meter test accepts an optional duration in seconds for a real-time stereo endurance run, for example `"$engine_dir/audacity_meter_test" 600`.
+
+On a Mac without FFmpeg, run `"$engine_dir/audacity_engine_smoke_test" "$PWD/share" --without-ffmpeg` to verify the format list and export error handling. Run `"$engine_dir/audacity_project_test" "$PWD/share" --without-ffmpeg` to check native import, mislabeled files and failure handling for stem batches.
 
 ## License
 

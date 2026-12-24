@@ -1,7 +1,7 @@
 import XCTest
 import AppKit
 import CAudacityEngine
-import Demucs
+import StemKit
 @testable import AudacityStudio
 
 final class EditorTests: XCTestCase {
@@ -652,7 +652,67 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(store.selectedClip?.end, 1)
 
         try await checkRepairAndStems(store)
+        #if arch(arm64)
+        if ProcessInfo.processInfo.environment["STUDIO_TEST_STEM_MODELS"] != nil {
+            try await checkSixStems(store, root: root, directory: dir)
+        }
+        #endif
         try checkRestoration(store, in: dir)
+    }
+
+    @MainActor
+    private func checkSixStems(_ store: StudioStore, root: URL, directory: URL) async throws {
+        XCTAssertTrue(au_project_new(44100))
+        let file = root.appendingPathComponent("au3/tests/samples/FifeAndDrumsStereo.wav")
+        XCTAssertTrue(au_import_file(file.path, -1, 0))
+        XCTAssertTrue(store.refreshSnapshot())
+        let id = try XCTUnwrap(store.snapshot.tracks.first?.id)
+        XCTAssertTrue(au_clip_split_at(id, 13))
+        XCTAssertTrue(au_clip_split_at(id, 21.25)) // overlapping inference and a padded tail
+        XCTAssertTrue(store.refreshSnapshot())
+        let track = try XCTUnwrap(store.snapshot.tracks.first)
+        let clip = try XCTUnwrap(track.clips?.first { $0.start == 13 })
+        let source = StemSource(track: track, clip: clip, projectRate: 44100)
+        let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("StudioStemWorker")
+        func render(_ engine: StemEngine, expected: String) async throws -> StemJob {
+            let dir = directory.appendingPathComponent(engine.rawValue, isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+            let request = try await store.stageStemAudio(source, mode: .six, engine: engine, in: dir)
+            try await StemProcess.run(helper, arguments: [dir.path], job: request) { _ in }
+            let log = try String(contentsOf: dir.appendingPathComponent("separator.log"), encoding: .utf8)
+            XCTAssertTrue(log.contains(expected), "Unexpected six-stem backend")
+            return request
+        }
+        let fast = try await render(.automatic, expected: "MPSGraph")
+        let reference = try await render(.original, expected: "original")
+        for i in 0..<6 {
+            for ch in 0..<2 {
+                let a = try fast.mapped(ch, part: i)
+                let b = try reference.mapped(ch, part: i)
+                var power = 0.0, error = 0.0
+                a.withUnsafeBytes { x in
+                    b.withUnsafeBytes { y in
+                        for (value, target) in zip(x.bindMemory(to: Float.self), y.bindMemory(to: Float.self)) {
+                            power += Double(target) * Double(target)
+                            error += Double(value - target) * Double(value - target)
+                        }
+                    }
+                }
+                XCTAssertGreaterThan(power, 0)
+                XCTAssertLessThan(error / power, 0.0001, "Mismatch in part \(i), channel \(ch)")
+            }
+        }
+        let before = store.snapshot.historyIndex
+        try store.addSeparatedParts(fast, to: source, muteSource: false)
+        XCTAssertEqual(store.snapshot.tracks.dropFirst().map(\.name), ["Vocals", "Drums", "Bass", "Guitar", "Piano", "Other"])
+        for added in store.snapshot.tracks.dropFirst() {
+            XCTAssertEqual(added.clips?.first?.start, 13)
+            XCTAssertEqual(added.clips?.first?.duration, 8.25)
+            XCTAssertEqual(added.sampleRate, 44100)
+        }
+        store.undo()
+        XCTAssertEqual(store.snapshot.tracks.count, 1)
+        XCTAssertEqual(store.snapshot.historyIndex, before)
     }
 
     @MainActor
@@ -762,38 +822,59 @@ final class EditorTests: XCTestCase {
         guard case .splitStems(let source) = store.activeSheet else { return XCTFail("Missing split sheet") }
         store.activeSheet = nil
         XCTAssertFalse(source.muteByDefault)
-        let input = try StemAudio.read(source, mix: .two)
-        XCTAssertEqual(input.left.count, 96000)
-        XCTAssertTrue(input.left == input.right)
-        XCTAssertGreaterThan(input.left.max() ?? 0, 0.2)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let job = try await store.stageStemAudio(source, mode: .vocals, in: dir)
+        let left = try job.mapped(0)
+        XCTAssertEqual(job.frames, 96000)
+        XCTAssertEqual(left, try job.mapped(1))
+        XCTAssertGreaterThan(left.withUnsafeBytes { $0.bindMemory(to: Float.self).max() ?? 0 }, 0.2)
+        var slice = [Float](repeating: 0, count: 4096)
+        var other = slice
+        XCTAssertEqual(au_clip_stem_range(id, source.clip.id, 8192, &slice, &other, 4096), 4096)
+        XCTAssertEqual(slice.withUnsafeBytes { Data($0) }, left.subdata(in: 32768..<49152))
+        XCTAssertEqual(au_clip_stem_range(id, source.clip.id, 95000, &slice, &other, 4096), 0)
         let initialIndex = store.snapshot.historyIndex
-        var parts = ["Vocals", "Instrumental"].map { SeparatedPart(name: $0, left: input.left, right: input.right) }
-        var invalid = input.right
-        invalid[0] = .nan
-        let bad = SeparatedPart(name: "Invalid", left: input.left, right: invalid)
-        XCTAssertThrowsError(try store.addSeparatedParts([parts[0], bad], to: source, muteSource: true))
+        for part in 0...1 {
+            for channel in 0...1 { try left.write(to: job.plane(channel, part: part)) }
+        }
+        let last = job.plane(1, part: 1)
+        try Data().write(to: last)
+        XCTAssertThrowsError(try store.addSeparatedParts(job, to: source, muteSource: true))
+        var invalid = left
+        invalid.withUnsafeMutableBytes { $0.storeBytes(of: Float.nan, as: Float.self) }
+        try invalid.write(to: last)
+        XCTAssertThrowsError(try store.addSeparatedParts(job, to: source, muteSource: true))
+        try left.write(to: last)
         XCTAssertTrue(store.refreshSnapshot())
         XCTAssertEqual(store.snapshot.tracks.count, 1)
         XCTAssertEqual(store.snapshot.historyIndex, initialIndex)
         XCTAssertTrue(source.matches(store.snapshot))
 
-        // Opt in to a real inference run with previously downloaded test models.
+        // Opt in to real inference using previously downloaded test models.
         // Normal CI never downloads weights or requires a Metal device.
-        if let folder = ProcessInfo.processInfo.environment["STUDIO_TEST_STEM_MODELS"] {
-            DemucsEngine.configureCacheDirectory(URL(fileURLWithPath: folder, isDirectory: true))
-            let engine = DemucsEngine()
-            _ = try await engine.load(.fourStem)
-            parts = try await input.separate(using: engine, mix: .two, progress: { _ in })
-            XCTAssertEqual(parts.map(\.name), ["Vocals", "Instrumental"])
-            XCTAssertTrue(input.left.indices.allSatisfy {
-                abs(parts[0].left[$0] + parts[1].left[$0] - input.left[$0]) < 1e-6
-            })
+        if ProcessInfo.processInfo.environment["STUDIO_TEST_STEM_MODELS"] != nil {
+            let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("StudioStemWorker")
+            try await StemProcess.run(helper, arguments: [job.directory.path], job: job) { _ in }
+            let vocal = try job.mapped(0, part: 0)
+            let rest = try job.mapped(0, part: 1)
+            left.withUnsafeBytes { a in
+                vocal.withUnsafeBytes { b in
+                    rest.withUnsafeBytes { c in
+                        let input = a.bindMemory(to: Float.self)
+                        let first = b.bindMemory(to: Float.self)
+                        let second = c.bindMemory(to: Float.self)
+                        XCTAssertTrue(input.indices.allSatisfy { abs(first[$0] + second[$0] - input[$0]) < 1e-6 })
+                    }
+                }
+            }
         }
         for muteSource in [false, true] {
             // Undo recreates the clip. Reopen the sheet on the restored instance.
             let current = try XCTUnwrap(store.snapshot.tracks.first)
             let target = StemSource(track: current, clip: try XCTUnwrap(current.clips?.last), projectRate: 48000)
-            try store.addSeparatedParts(parts, to: target, muteSource: muteSource)
+            try store.addSeparatedParts(job, to: target, muteSource: muteSource)
             XCTAssertEqual(store.editorMode, .multitrack)
             XCTAssertEqual(store.snapshot.historyIndex, initialIndex + 1)
             XCTAssertEqual(store.snapshot.tracks.map(\.name), ["Takes", "Vocals", "Instrumental"])
@@ -809,5 +890,40 @@ final class EditorTests: XCTestCase {
             XCTAssertEqual(store.snapshot.tracks.first?.mute, false)
             XCTAssertEqual(store.snapshot.historyIndex, initialIndex)
         }
+
+        // Fail on clip 2, then resume. The successful first clip must not
+        // appear twice, and both edits must be independently undoable.
+        let current = try XCTUnwrap(store.snapshot.tracks.first)
+        let queue = try XCTUnwrap(current.clips).map { StemSource(track: current, clip: $0, projectRate: 48000) }
+        XCTAssertEqual(queue.count, 2)
+        store.activeSheet = .splitStems(queue[0])
+        defer { store.activeSheet = nil }
+        let runner = dir.appendingPathComponent("audio-separator")
+        let script = """
+        #!/bin/sh
+        set -e
+        if [ -e "$0.first" ] && [ ! -e "$0.retry" ]; then touch "$0.retry"; exit 1; fi
+        touch "$0.first"
+        cp "$1" split-0.wav
+        """
+        try script.write(to: runner, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runner.path)
+        let batch = StemBatch()
+        do {
+            try await batch.run(queue, store: store, sheetID: queue[0].id, mode: .roformer, mute: false, separator: runner)
+            XCTFail("Second job should have failed")
+        } catch is StemFailure {}
+        XCTAssertEqual(batch.completed, 1)
+        XCTAssertEqual(store.snapshot.tracks.count, 3)
+        try await batch.run(queue, store: store, sheetID: queue[0].id, mode: .roformer, mute: false, separator: runner)
+        XCTAssertEqual(batch.completed, 2)
+        XCTAssertEqual(store.snapshot.tracks.count, 5)
+        XCTAssertEqual(store.snapshot.tracks.last?.clips?.first?.start, queue[1].clip.start)
+        XCTAssertEqual(store.snapshot.historyIndex, initialIndex + 2)
+        store.activeSheet = nil
+        store.undo()
+        XCTAssertEqual(store.snapshot.tracks.count, 3)
+        store.undo()
+        XCTAssertEqual(store.snapshot.tracks.count, 1)
     }
 }

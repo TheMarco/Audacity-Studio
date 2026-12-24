@@ -6,6 +6,7 @@ from pathlib import Path
 app = Path(sys.argv[1]).resolve()
 fw_dir = app / "Contents" / "Frameworks"
 macos_dir = app / "Contents" / "MacOS"
+helpers_dir = app / "Contents" / "Helpers"
 
 SYSTEM_PREFIXES = ("/System/", "/usr/lib/")
 framework_dirs = []
@@ -119,7 +120,7 @@ def resolve_dep_source(dep: str, rpaths):
 processed = set()
 while True:
     all_bins = []
-    for root in (macos_dir, fw_dir):
+    for root in (macos_dir, helpers_dir, fw_dir):
         for p in root.rglob("*"):
             if is_macho(p):
                 all_bins.append(p)
@@ -144,7 +145,7 @@ while True:
         for rp in rpaths:
             if rp.startswith("/") and not rp.startswith(SYSTEM_PREFIXES):
                 changes += ["-delete_rpath", rp]
-        if binary.parent == macos_dir and "@executable_path/../Frameworks" not in rpaths:
+        if binary.parent in (macos_dir, helpers_dir) and "@executable_path/../Frameworks" not in rpaths:
             changes += ["-add_rpath", "@executable_path/../Frameworks"]
         if binary.parent == fw_dir and "@loader_path" not in rpaths:
             changes += ["-add_rpath", "@loader_path"]
@@ -192,7 +193,7 @@ for binary in sorted(processed):
             continue
         prefix, _, relative = dep.partition("/")
         root = {"@rpath": fw_dir, "@loader_path": binary.parent,
-                "@executable_path": macos_dir}.get(prefix)
+                "@executable_path": helpers_dir if binary.parent == helpers_dir else macos_dir}.get(prefix)
         if root is None or not (root / relative).is_file():
             missing.append((binary, dep))
 if missing:

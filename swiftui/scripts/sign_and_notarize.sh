@@ -49,6 +49,10 @@ if [ -d "${APP_BUNDLE}/Contents/Resources/AudacityStudio_AudacityStudio.bundle" 
         "${APP_BUNDLE}/Contents/Resources/AudacityStudio_AudacityStudio.bundle"
 fi
 
+# Sign the standalone Metal inference process before sealing the app.
+codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" \
+    "${APP_BUNDLE}/Contents/Helpers/StudioStemWorker"
+
 # Sign main executable & outer .app bundle with entitlements
 codesign --force --options runtime --timestamp --entitlements "${ENTITLEMENTS}" \
     --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"

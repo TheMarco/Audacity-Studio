@@ -57,6 +57,8 @@ mkdir -p "${APP_BUNDLE}/Contents/Frameworks"
 mkdir -p "${APP_BUNDLE}/Contents/Resources/share"
 
 cp "${SWIFT_BIN_DIR}/AudacityStudio" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"
+mkdir -p "${APP_BUNDLE}/Contents/Helpers"
+cp "${SWIFT_BIN_DIR}/StudioStemWorker" "${APP_BUNDLE}/Contents/Helpers/StudioStemWorker"
 cp "${AU4_ROOT}/desktop/src-tauri/update-key.pub" "${APP_BUNDLE}/Contents/Resources/"
 cp "${AU4_ROOT}/LICENSE.txt" "${APP_BUNDLE}/Contents/Resources/"
 cp "${APP_SRC}/.build/checkouts/demucs-swift/LICENSE" "${APP_BUNDLE}/Contents/Resources/Demucs-LICENSE.txt"

@@ -45,6 +45,10 @@
 #include "au3-wave-track/WaveTrackUtilities.h"
 
 #include "mod-ffmpeg/FFmpeg.h"
+#ifdef __APPLE__
+#include "engine_native_import.h"
+#include "mod-ffmpeg/lib-ffmpeg-support/FFmpegFunctions.h"
+#endif
 #include "RegisterExportPlugins.h"
 #include "RegisterImportPlugins.h"
 
@@ -1465,6 +1469,48 @@ char* au_state_snapshot_json(void) {
 // Import & Export (ALL AU3 Formats)
 // ============================================================================
 
+static bool decodeAudioFile(AudacityProject& project, const char* path, TrackHolders& tracks,
+                            Tags& tags, std::string& reason) {
+    auto& factory = WaveTrackFactory::Get(project);
+    const auto wxPath = utf8ToWx(path);
+#ifdef __APPLE__
+    auto native = readNativeAudio(path, factory, tags);
+    if (native.track) {
+        tracks.push_back(std::move(native.track));
+        return true;
+    }
+    const auto name = wxToUtf8(wxFileName(wxPath).GetFullName());
+    if (native.result == NativeImport::ReadFailed) {
+        reason = "Couldn’t read all of “" + name + "”. Download it again or export a WAV or AIFF from the original.";
+        return false;
+    }
+#endif
+    // Keep the registered AU3 readers available for other codecs, including
+    // files with a misleading extension and multichannel FFmpeg imports.
+    TranslatableString errMsg;
+    HeadlessImportProgress progress;
+    std::optional<LibFileFormats::AcidizerTags> acidTags;
+    if (Importer::Get().Import(project, wxPath, &progress, &factory, tracks, &tags, acidTags, errMsg)
+        && !tracks.empty()) return true;
+
+#ifdef __APPLE__
+    // AU3 can infer a missing FFmpeg library from the suffix alone. Prefer
+    // the evidence from the file and decoder when giving recovery advice.
+    if (native.result == NativeImport::Unreadable) {
+        reason = "No readable audio in “" + name + "”. Download it again or export a WAV or AIFF from the original.";
+        return false;
+    }
+    if (native.result == NativeImport::Unsupported) {
+        reason = "Unsupported audio format in “" + name + "”. ";
+        reason += FFmpegFunctions::Load() ? "Export a WAV or AIFF from the original."
+                                          : "Install compatible FFmpeg and restart Studio, or export a WAV or AIFF.";
+        return false;
+    }
+#endif
+    reason = errMsg.isEmpty() ? "Failed to import audio file" : errMsg.translated().toStdString();
+    return false;
+}
+
 bool au_import_file(const char* path, int64_t target_track_id, double insert_time) {
     auto& st = EngineState::get();
     std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
@@ -1477,20 +1523,15 @@ bool au_import_file(const char* path, int64_t target_track_id, double insert_tim
             return false;
         }
         TrackHolders newTracks;
-        TranslatableString errMsg;
         Tags tags;
-        HeadlessImportProgress progress;
-        std::optional<LibFileFormats::AcidizerTags> acidTags;
-        auto& factory = WaveTrackFactory::Get(*st.project);
-        auto wxPath = utf8ToWx(path);
-        bool ok = Importer::Get().Import(*st.project, wxPath, &progress, &factory, newTracks, &tags, acidTags, errMsg);
-        if (!ok || newTracks.empty()) {
-            st.setError(errMsg.isEmpty() ? "Failed to import audio file" : errMsg.translated().toStdString());
+        std::string reason;
+        if (!decodeAudioFile(*st.project, path, newTracks, tags, reason)) {
+            st.setError(reason);
             return false;
         }
 
         auto& trackList = TrackList::Get(*st.project);
-        wxFileName fn(wxPath);
+        wxFileName fn(utf8ToWx(path));
         wxString baseName = fn.GetName();
 
         // A multichannel import may produce several parallel tracks. Preserve
@@ -1556,21 +1597,17 @@ bool au_import_stems(const char* const* paths, const char* const* names, int cou
         // leaves the project unchanged (no half-import).
         std::vector<std::pair<std::shared_ptr<WaveTrack>, std::string>> decoded;
         decoded.reserve(static_cast<size_t>(count));
-        auto& factory = WaveTrackFactory::Get(*st.project);
         for (int i = 0; i < count; ++i) {
             TrackHolders holders;
-            TranslatableString errMsg;
             Tags tags;
-            HeadlessImportProgress progress;
-            std::optional<LibFileFormats::AcidizerTags> acidTags;
-            bool ok = Importer::Get().Import(*st.project, utf8ToWx(paths[i]), &progress,
-                                            &factory, holders, &tags, acidTags, errMsg);
+            std::string reason;
+            bool ok = decodeAudioFile(*st.project, paths[i], holders, tags, reason);
             auto wt = (ok && holders.size() == 1)
                 ? std::dynamic_pointer_cast<WaveTrack>(*holders.begin()) : nullptr;
             if (!wt || (wt->NChannels() != 1 && wt->NChannels() != 2)) {
-                std::string reason = errMsg.isEmpty() ? "file did not yield exactly one mono/stereo wave track"
-                                                      : errMsg.translated().toStdString();
-                st.setError("Stem " + std::to_string(i + 1) + " (" + paths[i] + "): " + reason);
+                if (reason.empty()) reason = "Expected one mono or stereo track in “"
+                    + wxToUtf8(wxFileName(utf8ToWx(paths[i])).GetFullName()) + "”.";
+                st.setError("Stem " + std::to_string(i + 1) + ": " + reason);
                 return false;
             }
             decoded.emplace_back(wt, names[i]);

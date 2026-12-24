@@ -12,7 +12,8 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "AudacityStudio", targets: ["AudacityStudio"])
+        .executable(name: "AudacityStudio", targets: ["AudacityStudio"]),
+        .executable(name: "StudioStemWorker", targets: ["StudioStemWorker"])
     ],
     dependencies: [
         .package(url: "https://github.com/SplitFireAI/demucs-swift.git", exact: "0.1.0")
@@ -22,9 +23,11 @@ let package = Package(
             name: "CAudacityEngine",
             path: "Sources/CAudacityEngine"
         ),
+        .target(name: "StemKit", dependencies: [.product(name: "Demucs", package: "demucs-swift")]),
+        .executableTarget(name: "StudioStemWorker", dependencies: ["StemKit", .product(name: "Demucs", package: "demucs-swift")]),
         .executableTarget(
             name: "AudacityStudio",
-            dependencies: ["CAudacityEngine", .product(name: "Demucs", package: "demucs-swift")],
+            dependencies: ["CAudacityEngine", "StemKit", .product(name: "Demucs", package: "demucs-swift")],
             path: "Sources/AudacityStudio",
             resources: [
                 .process("Shaders")
@@ -45,7 +48,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AudacityStudioTests",
-            dependencies: ["AudacityStudio", "CAudacityEngine"]
+            dependencies: ["AudacityStudio", "CAudacityEngine", "StemKit"]
         )
     ]
 )

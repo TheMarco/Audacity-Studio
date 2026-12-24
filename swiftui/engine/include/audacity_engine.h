@@ -68,6 +68,8 @@ bool  au_import_stems(const char* const* paths, const char* const* names, int co
 /// Read just the visible clip, including pitch, stretch and envelope, before
 /// track / master processing. Pass two null buffers to query the frame count.
 int au_clip_stem_audio(int64_t track_id, int64_t clip_id, float* left, float* right, int frames);
+/// Read a bounded window at a frame offset relative to the visible clip.
+int au_clip_stem_range(int64_t track_id, int64_t clip_id, int offset, float* left, float* right, int frames);
 /// Two planar float buffers per part, left then right. Insert at the original
 /// clip position and mute either the source track or the new parts in one edit.
 bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
