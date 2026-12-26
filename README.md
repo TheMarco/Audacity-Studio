@@ -21,6 +21,12 @@ Right-click a waveform or clip and choose **Split Stems…** to separate vocals 
 
 [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#split-stems) uses Apple silicon acceleration. [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#split-stems) support CPU processing and optional NVIDIA CUDA. Windows also supports DirectML.
 
+## In development · AI Audio Tools
+
+The new source builds add local speech cleanup without a noise print, voice isolation, speech detail, clipped-peak reconstruction and **Neural Quantize** for recorded audio. Follow a grid or another performance, preview the timing moves and apply them to linked microphones in one undoable edit. **Model Manager** handles downloads and checks the installed files. With [ComfyUI](docs/local-audio-tools.md#comfyui-on-this-computer), process a clip or audition and import up to 12 separate tracks from one workflow.
+
+See the [processing guide and model sources](docs/local-audio-tools.md). These additions are not in the Mac 4.0.9 or Desktop Preview 0.4.3 downloads.
+
 ## From a song idea to twelve tracks
 
 On Windows and Linux, [open AI Studio → Suno](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#suno) and choose **Vocals + music** or **12 stems** on a finished take.

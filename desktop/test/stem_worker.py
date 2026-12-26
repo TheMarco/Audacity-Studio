@@ -10,6 +10,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "stems"))
 import separate
 import worker
+import studio_models
 
 
 class WorkerTests(unittest.TestCase):
@@ -50,7 +51,7 @@ class WorkerTests(unittest.TestCase):
             self.assertAlmostEqual(first[-1 - separate.OVERLAP // 2, 0], .75 * .375, places=5)
 
     def test_cached_model_is_checked_without_network(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(worker.urllib.request, "urlopen") as network:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(studio_models.urllib.request, "urlopen") as network:
             path = Path(tmp) / "weights"
             path.write_bytes(b"fixture")
             digest = hashlib.sha256(path.read_bytes()).hexdigest()

@@ -274,6 +274,10 @@ struct WaveformEditorView: View {
                         .contextMenu {
                             Button("Split Stems…") { store.openStemSplit(track: track, clip: clip) }
                                 .disabled(store.telemetry.hasRecordingTake)
+                            Button("AI Audio Tools…") { store.openAudioTools(.speech, track: track, clip: clip) }
+                                .disabled(store.telemetry.hasRecordingTake)
+                            Button("Neural Quantize…") { store.openAudioTools(.timing, track: track, clip: clip) }
+                                .disabled(store.telemetry.hasRecordingTake)
                             Button("Restore Audio") { store.openRestoration(track: track, clip: clip) }
                                 .disabled(store.telemetry.hasRecordingTake)
                             Button("Repair…") {

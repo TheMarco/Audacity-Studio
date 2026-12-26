@@ -1,0 +1,90 @@
+[
+  {
+    "id": "speech",
+    "title": "Speech cleanup",
+    "engine": "DPDFNet 2",
+    "detail": "Reduce steady or changing background noise without a noise print.",
+    "file": "voice.onnx",
+    "bytes": 10493337,
+    "sha256": "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b",
+    "url": "https://huggingface.co/Ceva-IP/DPDFNet/resolve/dd6818d00f50c836fed43a6243ebe49116de5964/onnx/dpdfnet2_48khz_hr.onnx",
+    "source": "https://huggingface.co/Ceva-IP/DPDFNet"
+  },
+  {
+    "id": "speechHQ",
+    "title": "Speech cleanup · Studio",
+    "engine": "DPDFNet 8",
+    "detail": "A larger speech filter for difficult backgrounds. Takes longer.",
+    "file": "voice-hq.onnx",
+    "bytes": 14857107,
+    "sha256": "7b3afbb260a08fe9af3d16e3bda992971be1e7e951d1dee7c2d235f5c43f5631",
+    "url": "https://huggingface.co/Ceva-IP/DPDFNet/resolve/dd6818d00f50c836fed43a6243ebe49116de5964/onnx/dpdfnet8_48khz_hr.onnx",
+    "source": "https://huggingface.co/Ceva-IP/DPDFNet"
+  },
+  {
+    "id": "isolate",
+    "title": "Voice isolation",
+    "engine": "Inworld Voice Isolator",
+    "detail": "Bring the main speaker forward in full-band recordings. Heavier on memory and processing time.",
+    "file": "isolate.onnx",
+    "bytes": 256849025,
+    "sha256": "e680399ab1e3979d16b62fa01ec522cd66363064570f57bbb7e46996b83353ff",
+    "url": "https://huggingface.co/Younicorn/voice-isolator-ONNX/resolve/c0363c48959ab35b14c8cf72dae3d9e93dfb074d/onnx/model.onnx",
+    "source": "https://huggingface.co/inworld/voice-isolator"
+  },
+  {
+    "id": "timing",
+    "title": "Neural Quantize",
+    "engine": "Basic Pitch",
+    "detail": "Find the starts of played notes alongside drum hits and other attacks.",
+    "file": "nmp.onnx",
+    "bytes": 230444,
+    "sha256": "2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec",
+    "url": "https://raw.githubusercontent.com/spotify/basic-pitch/fa5997af0a8210982619003269994a1be25eddf3/basic_pitch/saved_models/icassp_2022/nmp.onnx",
+    "source": "https://github.com/spotify/basic-pitch"
+  },
+  {
+    "id": "clarity",
+    "title": "Speech detail",
+    "engine": "NovaSR",
+    "detail": "Estimate missing high frequencies in phone and narrowband speech.",
+    "file": "novasr.onnx",
+    "bytes": 228736,
+    "sha256": "0ece352753caec56d1815fb2410c6a4bd90e06119b2de85f921c20bfa6fc0274",
+    "url": "https://huggingface.co/OpenVoiceOS-Model-Exports/novasr/resolve/5d92bf1488aae6d92356ef5951c7ef9bf9f9801b/novasr.onnx",
+    "source": "https://huggingface.co/YatharthS/NovaSR"
+  },
+  {
+    "id": "standard",
+    "title": "Split Stems · Standard",
+    "engine": "Demucs",
+    "detail": "Vocals, drums, bass and other instruments. Also isolates drums or vocals.",
+    "file": "htdemucs.safetensors",
+    "bytes": 84030696,
+    "sha256": "8193504cdfb3943adaf039b8acb524a46e87ebf232c383ac7a32c80a6578423e",
+    "url": "https://huggingface.co/set-soft/audio_separation/resolve/main/Demucs/htdemucs.safetensors",
+    "source": "https://github.com/facebookresearch/demucs"
+  },
+  {
+    "id": "six",
+    "title": "Split Stems · Six parts",
+    "engine": "Demucs 6s",
+    "detail": "Separate guitar and piano alongside the four standard stems.",
+    "file": "htdemucs_6s.safetensors",
+    "bytes": 54890960,
+    "sha256": "f56fe666f0bbf3a645764856ed90f8c5dd8cf4430b1d9649b94e29ec45aa9057",
+    "url": "https://huggingface.co/set-soft/audio_separation/resolve/main/Demucs/htdemucs_6s.safetensors",
+    "source": "https://github.com/facebookresearch/demucs"
+  },
+  {
+    "id": "fine",
+    "title": "Split Stems · Fine-tuned",
+    "engine": "Demucs FT",
+    "detail": "Dedicated passes for vocals and four-part separation.",
+    "file": "htdemucs_ft.safetensors",
+    "bytes": 336125008,
+    "sha256": "255c2650d26537ce4887c9c4cf08c6d4896fad2fecc0b78dc5b875b117bcc575",
+    "url": "https://huggingface.co/set-soft/audio_separation/resolve/main/Demucs/htdemucs_ft.safetensors",
+    "source": "https://github.com/facebookresearch/demucs"
+  }
+]

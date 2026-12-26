@@ -7,6 +7,7 @@ app = Path(sys.argv[1]).resolve()
 fw_dir = app / "Contents" / "Frameworks"
 macos_dir = app / "Contents" / "MacOS"
 helpers_dir = app / "Contents" / "Helpers"
+audio_helper = helpers_dir / "StudioAudioWorker.app"
 
 SYSTEM_PREFIXES = ("/System/", "/usr/lib/")
 framework_dirs = []
@@ -122,6 +123,10 @@ while True:
     all_bins = []
     for root in (macos_dir, helpers_dir, fw_dir):
         for p in root.rglob("*"):
+            # The frozen audio helper is an independent nested bundle. It owns
+            # its rpaths and its Python extension modules, not the outer app.
+            if audio_helper in p.parents:
+                continue
             if is_macho(p):
                 all_bins.append(p)
     pending = [p for p in all_bins if p not in processed]
@@ -201,7 +206,28 @@ if missing:
     for binary, dep in missing:
         print(f"  {binary} -> {dep}", file=sys.stderr)
     sys.exit(1)
-print(f"  Verified dependencies for {len(processed)} binaries")
+audio_binaries = set()
+if audio_helper.exists():
+    root = audio_helper / "Contents"
+    for folder in ("MacOS", "Frameworks"):
+        for path in (root / folder).rglob("*"):
+            if not is_macho(path):
+                continue
+            audio_binaries.add(path)
+            identity = run(["otool", "-D", str(path)]).stdout.splitlines()[1:]
+            for dep in otool_deps(path):
+                # otool -L includes a library's own install name, which need
+                # not match the filename of a dynamically loaded extension.
+                if dep in identity or dep.startswith(SYSTEM_PREFIXES):
+                    continue
+                prefix, _, relative = dep.partition("/")
+                base = {"@executable_path": root / "MacOS", "@loader_path": path.parent,
+                        "@rpath": root / "Frameworks"}.get(prefix)
+                if base and (base / relative).is_file():
+                    continue
+                sys.exit(f"Unresolved audio helper dependency: {path.name} -> {dep}")
+    run([str(root / "MacOS" / "StudioAudioWorker"), "--self-test"])
+print(f"  Verified dependencies for {len(processed) + len(audio_binaries)} binaries")
 
 # Respect the system requirement advertised by the installer. A local
 # Homebrew Qt may link libraries built only for the build machine's OS.
@@ -211,7 +237,7 @@ if info_path.exists():
         minimum = plistlib.load(f)["LSMinimumSystemVersion"]
     def version(value):
         return (tuple(int(n) for n in value.split(".")) + (0, 0))[:3]
-    for binary in sorted(processed):
+    for binary in sorted(processed | audio_binaries):
         commands = run(["otool", "-arch", "arm64", "-l", str(binary)]).stdout
         target = re.search(r"\bminos ([\d.]+)|LC_VERSION_MIN_MACOSX\s+cmdsize \d+\s+version ([\d.]+)", commands)
         if not target:

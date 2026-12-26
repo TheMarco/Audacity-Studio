@@ -70,10 +70,26 @@ bool  au_import_stems(const char* const* paths, const char* const* names, int co
 int au_clip_stem_audio(int64_t track_id, int64_t clip_id, float* left, float* right, int frames);
 /// Read a bounded window at a frame offset relative to the visible clip.
 int au_clip_stem_range(int64_t track_id, int64_t clip_id, int offset, float* left, float* right, int frames);
+/// Render the source before clip automation and mixer gain. Offsets are
+/// relative to the visible (trimmed) start, in track-rate samples.
+int au_clip_edit_range(int64_t track_id, int64_t clip_id, int offset, float* left, float* right, int frames);
+typedef struct AUClipEdit {
+    int64_t track_id, clip_id, version;
+    int offset, frames;
+    const float* left;
+    const float* right;
+} AUClipEdit;
+/// Validate all regions first, then replace them together under one Undo.
+bool au_apply_clip_edits(const AUClipEdit* edits, int count, const char* title);
 /// Two planar float buffers per part, left then right. Insert at the original
 /// clip position and mute either the source track or the new parts in one edit.
 bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
                        const float* const* planes, int count, int frames, bool mute_source);
+/// Add 2–12 mono or stereo workflow outputs at a visible clip offset in samples.
+/// Two pointers per output, as above. A partial range never mutes the source.
+bool au_clip_add_stems_in_range(int64_t track_id, int64_t clip_id, int64_t version, int offset,
+                                const char* const* names, const int* channels,
+                                const float* const* planes, int count, int frames, bool mute_source);
 bool  au_import_raw(const char* path, int channels, double sample_rate, int encoding_bits, bool is_float, bool big_endian, int64_t byte_offset);
 bool  au_import_labels(const char* path);
 

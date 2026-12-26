@@ -29,6 +29,7 @@ function createPanel(){
   d.innerHTML=`
     <div class="restore-heading">
       <h2 id="restore-title">Restore Audio</h2><span class="source-name"></span>
+      <button class="local-cleanup raised" title="Clean speech without capturing a noise print" hidden>AI Audio Tools…</button>
       <button class="close" aria-label="Close" title="Close">×</button>
     </div>
     <div class="restore-range">
@@ -109,7 +110,7 @@ function createPanel(){
 
 // The editor stays untouched until Apply returns a single validated edit.
 // Navigation changes only the view. Changing the range discards stale scans.
-export function editRestoration(track,clip,initial,session){
+export function editRestoration(track,clip,initial,session,hasLocalTools=false){
   const d=createPanel(),$=selector=>d.querySelector(selector);
   const channels=clipAudio(track,clip);
   const full={start:0,end:clip.frames};
@@ -335,6 +336,8 @@ export function editRestoration(track,clip,initial,session){
       observer.disconnect();stop();d.close();d.remove();resolve(result);
     }
     $('.close').onclick=$('.cancel').onclick=()=>finish(null);
+    $('.local-cleanup').hidden=!hasLocalTools;
+    $('.local-cleanup').onclick=()=>finish({tool:'speech',range});
     d.oncancel=e=>{e.preventDefault();finish(null)};
     $('.apply').onclick=()=>run('Processing audio…',async()=>{
       const result=tool==='spectral'?await editSpectrum(target.spectrum):await render();

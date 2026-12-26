@@ -53,6 +53,9 @@ fi
 codesign --force --options runtime --timestamp --sign "${SIGN_IDENTITY}" \
     "${APP_BUNDLE}/Contents/Helpers/StudioStemWorker"
 
+audio_helper="${APP_BUNDLE}/Contents/Helpers/StudioAudioWorker.app"
+bash "${ROOT_DIR}/scripts/sign_audio_worker.sh" "${audio_helper}" --timestamp --sign "${SIGN_IDENTITY}"
+
 # Sign main executable & outer .app bundle with entitlements
 codesign --force --options runtime --timestamp --entitlements "${ENTITLEMENTS}" \
     --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"

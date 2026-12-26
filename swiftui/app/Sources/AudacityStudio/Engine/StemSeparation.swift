@@ -97,13 +97,17 @@ extension StudioStore {
         guard insert([]) else {
             throw StemFailure("Couldn’t insert the separated tracks. Check free disk space and try again.")
         }
+        showSeparatedParts(count: names.count, at: source.clip.start, muteSource: muteSource)
+    }
+
+    func showSeparatedParts(count: Int, at start: Double, muteSource: Bool) {
         switchEditorMode(.multitrack)
         refreshSnapshot(invalidateWaveforms: true)
-        if let first = snapshot.tracks.filter(\.isWave).suffix(names.count).first {
+        if let first = snapshot.tracks.filter(\.isWave).suffix(count).first {
             selectOnlyWaveTrack(first.id)
             revealTrackToken &+= 1
         }
-        seek(to: source.clip.start)
-        statusMessage = "Added \(names.count) stems · " + (muteSource ? "Original track muted" : "New tracks muted")
+        seek(to: start)
+        statusMessage = "Added \(count) stems · " + (muteSource ? "Original track muted" : "New tracks muted")
     }
 }

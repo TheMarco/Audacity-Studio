@@ -19,6 +19,7 @@ with tempfile.TemporaryDirectory() as work:
         "--exclude-module", "onnxruntime", "--exclude-module", "sympy",
         "--exclude-module", "torch", "--exclude-module", "scipy",
         "--collect-data", "certifi", "--hidden-import", "platform",
+        "--add-data", str(root / "stems/models.json") + ":.",
         "--hidden-import", "importlib.metadata", "--hidden-import", "packaging.version",
         "--hidden-import", "logging", "--hidden-import", "warnings",
         "--distpath", work, "--workpath", str(Path(work) / "build"),
@@ -33,7 +34,7 @@ with tempfile.TemporaryDirectory() as work:
     for file in source.iterdir():
         if file.is_file():
             shutil.copy2(file, package)
-    for dep in ("numpy", "onnx", "protobuf", "certifi", "packaging", "ml_dtypes"):
+    for dep in ("numpy", "onnx", "protobuf", "certifi", "packaging", "ml_dtypes", "soundfile", "cffi"):
         try:
             info = metadata.distribution(dep)
         except metadata.PackageNotFoundError:

@@ -1,14 +1,8 @@
 """Local, single-job separation worker. Only model/runtime downloads use the network."""
 import argparse
-import hashlib
-import json
 import os
 from pathlib import Path
-import shutil
-import ssl
 import sys
-import tempfile
-import urllib.request
 import zipfile
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
@@ -18,12 +12,9 @@ import numpy as np
 from network import h, value
 from separate import MODES, load, process, separate_window
 
-MODELS = {
-    "htdemucs": "8193504cdfb3943adaf039b8acb524a46e87ebf232c383ac7a32c80a6578423e",
-    "htdemucs_6s": "f56fe666f0bbf3a645764856ed90f8c5dd8cf4430b1d9649b94e29ec45aa9057",
-    "htdemucs_ft": "255c2650d26537ce4887c9c4cf08c6d4896fad2fecc0b78dc5b875b117bcc575",
-}
-MODEL_URL = "https://huggingface.co/set-soft/audio_separation/resolve/main/Demucs/"
+from studio_models import fetch, model, report
+import studio_audio
+
 # CUDA is an optional, explicit download. Both preview installers target x86-64
 # with CPython 3.12. Keep the wheel pinned to the bundled runtime ABI.
 CUDA = {
@@ -40,43 +31,6 @@ CUDA = {
 }
 PROVIDERS = {"DmlExecutionProvider": "DirectML", "CUDAExecutionProvider": "CUDA",
              "CPUExecutionProvider": "CPU"}
-
-
-def report(stage, fraction=0, backend=""):
-    tmp = Path("progress.tmp")
-    tmp.write_text(json.dumps(dict(stage=stage, fraction=fraction, backend=backend)), encoding="utf-8")
-    tmp.replace("progress.json")
-
-
-def fetch(cache, name, url, digest, label):
-    target = cache / name
-    if target.is_file():
-        with target.open("rb") as file:
-            if hashlib.file_digest(file, "sha256").hexdigest() == digest:
-                return target
-    stage = "Downloading " + label
-    report(stage)
-    # A killed worker can only leave a partial in its private job directory.
-    download = Path("download.partial")
-    check = hashlib.sha256()
-    context = ssl.create_default_context()
-    context.load_verify_locations(certifi.where())
-    with urllib.request.urlopen(url, timeout=45, context=context) as src, download.open("wb") as dst:
-        total = int(src.headers.get("Content-Length", "0"))
-        while block := src.read(1024 * 1024):
-            check.update(block)
-            dst.write(block)
-            report(stage, dst.tell() / total if total else 0)
-    if check.hexdigest() != digest:
-        raise ValueError(f"The {label} download was incomplete. Please try again.")
-    # A project temp directory and the app cache may be on different volumes.
-    with tempfile.NamedTemporaryFile(dir=cache, delete=False) as tmp:
-        pending = Path(tmp.name)
-        with download.open("rb") as src:
-            shutil.copyfileobj(src, tmp)
-    pending.replace(target)
-    download.unlink()
-    return target
 
 
 def runtime(cache, device):
@@ -154,6 +108,8 @@ def smoke_test():
         raise RuntimeError("Incomplete stem worker")
     if sys.platform == "win32" and "DmlExecutionProvider" not in ort.get_available_providers():
         raise RuntimeError("Missing DirectML runtime")
+    if "FLAC" not in studio_audio.comfy_audio.sf.available_formats():
+        raise RuntimeError("Missing audio tools codec")
     print("Studio stems ready", ort.get_available_providers())
 
 
@@ -167,10 +123,8 @@ def main():
         raise ValueError("The source audio is incomplete.")
     cache = Path(os.environ["STUDIO_STEM_CACHE"])
     cache.mkdir(parents=True, exist_ok=True)
-    model = MODES[args.mode][0]
-    name = model + ".safetensors"
-    report("Checking model")
-    path = fetch(cache, name, MODEL_URL + name, MODELS[model], "Demucs model")
+    key = {"htdemucs": "standard", "htdemucs_6s": "six", "htdemucs_ft": "fine"}[MODES[args.mode][0]]
+    path = model(cache, key)
     if args.device == "auto" and sys.platform == "linux" and (cache / "cuda-1.22.0.whl").is_file():
         args.device = "cuda"
     ort = runtime(cache, args.device)
@@ -187,7 +141,10 @@ if __name__ == "__main__":
         smoke_test()
     else:
         try:
-            main()
+            if sys.argv[1:] == ["--audio-tools"]:
+                studio_audio.run(lambda: runtime(None, "cpu"))
+            else:
+                main()
         except Exception as error:
             Path("failure").write_text(str(error)[:450] or "Unable to split this clip.", encoding="utf-8")
             raise

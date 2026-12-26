@@ -14,7 +14,11 @@
 
 IntSetting QualitySettings::DefaultSampleRate{
     L"/SamplingRate/DefaultProjectSampleRate",
+#ifdef STUDIO_DEFAULT_PROJECT_RATE
+    STUDIO_DEFAULT_PROJECT_RATE
+#else
     AudioIOBase::GetOptimalSupportedSampleRate
+#endif
 };
 
 EnumSetting< sampleFormat > QualitySettings::SampleFormatSetting{

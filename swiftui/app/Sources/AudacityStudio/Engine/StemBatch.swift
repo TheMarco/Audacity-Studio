@@ -2,6 +2,23 @@ import Foundation
 import Demucs
 import StemKit
 
+extension StemMode {
+    /// A direct SwiftPM build can still use Demucs without the bundled tools.
+    var catalogModel: LocalAudioModel? {
+        guard let model, FileManager.default.isExecutableFile(atPath: AudioWorker.executable.path) else { return nil }
+        switch model {
+        case .fourStem: return .named("standard")
+        case .sixStem: return .named("six")
+        case .fineTuned: return .named("fine")
+        }
+    }
+
+    var weightsReady: Bool {
+        if let catalogModel { return catalogModel.state == .installed }
+        return model.map(DemucsEngine.isDownloaded) ?? true
+    }
+}
+
 @Observable
 @MainActor
 final class StemBatch {
@@ -17,7 +34,14 @@ final class StemBatch {
         guard !mode.specialist || separator != nil else {
             throw StemFailure("Choose your local audio-separator executable first.")
         }
-        if let model = mode.model, !DemucsEngine.isDownloaded(model) {
+        if let item = mode.catalogModel {
+            // Verify existing weights once per batch. A damaged file should
+            // surface a repair option before the separator starts.
+            try await item.perform(item.state == .installed ? .verify : .install) { [weak self] stage, fraction in
+                self?.stage = stage
+                self?.fraction = fraction > 0 ? fraction : nil
+            }
+        } else if let model = mode.model, !DemucsEngine.isDownloaded(model) {
             let token = UUID()
             downloadID = token
             defer { downloadID = nil }

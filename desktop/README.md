@@ -61,6 +61,14 @@ Right-click a clip in Multitrack or Waveform and choose **Split Stems…**. You 
 
 Choose **Export → WAV → All tracks as stems** for a ZIP of numbered, aligned stereo files. Every track starts at zero and runs to the session end. Each file includes track gain, pan, fades and effects. Mute, solo and the shared master rack are ignored. Use 32-bit float to preserve peaks above full scale. The WAV and ZIP formats used here have a 4 GB limit.
 
+### AI Audio Tools in source builds
+
+In a build with the packaged workers, select a clip or a passage in Waveform view and choose **Edit → AI Audio Tools…**. Preview speech cleanup without a noise print, voice isolation, speech detail or peak reconstruction. Compare **Original** and **Result** before applying. Resolve any Source FX on the affected track first.
+
+Choose **Edit → Neural Quantize…** to move attacks toward a beat grid or another performance. Use **Detection & linked tracks** to apply the same moves to aligned microphones. The reference stays intact. **Ctrl+Z** restores the group in one step.
+
+Use **Edit → Model Manager…** for local downloads, verification, repair and removal. These tools share the packaged stem worker. See the [processing guide](../docs/local-audio-tools.md) for supported models, optional ComfyUI workflows and limits. Desktop Preview 0.4.3 predates this addition.
+
 ### Restore audio
 
 **Desktop Preview 0.4.3** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
@@ -140,6 +148,7 @@ For development, set STUDIO_DEV_ENGINE to the absolute path of the staged studio
 ```sh
 python -m pip install -r stems/requirements.txt
 python test/stem_worker.py
+python test/audio_tools.py
 python scripts/build_stems.py
 ```
 

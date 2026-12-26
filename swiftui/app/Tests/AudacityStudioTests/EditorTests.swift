@@ -658,6 +658,7 @@ final class EditorTests: XCTestCase {
         }
         #endif
         try checkRestoration(store, in: dir)
+        try await checkLocalTools(store, directory: dir)
     }
 
     @MainActor

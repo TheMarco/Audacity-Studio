@@ -24,6 +24,19 @@ struct RestorationPanel: View {
             if let range {
                 ScrollView {
                     VStack(spacing: 0) {
+                        Button { store.openAudioTools(.speech) } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "sparkles").foregroundStyle(StudioTheme.timecodeGreen)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("AI Audio Tools").font(StudioTheme.titleFont)
+                                    Text("Clean speech without a noise print")
+                                        .font(StudioTheme.captionFont).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }.padding(12).contentShape(Rectangle())
+                        }.buttonStyle(.plain).disabled(!range.canProcess || store.telemetry.hasRecordingTake)
+                        Divider()
                         group(.clipping, "Clipping", "Rebuild flattened peaks", "waveform.badge.magnifyingglass") {
                             clipping(range)
                         }

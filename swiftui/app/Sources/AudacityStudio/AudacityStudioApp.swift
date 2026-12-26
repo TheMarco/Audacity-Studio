@@ -577,6 +577,10 @@ struct AudacityStudioApp: App {
                 }
 
                 Button("Show Audio Restoration") { store.revealSidebar(.restore) }
+                Button("AI Audio Tools…") { store.openAudioTools(.speech) }
+                    .disabled(store.selectedTrack?.isWave != true || store.telemetry.hasRecordingTake)
+                Button("Neural Quantize…") { store.openAudioTools(.timing) }
+                    .disabled(store.selectedTrack?.isWave != true || store.telemetry.hasRecordingTake)
                 Button("Capture Noise Print (Selection)") { store.captureNoisePrint() }
                     .keyboardShortcut("p", modifiers: [.command, .shift])
                 Button("Noise Reduction…") { store.openEffectEditor("builtin:Noise Reduction") }
@@ -651,6 +655,11 @@ struct AudacityStudioApp: App {
             // AI & MCP MENU (Inbound Audio Gen MCP Studio + Outbound Agent Hub)
             // ================================================================
             CommandMenu("AI & MCP") {
+                Button("AI Audio Tools…") { store.openAudioTools(.speech) }
+                    .disabled(store.selectedTrack?.isWave != true || store.telemetry.hasRecordingTake)
+                Button("Model Manager…") { store.activeSheet = .audioModels }
+                    .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake)
+                Divider()
                 Button("AI & MCP Studio (Audio Generation)…") { store.showMCPStudioSheet = true }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
                 Button("Agent Hub (Local MCP Server & Provenance)…") { store.showAgentHubSheet = true }
@@ -867,6 +876,10 @@ struct StudioRootWorkspaceView: View {
                 }
             case .splitStems(let source):
                 SplitStemsSheet(store: store, source: source)
+            case .audioTools(let target):
+                AudioToolsSheet(store: store, target: target)
+            case .audioModels:
+                AudioModelManager { store.activeSheet = nil }
             case .nyquistPrompt:
                 NyquistPromptSheetView(store: store)
             case .plotSpectrum:

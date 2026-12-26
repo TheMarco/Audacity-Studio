@@ -484,6 +484,111 @@ static int checkEffectSplits() {
     return 0;
 }
 
+static int checkLinkedEdits(const fs::path& dir) {
+    const auto raw = dir / "Timing.f32";
+    std::vector<float> input(48000, .25f);
+    std::ofstream(raw, std::ios::binary).write(reinterpret_cast<const char*>(input.data()), input.size() * 4);
+    CHECK(au_project_new(48000));
+    for (int i = 0; i < 2; ++i)
+        CHECK(au_import_raw(raw.c_str(), 1, 48000, 32, true, false, 0));
+    AUClipEdit edits[2]{};
+    float change[] = {-.3f, .4f, -.5f};
+    for (int i = 0; i < 2; ++i) {
+        auto state = snapshot();
+        const auto& track = state["tracks"][i];
+        auto& edit = edits[i];
+        edit.track_id = track["id"].GetInt64();
+        edit.clip_id = track["clips"][0]["id"].GetInt64();
+        CHECK(au_clip_trim_left(edit.track_id, edit.clip_id, .1));
+        CHECK(au_clip_set_gain_db(edit.track_id, edit.clip_id, -6));
+        edit.version = snapshot()["tracks"][i]["clips"][0]["version"].GetInt64();
+        edit.offset = 14;
+        edit.frames = 3;
+        edit.left = change;
+    }
+    const auto matches = [&](bool processed) {
+        auto state = snapshot();
+        for (int i = 0; i < 2; ++i) {
+            const auto& track = state["tracks"][i];
+            const auto& clip = track["clips"][0];
+            if (std::abs(clip["start"].GetDouble() - .1) > 1e-6) return false;
+            auto id = track["id"].GetInt64(), cid = clip["id"].GetInt64();
+            float l[5]{}, r[5]{};
+            if (au_clip_edit_range(id, cid, 13, l, r, 5) != 5 || l[0] != .25f || l[4] != .25f) return false;
+            for (int j = 0; j < 3; ++j)
+                if (l[j+1] != (processed ? change[j] : .25f) || l[j+1] != r[j+1]) return false;
+            if (au_clip_stem_range(id, cid, 13, l, r, 1) != 1 || std::abs(l[0] - .1253f) > .001f) return false;
+        }
+        return true;
+    };
+    CHECK(matches(false));
+    const auto history = snapshot()["historyIndex"].GetInt();
+    ++edits[1].version;
+    CHECK(!au_apply_clip_edits(edits, 2, "Neural Quantize") && matches(false));
+    --edits[1].version;
+    edits[1].offset = 43200;
+    CHECK(!au_apply_clip_edits(edits, 2, "Neural Quantize") && matches(false));
+    edits[1].offset = 14;
+    CHECK(snapshot()["historyIndex"].GetInt() == history);
+    CHECK(au_apply_clip_edits(edits, 2, "Neural Quantize") && matches(true));
+    CHECK(snapshot()["historyIndex"].GetInt() == history + 1);
+    CHECK(au_history_undo() && matches(false));
+    CHECK(au_history_redo() && matches(true));
+    // Edited material is in playback time. Render only the targeted clip and
+    // restore its non-destructive pitch and stretch settings on one Undo.
+    auto state = snapshot();
+    auto& edit = edits[0];
+    edit.track_id = state["tracks"][0]["id"].GetInt64();
+    edit.clip_id = state["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_set_stretch_ratio(edit.track_id, edit.clip_id, 1.25));
+    CHECK(au_clip_set_pitch_cents(edit.track_id, edit.clip_id, 200));
+    auto before = snapshot();
+    const auto& clip = before["tracks"][0]["clips"][0];
+    edit.version = clip["version"].GetInt64();
+    edit.offset = 47000; // beyond the original trimmed length, inside the stretched clip
+    CHECK(au_apply_clip_edits(&edit, 1, "Speech Cleanup"));
+    auto after = snapshot();
+    const auto& rendered = after["tracks"][0]["clips"][0];
+    CHECK(rendered["stretchRatio"].GetDouble() == 1 && rendered["centShift"].GetInt() == 0);
+    CHECK(std::abs(clip["end"].GetDouble() - rendered["end"].GetDouble()) <= 1.0 / 48000);
+    float l[3]{}, r[3]{};
+    CHECK(au_clip_edit_range(edit.track_id, rendered["id"].GetInt64(), edit.offset, l, r, 3) == 3);
+    for (int i = 0; i < 3; ++i) CHECK(l[i] == change[i] && r[i] == change[i]);
+    CHECK(au_history_undo());
+    auto restored = snapshot();
+    const auto& original = restored["tracks"][0]["clips"][0];
+    CHECK(original["stretchRatio"].GetDouble() == 1.25 && original["centShift"].GetInt() == 200);
+    // One workflow can return both mono and stereo material. A partial
+    // selection starts inside the source and may never silence the whole track.
+    const char* names[] = { "Dialogue", "Room" };
+    int channels[] = { 1, 2 };
+    const float* planes[] = { change, nullptr, change, nullptr };
+    auto addParts = [&](int64_t version, int offset, bool mute) {
+        return au_clip_add_stems_in_range(restored["tracks"][0]["id"].GetInt64(), original["id"].GetInt64(),
+                                          version, offset, names, channels, planes, 2, 3, mute);
+    };
+    const auto version = original["version"].GetInt64();
+    CHECK(!addParts(version, 240, false)); // missing right plane on the second part
+    planes[3] = change;
+    CHECK(!addParts(version + 1, 240, false));
+    CHECK(!addParts(version, 240, true));
+    CHECK(!addParts(version, 90000, false));
+    CHECK(snapshot()["historyIndex"] == restored["historyIndex"] && snapshot()["tracks"].Size() == 2);
+    CHECK(addParts(version, 240, false));
+    auto separated = snapshot();
+    const auto& tracks = separated["tracks"];
+    CHECK(tracks.Size() == 4 && !tracks[0]["mute"].GetBool());
+    for (int i = 0; i < 2; ++i) {
+        const auto& part = tracks[2+i];
+        CHECK(part["channels"] == channels[i] && part["mute"].GetBool());
+        CHECK(std::string(part["name"].GetString()) == names[i]);
+        CHECK(std::abs(part["clips"][0]["start"].GetDouble() - original["start"].GetDouble() - .005) < 1e-6);
+    }
+    CHECK(au_history_undo() && snapshot()["tracks"].Size() == 2);
+    CHECK(au_history_redo() && snapshot()["tracks"].Size() == 4);
+    return 0;
+}
+
 static int checkSamples(const fs::path& dir) {
     constexpr double rate = 48000;
     const auto raw = dir / "Known.f32";
@@ -1140,6 +1245,7 @@ int main(int argc, char** argv) {
     CHECK(au_history_undo());
     CHECK(au_track_rename(track, "Unsaved branch"));
     CHECK(au_project_new(48000));
+    CHECK(snapshot()["sampleRate"].GetDouble() == 48000);
     CHECK(au_project_open(original.c_str()));
     CHECK(checkAudio(0.5));
     CHECK(snapshot()["sampleRate"].GetDouble() == 44100);
@@ -1294,6 +1400,7 @@ int main(int argc, char** argv) {
     CHECK(checkMixdown(dir) == 0);
     CHECK(checkClipEdges(dir) == 0);
     CHECK(checkEffectSplits() == 0);
+    CHECK(checkLinkedEdits(dir) == 0);
     CHECK(checkSamples(dir) == 0);
     CHECK(checkClipping(dir) == 0);
     CHECK(checkEffectSettings() == 0);

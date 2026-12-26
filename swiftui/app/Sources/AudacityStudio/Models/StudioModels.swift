@@ -863,6 +863,8 @@ struct ActiveEffectSheet: Identifiable, Equatable {
 enum ActiveStudioSheet: Identifiable {
     case effect(ActiveEffectSheet)
     case splitStems(StemSource)
+    case audioTools(AudioToolTarget)
+    case audioModels
     case nyquistPrompt
     case plotSpectrum
     case contrast
@@ -880,6 +882,8 @@ enum ActiveStudioSheet: Identifiable {
         switch self {
         case .effect(let s): return "effect_\(s.id.uuidString)"
         case .splitStems(let source): return "stems_\(source.id.uuidString)"
+        case .audioTools(let target): return "audioTools_\(target.id.uuidString)"
+        case .audioModels: return "audioModels"
         case .nyquistPrompt: return "nyquistPrompt"
         case .plotSpectrum:  return "plotSpectrum"
         case .contrast:      return "contrast"

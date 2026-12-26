@@ -684,8 +684,8 @@ bool au_clip_delete(int64_t track_id, int64_t clip_id, bool ripple) {
     } AU_CATCH_ALL_RET(false)
 }
 
-static int readStemAudio(int64_t track_id, int64_t clip_id, int first, float* left, float* right,
-                         int frames, bool whole) {
+static int readClipAudio(int64_t track_id, int64_t clip_id, int first, float* left, float* right,
+                         int frames, bool whole, bool automation) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
@@ -704,11 +704,16 @@ static int readStemAudio(int64_t track_id, int64_t clip_id, int first, float* le
         auto seq = StretchingSequence::Create(*track, {clip});
         if (!seq) return 0;
         constexpr int block = 16384;
-        std::vector<double> gains(block);
+        std::vector<double> gains(automation ? block : 0);
         for (int offset = 0; offset < frames;) {
             const int n = std::min(block, frames - offset);
             float* output[] = {left + offset, right + offset};
             if (!seq->GetFloats(output, start + offset, n, false)) return 0;
+            if (!automation) {
+                if (track->NChannels() == 1) std::copy_n(output[0], n, output[1]);
+                offset += n;
+                continue;
+            }
             clip->GetEnvelope().GetValues(gains.data(), n, (start + offset).as_double() / track->GetRate(),
                                           1.0 / track->GetRate());
             for (int i = 0; i < n; ++i) {
@@ -723,36 +728,101 @@ static int readStemAudio(int64_t track_id, int64_t clip_id, int first, float* le
 }
 
 int au_clip_stem_audio(int64_t track_id, int64_t clip_id, float* left, float* right, int frames) {
-    return readStemAudio(track_id, clip_id, 0, left, right, frames, true);
+    return readClipAudio(track_id, clip_id, 0, left, right, frames, true, true);
 }
 
 int au_clip_stem_range(int64_t track_id, int64_t clip_id, int first, float* left, float* right, int frames) {
-    return readStemAudio(track_id, clip_id, first, left, right, frames, false);
+    return readClipAudio(track_id, clip_id, first, left, right, frames, false, true);
 }
 
-bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
-                       const float* const* planes, int count, int frames, bool mute_source) {
+int au_clip_edit_range(int64_t track_id, int64_t clip_id, int first, float* left, float* right, int frames) {
+    return readClipAudio(track_id, clip_id, first, left, right, frames, false, false);
+}
+
+bool au_apply_clip_edits(const AUClipEdit* edits, int count, const char* title) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || st.recordingTake || !edits || count < 1 || count > 16 || !title || !*title)
+            return false;
+        for (int i = 0; i < count; ++i) {
+            const auto& edit = edits[i];
+            auto* track = st.findWaveTrack(edit.track_id);
+            auto clip = track ? st.findClip(track, edit.clip_id) : nullptr;
+            if (!clip || clip->GetVersion() != edit.version || clip->NChannels() > 2
+                || edit.frames <= 0 || edit.offset < 0
+                || clip->GetPlayEndSample() - clip->GetPlayStartSample() - edit.offset < edit.frames)
+                return false;
+            for (int j = 0; j < i; ++j)
+                if (edits[j].track_id == edit.track_id) return false;
+            for (size_t ch = 0; ch < clip->NChannels(); ++ch) {
+                const auto* data = ch == 0 ? edit.left : edit.right;
+                if (!data || !std::all_of(data, data + edit.frames, [](float x){ return std::isfinite(x); }))
+                    return false;
+            }
+        }
+        stopStreamAndReset(st);
+        auto& history = ProjectHistory::Get(*st.project);
+        history.ModifyState(false);
+        try {
+            for (int i = 0; i < count; ++i) {
+                const auto& edit = edits[i];
+                auto* track = st.findWaveTrack(edit.track_id);
+                auto clip = st.findClip(track, edit.clip_id);
+                if (clip->HasPitchOrSpeed()) {
+                    const double start = clip->GetPlayStartTime(), end = clip->GetPlayEndTime();
+                    track->ApplyPitchAndSpeed({{start, end}}, [](double) {});
+                    clip = track->GetIntervalAtTime((start + end) * .5);
+                    if (!clip || clip->HasPitchOrSpeed()
+                        || clip->GetPlayEndSample() - clip->GetPlayStartSample() - edit.offset < edit.frames) {
+                        history.RollbackState();
+                        st.syncSelectionFromViewInfo();
+                        return false;
+                    }
+                }
+                // SetSamples preserves trims, cut lines, envelopes and mixer settings.
+                for (size_t ch = 0; ch < clip->NChannels(); ++ch)
+                    clip->SetSamples(ch, reinterpret_cast<constSamplePtr>(ch == 0 ? edit.left : edit.right),
+                                     floatSample, edit.offset, edit.frames, floatSample);
+            }
+            st.pushUndo(title, title);
+        } catch (...) {
+            history.RollbackState();
+            st.syncSelectionFromViewInfo();
+            throw;
+        }
+        return true;
+    } AU_CATCH_ALL_RET(false)
+}
+
+static bool addClipParts(int64_t track_id, int64_t clip_id, int64_t version, int offset,
+                         const char* const* names, const int* channels,
+                         const float* const* planes, int count, int frames, bool mute_source) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || st.recordingTake) return false;
         auto* source = st.findWaveTrack(track_id);
         auto clip = source ? st.findClip(source, clip_id) : nullptr;
-        // Six individual drum parts can be accompanied by a non-drum residual.
-        if (!clip || !names || !planes || frames < 1 || count < 2 || count > 7 ||
-            clip->GetPlayEndSample() - clip->GetPlayStartSample() != frames) return false;
+        if (!clip || !names || !planes || frames < 1 || offset < 0 || count < 2 || count > 12)
+            return false;
+        const auto length = clip->GetPlayEndSample() - clip->GetPlayStartSample();
+        if (length - offset < frames || (channels && clip->GetVersion() != version)
+            || ((!channels || mute_source) && (offset || length != frames))) return false;
 
         auto& factory = WaveTrackFactory::Get(*st.project);
         std::vector<std::shared_ptr<WaveTrack>> parts;
         for (int i = 0; i < count; ++i) {
-            if (!names[i] || !*names[i]) return false;
-            auto part = factory.Create(2, floatSample, source->GetRate());
-            for (int ch = 0; ch < 2; ++ch) {
+            const int width = channels ? channels[i] : 2;
+            if (!names[i] || !*names[i] || (width != 1 && width != 2)) return false;
+            auto part = factory.Create(width, floatSample, source->GetRate());
+            for (int ch = 0; ch < width; ++ch) {
                 auto* data = planes[2*i + ch];
                 if (!data || !std::all_of(data, data + frames, [](float x){ return std::isfinite(x); })) return false;
                 part->Append(ch, reinterpret_cast<constSamplePtr>(data), floatSample, frames);
             }
             part->Flush();
-            part->MoveTo(clip->GetPlayStartTime());
+            part->MoveTo(clip->GetPlayStartTime() + double(offset) / source->GetRate());
             part->SetName(utf8ToWx(names[i]));
             part->GetClip(0)->SetName(part->GetName());
             part->SetMute(!mute_source);
@@ -778,6 +848,18 @@ bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* nam
         }
         return true;
     } AU_CATCH_ALL_RET(false)
+}
+
+bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
+                       const float* const* planes, int count, int frames, bool mute_source) {
+    // Existing separators always process the entire clip and return stereo.
+    return count <= 7 && addClipParts(track_id, clip_id, 0, 0, names, nullptr, planes, count, frames, mute_source);
+}
+
+bool au_clip_add_stems_in_range(int64_t track_id, int64_t clip_id, int64_t version, int offset,
+                                const char* const* names, const int* channels,
+                                const float* const* planes, int count, int frames, bool mute_source) {
+    return channels && addClipParts(track_id, clip_id, version, offset, names, channels, planes, count, frames, mute_source);
 }
 
 int64_t au_clip_duplicate(int64_t track_id, int64_t clip_id, double dest_time) {

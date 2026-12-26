@@ -26,7 +26,7 @@ If **Recording stopped · Take not saved** appears, Studio has stopped capturing
 ## Requirements (macOS Apple Silicon)
 
 - macOS 14.0+ (arm64) & Xcode Command Line Tools (Swift 6.2 or newer, `clang++`)
-- Python 3 for packaging the app’s native libraries. The build includes Qt in the app bundle.
+- Python 3 for packaging native libraries, plus `uv` or Python 3.12 for freezing AI Audio Tools. The finished app includes the helper and Qt. Users do not need a Python environment for the built-in tools.
 - `cmake`, `ninja`, and Homebrew `qtbase` (for `Qt6::Core`/`Network`/`Gui` used by `au3-strings`, `au3-network-manager`, `au3-musehub`; QtQuick/QML is **not** required):
   ```bash
   brew install cmake ninja qtbase
@@ -92,6 +92,14 @@ Studio uses the original engine if the installed weights differ from the support
 The optional local [Audio Separator CLI](https://github.com/nomadkaraoke/python-audio-separator#installation) and FFmpeg enable three more choices. **BS-RoFormer** isolates vocals. **Lead & backing vocals** uses Mel-Band RoFormer on the Demucs vocal track and keeps the instrumental. **Individual drums** runs DrumSep on the Demucs drum track, returning kick, snare, toms, hi-hat, ride, crash and the remaining mix.
 
 With uv installed, use `uv tool install --python 3.12 'audio-separator[cpu]==0.49.2'`. Studio looks in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Use **Choose Tool…** to point to another local `audio-separator` executable. The CLI may download models on first use. Review the chosen model’s terms before use.
+
+### Local audio tools in source builds
+
+Build with `scripts/build_app.sh` to include the background audio helper. SwiftPM by itself builds the editor without that helper. The script creates a Python 3.12 environment under the engine build directory. To use an existing environment with [the required packages](../desktop/stems/requirements.txt), set `STUDIO_AUDIO_PYTHON` to its Python executable.
+
+Select a range inside one clip and choose **Effects → AI Audio Tools…**. Use **Speech Cleanup** without a noise print, **Voice Isolation** for the main speaker, **Speech Detail** for a narrowband source or **Rebuild Peaks** for short flat tops. **Effects → Neural Quantize…** aligns recorded attacks to a rhythmic grid or a reference track. Expand **Detection & linked tracks** to move other microphones with the same timing. One Undo restores every affected clip, including any pitch or speed settings rendered by the edit.
+
+Open **AI & MCP → Model Manager…** to download, verify, repair or remove models. Built-in tools work offline with the required files in place. [Workflow setup, model sources, limits and test commands](../docs/local-audio-tools.md) include the optional ComfyUI path.
 
 ### Restore audio
 
@@ -172,7 +180,7 @@ engine_dir="${STUDIO_ENGINE_BUILD_DIR:-swiftui/build-engine}"
 cmake --build "$engine_dir" --target audacity_core_test audacity_engine_smoke_test audacity_project_test audacity_meter_test audacity_recording_test
 ctest --test-dir "$engine_dir" -R '^studio\.' --output-on-failure
 swift build --package-path swiftui/app --product StudioStemWorker
-swift test --package-path swiftui/app --filter 'EditorTests|StemWorkerTests'
+swift test --package-path swiftui/app --filter 'EditorTests|StemWorkerTests|LocalAudioTests'
 ```
 
 The stem tests use local fixtures by default. To exercise live inference, set `STUDIO_TEST_STEM_MODELS` to a directory containing the cached four- and six-stem Demucs weights. Set `STUDIO_TEST_AUDIO_SEPARATOR` to the absolute path of an installed `audio-separator` executable to exercise the specialist models. The CLI may download about 2 GB of weights. Set `AUDIO_SEPARATOR_MODEL_DIR` to reuse a dedicated model cache.

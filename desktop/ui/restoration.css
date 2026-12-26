@@ -66,6 +66,7 @@
 #clip-tools{position:fixed;z-index:8;width:165px;padding:5px;background:#292b31;border:1px solid #51545c;border-radius:9px;box-shadow:0 8px 24px #0007}
 #clip-tools button{width:100%;justify-content:flex-start;display:flex;padding:6px 12px}
 #clip-tools button:hover{background:#2266af}
+#clip-tools button[hidden]{display:none}
 @media(max-height:660px){
   .restore-heading{padding-block:9px}
   .restore-range{padding-block:6px 9px}

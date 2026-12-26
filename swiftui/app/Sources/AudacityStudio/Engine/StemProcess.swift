@@ -8,6 +8,7 @@ struct StemLimits {
     var bytes = min(ProcessInfo.processInfo.physicalMemory / 2, 8 << 30)
     var stall: TimeInterval = 120
     var timeout: TimeInterval = 7200
+    var audioTool = false
     private(set) var lastChange: TimeInterval = 0
     private var lastSignal: UInt64?
     private var pressureSince: TimeInterval?
@@ -24,10 +25,11 @@ struct StemLimits {
             pressureSince = nil
         }
         if footprint > bytes || pressure.contains(.critical) || elapsed - (pressureSince ?? elapsed) >= 2 {
-            throw StemFailure("Separation stopped to free memory. Close other apps or try a shorter clip.")
+            throw StemFailure("Processing stopped to free memory. Close other apps or try a shorter clip.")
         }
         if elapsed - lastChange >= stall || elapsed >= timeout {
-            throw StemFailure("The separator stopped responding. Try a shorter clip or a different model.")
+            throw StemFailure(audioTool ? "Processing stopped responding. Try a shorter selection." :
+                                "The separator stopped responding. Try a shorter clip or a different model.")
         }
     }
 }
@@ -76,21 +78,44 @@ enum StemProcess {
     static func run(_ executable: URL, arguments: [String], job: StemJob, externalModel: URL? = nil,
                     limits: StemLimits = StemLimits(),
                     progress: @escaping @MainActor @Sendable (Double) -> Void) async throws {
+        try await launch(executable, arguments: arguments, directory: job.directory,
+                         externalModel: externalModel, limits: limits) { _, fraction in
+            progress(fraction)
+        }
+    }
+
+    private struct Status: Decodable {
+        var stage: String
+        var fraction: Double
+    }
+
+    static func launch(_ executable: URL, arguments: [String], directory: URL, externalModel: URL? = nil,
+                       audioCache: URL? = nil, limits: StemLimits = StemLimits(),
+                       progress: @escaping @MainActor @Sendable (String, Double) -> Void) async throws {
         try Task.checkCancellation()
         let external = externalModel != nil
         let child = Process()
         child.executableURL = executable
         child.arguments = arguments
-        child.currentDirectoryURL = job.directory
+        child.currentDirectoryURL = directory
         child.qualityOfService = .utility
         child.standardInput = FileHandle.nullDevice
-        let log = job.directory.appendingPathComponent("separator.log")
+        let log = directory.appendingPathComponent(audioCache == nil ? "separator.log" : "worker.log")
         try Data().write(to: log)
         let handle = try FileHandle(forWritingTo: log)
         defer { try? handle.close() }
         child.standardOutput = handle
         child.standardError = handle
-        if external {
+        let audioPartial = audioCache?.appendingPathComponent(".studio-\(UUID().uuidString).partial")
+        defer {
+            if let audioPartial { try? FileManager.default.removeItem(at: audioPartial) }
+        }
+        if let audioCache {
+            var env = ProcessInfo.processInfo.environment
+            env["STUDIO_STEM_CACHE"] = audioCache.path
+            env["STUDIO_MODEL_PARTIAL"] = audioPartial?.lastPathComponent
+            child.environment = env
+        } else if external {
             var env = ProcessInfo.processInfo.environment
             let bin = executable.deletingLastPathComponent().path
             env["PATH"] = bin + ":/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
@@ -100,6 +125,7 @@ enum StemProcess {
         }
         let pressure = StemPressure()
         var guardrails = limits
+        guardrails.audioTool = audioCache != nil
         let start = ProcessInfo.processInfo.systemUptime
         try child.run()
         let pid = child.processIdentifier
@@ -117,15 +143,25 @@ enum StemProcess {
         }
         defer { NotificationCenter.default.removeObserver(observer) }
         var fraction = -1.0
+        var lastStatus: Data?
+        var sequence: UInt64 = 0
+        let progressFile = directory.appendingPathComponent(audioCache == nil ? "progress" : "progress.json")
         do {
             while child.isRunning {
                 try Task.checkCancellation()
-                if !external, let str = try? String(contentsOf: job.progress, encoding: .utf8),
+                if audioCache != nil {
+                    if let bytes = try? Data(contentsOf: progressFile), bytes != lastStatus,
+                       let status = try? JSONDecoder().decode(Status.self, from: bytes) {
+                        lastStatus = bytes
+                        sequence &+= 1
+                        await progress(status.stage, min(1, max(0, status.fraction)))
+                    }
+                } else if !external, let str = try? String(contentsOf: progressFile, encoding: .utf8),
                    let next = Double(str), next.isFinite, next > fraction {
                     fraction = min(next, 1)
-                    await progress(fraction)
+                    await progress("", fraction)
                 }
-                let signal = external ? (try handle.offset()) : fraction.bitPattern
+                let signal = external ? (try handle.offset()) : (audioCache == nil ? fraction.bitPattern : sequence)
                 try guardrails.observe(elapsed: ProcessInfo.processInfo.systemUptime - start,
                                         signal: signal, footprint: footprint(pid), pressure: pressure.current)
                 try await Task.sleep(for: .milliseconds(200))
@@ -138,13 +174,14 @@ enum StemProcess {
         }
         try Task.checkCancellation()
         guard child.terminationStatus == 0 else {
-            if !external, let reason = try? String(contentsOf: job.failure, encoding: .utf8), !reason.isEmpty {
+            if !external, let reason = try? String(contentsOf: directory.appendingPathComponent("failure"), encoding: .utf8), !reason.isEmpty {
                 throw StemFailure(reason)
             }
             if external {
                 throw StemFailure("Audio Separator couldn’t finish. Check its model download, FFmpeg and available memory.")
             }
-            throw StemFailure("The stem helper quit unexpectedly. Try a shorter clip or a different model.")
+            throw StemFailure(audioCache == nil ? "The stem helper quit unexpectedly. Try a shorter clip or a different model." :
+                                "The audio tool stopped. Try a shorter selection or another model.")
         }
     }
 }

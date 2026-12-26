@@ -1,6 +1,8 @@
 import {makeTrack} from './session.js';
 import {clipAudio} from './engine.js';
 import {time} from './graphics.js';
+import {runLocal} from './local-worker.js';
+import {manageModels,installed} from './audio-models.js';
 
 const four=['Vocals','Drums','Bass','Other'];
 const pair=['Vocals','Instrumental'];
@@ -8,9 +10,6 @@ const names={
   vocals:pair, fineVocals:pair, drums:['Drums','Without drums'],
   four, fineFour:four, six:['Vocals','Drums','Bass','Guitar','Piano','Other']
 };
-const block=65536;
-const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-
 // Don't mutate session state until every channel of every stem has arrived.
 // The input is the clicked clip, including its trims, before the mixer.
 export async function separateClip(track,clip,{mode,device,mute},signal,progress,invoke){
@@ -18,60 +17,17 @@ export async function separateClip(track,clip,{mode,device,mute},signal,progress
   const frames=clip.frames;
   if(!names[mode]||!frames||left.length!==frames||right.length!==frames)
     throw Error('Choose a complete audio clip.');
-  const check=()=>{if(signal.aborted)throw new DOMException('Split cancelled','AbortError')};
-  check();
-  const id=await invoke('stem_begin',{mode,device,frames});
-  let backend='';
-  try{
-    for(let offset=0;offset<frames;offset+=block){
-      check();
-      const size=Math.min(block,frames-offset);
-      const packet=new Uint8Array(4+size*8);
-      new DataView(packet.buffer).setUint32(0,id,true);
-      const stereo=new Float32Array(packet.buffer,4);
-      for(let i=0;i<size;i++){
-        stereo[2*i]=left[offset+i];stereo[2*i+1]=right[offset+i];
-      }
-      await invoke('stem_write',packet);
-      progress('Preparing clip',(offset+size)/frames);
-    }
-    check();
-    await invoke('stem_start',{id});
-    for(;;){
-      check();
-      const {done,progress:p}=await invoke('stem_poll',{id});
-      backend=p.backend||backend;
-      progress([p.stage,backend].filter(Boolean).join(' · '),p.fraction);
-      if(done)break;
-      await sleep(160);
-    }
-    const stems=[];
-    for(const [part,name] of names[mode].entries()){
-      check();
-      const channels=[new Float32Array(frames),new Float32Array(frames)];
-      for(let offset=0;offset<frames;offset+=block){
-        check();
-        const size=Math.min(block,frames-offset);
-        const data=await invoke('stem_read',{id,part,offset,frames:size});
-        if(data.byteLength!==size*8)throw Error('Incomplete audio for '+name);
-        const stereo=new Float32Array(data);
-        for(let i=0;i<size;i++){
-          const l=stereo[2*i],r=stereo[2*i+1];
-          if(!Number.isFinite(l)||!Number.isFinite(r))throw Error('Invalid audio for '+name);
-          channels[0][offset+i]=l;channels[1][offset+i]=r;
-        }
-        progress('Adding '+name,(part+(offset+size)/frames)/names[mode].length);
-      }
-      const stem=makeTrack(name,channels,clip.at);
-      if(clip.curve)stem.clips[0].curve=clip.curve;
-      Object.assign(stem,{gain:track.gain,pan:track.pan,mute:!mute,solo:mute&&track.solo});
-      stems.push(stem);
-    }
-    check();
-    return {source:mute?{...track,mute:true,solo:false}:track,stems,backend};
-  }finally{
-    await invoke('stem_end',{id});
-  }
+  const {parts,backend}=await runLocal({
+    stems:true,settings:{mode,device,frames},inputs:[[left,right]],signal,progress,invoke,
+    outputs:names[mode].map(name=>({name,channels:2}))
+  });
+  const stems=parts.map((channels,i)=>{
+    const stem=makeTrack(names[mode][i],channels,clip.at);
+    if(clip.curve)stem.clips[0].curve=clip.curve;
+    Object.assign(stem,{gain:track.gain,pan:track.pan,mute:!mute,solo:mute&&track.solo});
+    return stem;
+  });
+  return {source:mute?{...track,mute:true,solo:false}:track,stems,backend};
 }
 
 export async function splitStems(track,clip){
@@ -124,12 +80,22 @@ export async function splitStems(track,clip){
   }
   function running(active){
     field('controls').disabled=active;
+    field('models').hidden=!options.tools||active;
     field('activity').hidden=!active;
     start.hidden=active;
     cancel.disabled=false;
     cancel.textContent=active?'Cancel Split':'Cancel';
   }
   dialog.onchange=update;
+  field('models').onclick=async()=>{
+    if(controller)return;
+    try{
+      for(const item of await manageModels(invoke)){
+        if(['standard','six','fine'].includes(item.id))options[item.id]=installed(item);
+      }
+      error.hidden=true;update();
+    }catch(e){error.textContent=e.message||String(e);error.hidden=false}
+  };
   cancel.onclick=()=>{
     if(!controller){dialog.close();return}
     controller.abort();cancel.disabled=true;progress('Cancelling…',0);
@@ -157,7 +123,7 @@ export async function splitStems(track,clip){
   update();running(false);
   return new Promise(resolve=>{
     dialog.onclose=()=>{
-      cancel.onclick=start.onclick=dialog.onchange=dialog.oncancel=dialog.onclose=null;
+      field('models').onclick=cancel.onclick=start.onclick=dialog.onchange=dialog.oncancel=dialog.onclose=null;
       resolve(result);
     };
     dialog.showModal();

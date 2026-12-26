@@ -59,6 +59,22 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources/share"
 cp "${SWIFT_BIN_DIR}/AudacityStudio" "${APP_BUNDLE}/Contents/MacOS/AudacityStudio"
 mkdir -p "${APP_BUNDLE}/Contents/Helpers"
 cp "${SWIFT_BIN_DIR}/StudioStemWorker" "${APP_BUNDLE}/Contents/Helpers/StudioStemWorker"
+if [[ -z "${STUDIO_AUDIO_PYTHON:-}" ]]; then
+    ENV_DIR="${ENGINE_BUILD}/studio-audio-env"
+    if command -v uv >/dev/null; then
+        [ -x "${ENV_DIR}/bin/python" ] || uv venv --python 3.12 "${ENV_DIR}"
+        uv pip install --python "${ENV_DIR}/bin/python" -r "${AU4_ROOT}/desktop/stems/requirements.txt"
+    else
+        [ -x "${ENV_DIR}/bin/python" ] || python3.12 -m venv "${ENV_DIR}"
+        "${ENV_DIR}/bin/python" -m pip install -r "${AU4_ROOT}/desktop/stems/requirements.txt"
+    fi
+    STUDIO_AUDIO_PYTHON="${ENV_DIR}/bin/python"
+fi
+"${STUDIO_AUDIO_PYTHON}" "${ROOT_DIR}/scripts/build_audio_worker.py" \
+    "${APP_BUNDLE}/Contents/Helpers/StudioAudioWorker.app"
+cp "${AU4_ROOT}/desktop/stems/models.json" "${APP_BUNDLE}/Contents/Resources/StudioModels.json"
+cp "${AU4_ROOT}/website/assets/restore/comfyui-volume-test.json" \
+   "${AU4_ROOT}/website/assets/restore/comfyui-split-channels.json" "${APP_BUNDLE}/Contents/Resources/"
 cp "${AU4_ROOT}/desktop/src-tauri/update-key.pub" "${APP_BUNDLE}/Contents/Resources/"
 cp "${AU4_ROOT}/LICENSE.txt" "${APP_BUNDLE}/Contents/Resources/"
 cp "${APP_SRC}/.build/checkouts/demucs-swift/LICENSE" "${APP_BUNDLE}/Contents/Resources/Demucs-LICENSE.txt"

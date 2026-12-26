@@ -288,6 +288,16 @@ static void AddSources(int deviceIndex, int rate, std::vector<DeviceSourceMap>* 
     DeviceSourceMap map;
     const PaDeviceInfo* info = Pa_GetDeviceInfo(deviceIndex);
 
+#ifndef USE_PORTMIXER
+    // Only PortMixer needs a live stream to enumerate individual sources.
+    // Opening every input here can stall device discovery in Core Audio.
+    map.sourceIndex = isInput ? 0 : -1;
+    map.totalSources = 0;
+    FillHostDeviceInfo(&map, info, deviceIndex, isInput);
+    maps->push_back(map);
+    return;
+#endif
+
     // This tries to open the device with the samplerate worked out above, which
     // will be the highest available for play and record on the device, or
     // 44.1kHz if the info cannot be fetched.

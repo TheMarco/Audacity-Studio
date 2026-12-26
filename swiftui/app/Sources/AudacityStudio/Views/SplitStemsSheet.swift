@@ -44,6 +44,7 @@ struct SplitStemsSheet: View {
     @State private var task: Task<Void, Never>?
     @State private var failure: String?
     @State private var cached = false
+    @State private var showModels = false
     @State private var cancelling = false
     @State private var showSetup = false
     @State private var started = Date()
@@ -149,17 +150,20 @@ struct SplitStemsSheet: View {
         .interactiveDismissDisabled(task != nil)
         .onAppear {
             muteSource = source.muteByDefault
-            cached = mode.model.map(DemucsEngine.isDownloaded) ?? true
+            cached = mode.weightsReady
             extras = store.snapshot.tracks.filter(\.isWave).flatMap { track in
                 (track.clips ?? []).filter { track.id != source.trackID || $0.id != source.clip.id }
                     .map { StemSource(track: track, clip: $0, projectRate: store.snapshot.sampleRate) }
             }
         }
         .onChange(of: mode) { _, item in
-            cached = item.model.map(DemucsEngine.isDownloaded) ?? true
+            cached = item.weightsReady
             failure = nil
         }
         .onChange(of: engine) { failure = nil }
+        .sheet(isPresented: $showModels, onDismiss: { cached = mode.weightsReady; failure = nil }) {
+            AudioModelManager { showModels = false }
+        }
         .onDisappear { task?.cancel() }
     }
 
@@ -203,9 +207,15 @@ struct SplitStemsSheet: View {
     private var setup: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let model = mode.model {
-                Label(cached ? "Demucs is ready on this Mac." :
-                      "One-time Demucs download · about \(DemucsEngine.info(for: model).sizeMB) MB",
-                      systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+                let size = mode.catalogModel?.size ?? "\(DemucsEngine.info(for: model).sizeMB) MB"
+                HStack {
+                    Label(cached ? "Demucs is ready on this Mac." : "One-time Demucs download · \(size)",
+                          systemImage: cached ? "checkmark.circle" : "arrow.down.circle")
+                    Spacer()
+                    if mode.catalogModel != nil {
+                        Button("Model Manager") { showModels = true }.buttonStyle(.link)
+                    }
+                }
             }
             if mode.specialist {
                 HStack {
@@ -252,7 +262,7 @@ struct SplitStemsSheet: View {
             defer {
                 task = nil
                 cancelling = false
-                cached = mode.model.map(DemucsEngine.isDownloaded) ?? true
+                cached = mode.weightsReady
             }
             do {
                 try await batch.run(clips, store: store, sheetID: source.id, mode: mode, engine: engine,

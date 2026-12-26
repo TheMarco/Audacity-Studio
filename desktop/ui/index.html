@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="grid.css">
 <link rel="stylesheet" href="spectrum.css" data-spx>
 <link rel="stylesheet" href="restoration.css">
+<link rel="stylesheet" href="audio-tools.css">
 <link rel="stylesheet" href="effects.css">
 <link rel="stylesheet" href="providers.css">
 <script src="studio.js" type="module"></script>
@@ -46,6 +47,9 @@
     <button data-edit="crossfade">Crossfade overlap</button>
     <button data-edit="stretch" hidden class="engine">Stretch clip…</button>
     <button id="split-stems" hidden>Split Stems…</button>
+    <button id="audio-tools" hidden>AI Audio Tools…</button>
+    <button id="neural-quantize" hidden>Neural Quantize…</button>
+    <button id="model-manager" hidden>Model Manager…</button>
     <button data-edit="cut">Cut <kbd>Ctrl X</kbd></button>
     <button data-edit="copy">Copy <kbd>Ctrl C</kbd></button>
     <button data-edit="paste">Paste <kbd>Ctrl V</kbd></button>
@@ -73,6 +77,8 @@
 <div id="clip-tools" hidden role="group" aria-label="Clip tools">
   <button data-action="restore">Restore Audio…</button>
   <button data-action="split-stems" hidden>Split Stems…</button>
+  <button data-action="audio-tools" hidden>AI Audio Tools…</button>
+  <button data-action="neural-quantize" hidden>Neural Quantize…</button>
   <button data-action="spectrum">Spectrum…</button>
   <button data-action="process">Effects…</button>
 </div>
@@ -174,7 +180,8 @@
     <p id="stem-mix"></p>
   </fieldset>
   <div class="stem-local">
-    <strong id="stem-download"></strong><p>The entire clip is split on this computer. No uploads or credits.</p>
+    <div class="flex"><strong id="stem-download"></strong><span class="spacer"></span><button id="stem-models">Model Manager</button></div>
+    <p>The entire clip is split on this computer. No uploads or credits.</p>
   </div>
   <div id="stem-activity" hidden>
     <div class="flex"><span id="stem-status" role="status"></span><span class="spacer"></span><span id="stem-percent"></span></div>

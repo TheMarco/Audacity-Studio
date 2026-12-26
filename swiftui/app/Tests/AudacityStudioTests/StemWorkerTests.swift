@@ -54,6 +54,29 @@ final class StemWorkerTests: XCTestCase {
         return StemJob(mode: mode, frames: frames, rate: rate, directory: dir)
     }
 
+    func testCancelledModelDownloadRemovesOnlyItsOwnPartialFile() async throws {
+        let job = try fixture()
+        let cache = job.directory.appendingPathComponent("model cache")
+        let fm = FileManager.default
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        let other = cache.appendingPathComponent(".other.partial")
+        try Data([1]).write(to: other)
+        let run = Task {
+            try await StemProcess.launch(URL(fileURLWithPath: "/bin/sh"),
+                                         arguments: ["-c", #": > "$STUDIO_STEM_CACHE/$STUDIO_MODEL_PARTIAL"; exec /bin/sleep 15"#],
+                                         directory: job.directory, audioCache: cache) { _, _ in }
+        }
+        defer { run.cancel() }
+        for _ in 0..<100 {
+            if try fm.contentsOfDirectory(atPath: cache.path).count == 2 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: cache.path).count, 2)
+        run.cancel()
+        do { try await run.value; XCTFail("Cancelled download finished") } catch is CancellationError {}
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: cache.path), [other.lastPathComponent])
+    }
+
     func testCancellationAndStallKillUnresponsiveChild() async throws {
         let job = try fixture()
         let sleep = URL(fileURLWithPath: "/bin/sleep")

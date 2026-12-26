@@ -109,6 +109,10 @@ struct TopToolbarView: View {
                 Button("Macros & Batch Processing…") { store.showMacrosSheet = true }
                 Button("Audio Hardware & Preferences…") { store.showPreferencesSheet = true }
                 Divider()
+                Button("AI Audio Tools…") { store.openAudioTools(.speech) }
+                    .disabled(store.selectedTrack?.isWave != true || store.telemetry.hasRecordingTake)
+                Button("Model Manager…") { store.activeSheet = .audioModels }
+                    .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake)
                 Button("AI & MCP Studio…") { store.showMCPStudioSheet = true }
                 Button("Agent Hub…") { store.showAgentHubSheet = true }
                 if listening || running > 0 {

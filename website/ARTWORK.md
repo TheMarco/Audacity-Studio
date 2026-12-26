@@ -6,6 +6,10 @@ Manrope is distributed with its SIL Open Font License in assets/fonts/Manrope-LI
 
 The Windows and Linux preview screenshot shows the shared Desktop Preview 0.4.0 interface playing its built-in Midnight demo in a local Chromium session using system playback. The other workspace screenshots show the Mac app.
 
+## Local audio tools in the manual
+
+The eight `assets/screens/audio-*.webp` screenshots show development builds. The Mac captures use the SwiftUI sheets in an offscreen test window. The Windows and Linux captures use the shared desktop interface in Chromium with an emulated native bridge and the packaged processing worker. The examples use synthetic speech and test pulses. The two ComfyUI previews show the results of processing stereo test pulses with the bundled channel split example on a local ComfyUI server. Model storage and acceleration options depend on the computer.
+
 ## Restoration example
 
 The four-second keys phrase in `assets/restore` is an original synthesis, deliberately clipped at full scale and saved as 48 kHz mono 16-bit PCM. Studio’s Audacity engine rendered `repaired-keys.wav` using Nyquist Clip Fix with a 95% threshold and −9 dB gain. The player matches the RMS levels at playback only. The two plots use samples 3,200 through 3,752 of the first note, scaled independently to show the change in shape. The waveform in the manual’s layout diagrams shows the peak envelope of the clipped take. These diagrams illustrate Restore in Mac 4.0.7 and Desktop Preview 0.4.1.

@@ -1,0 +1,20 @@
+{
+  "1": {
+    "class_type": "LoadAudio",
+    "inputs": { "audio": "studio-input.wav" }
+  },
+  "2": {
+    "class_type": "SplitAudioChannels",
+    "inputs": { "audio": ["1", 0] }
+  },
+  "3": {
+    "class_type": "SaveAudio",
+    "_meta": { "title": "Left channel" },
+    "inputs": { "audio": ["2", 0], "filename_prefix": "Left" }
+  },
+  "4": {
+    "class_type": "SaveAudioAdvanced",
+    "_meta": { "title": "Right channel" },
+    "inputs": { "audio": ["2", 1], "filename_prefix": "Right", "format": "flac" }
+  }
+}

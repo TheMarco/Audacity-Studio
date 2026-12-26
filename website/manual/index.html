@@ -40,6 +40,8 @@
         <a href="#timeline">Timeline and clips</a>
         <a href="#waveform">Waveform and spectral editing</a>
         <a href="#restoration">Restore audio</a>
+        <a href="#local-audio">AI Audio Tools</a>
+        <a href="#neural-quantize">Neural Quantize</a>
         <a href="#split-stems">Split stems</a>
         <a href="#mixing">Mixing and effects</a>
         <a href="#workspaces">Workspaces and panels</a>
@@ -112,6 +114,7 @@
 
 <section id="recording">
 <h2>Recording</h2>
+<p>For a hardware synthesizer, connect the instrument’s line output to a line input on your audio interface. Use a pair of inputs for stereo. Studio records the sound through the interface. It cannot program vintage FM chips at their hardware addresses.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>Choose Transport → Audio Hardware and Preferences. Select your input, output, sample rate and buffer size. Try a smaller buffer if the monitor sounds delayed, or a larger one if you hear crackles.</p>
@@ -305,6 +308,107 @@
 </div>
 </section>
 
+<section id="local-audio" data-keywords="speech cleanup denoise noise removal no print voice isolation room dereverb rumble wind restoration artificial intelligence super resolution speech detail declip clipping peak model manager offline download ComfyUI workflow API">
+<h2>AI Audio Tools</h2>
+<p class="build-note"><strong>In development.</strong> This chapter describes the new source builds. Mac 4.0.9 and Desktop Preview 0.4.3 include the earlier <a href="#restoration">Restore tools</a>.</p>
+<p>To clean up an interview, start with a phrase containing both speech and a brief pause. You can hear what happens to the voice and to the background in one pass. Speech Cleanup works without recording a noise sample.</p>
+<div data-edition="mac">
+<h3 class="edition-name" id="local-mac" data-counterpart="local-desktop">Mac</h3>
+<p>Drag inside one clip and choose <strong>Effects → AI Audio Tools…</strong>. You can also open it from the Restore panel or right-click a waveform or clip. Clear a frequency selection first. For a repair confined to a frequency band, use <a href="#waveform">spectral editing</a>.</p>
+<figure><a href="../assets/screens/audio-mac-speech.webp"><img loading="lazy" src="../assets/screens/audio-mac-speech.webp" width="1524" height="1160" alt="Mac Speech Cleanup sheet with Fast and Studio filters, three sliders, a waveform and Preview."></a>
+<figcaption>Mac · The upper right shows which audio will change. This example covers a whole interview clip.</figcaption></figure>
+<p>Applying an edit renders any pitch and speed settings on the affected clip. Its volume envelope and mixer settings still apply. Press <kbd>⌘</kbd> <kbd>Z</kbd> to restore the previous clip and its settings.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name" id="local-desktop" data-counterpart="local-mac">Windows and Linux</h3>
+<p>Select a clip or drag over a passage in Waveform view, then choose <strong>Edit → AI Audio Tools…</strong>. You can also use the right-click menu or the Restore window. If Source FX is active, keep the current sound or restore the original in the track inspector first.</p>
+<figure><a href="../assets/screens/audio-desktop-speech.webp"><img loading="lazy" src="../assets/screens/audio-desktop-speech.webp" width="1584" height="1240" alt="Windows and Linux editor showing a processed interview waveform, the Original and Result switch and Replay."></a>
+<figcaption>Windows and Linux · This preview is ready. Switch between Original and Result while the excerpt plays. Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo an applied edit.</figcaption></figure>
+</div>
+<h3 id="speech-cleanup">Clean up speech</h3>
+<ol>
+<li>Choose <strong>Speech Cleanup → Fast</strong>. Start with moderate noise reduction. Try <strong>Studio</strong> for a difficult background. The larger filter takes longer.</li>
+<li>Choose <strong>Download &amp; Preview</strong> on first use, or <strong>Preview</strong> when the model is ready. Preview plays up to the first 12 seconds of your range. Listen to soft consonants and the ends of words. Switch between <strong>Original</strong> and <strong>Result</strong> at the same position. Click the waveform to seek.</li>
+<li>Raise <strong>Reduce room</strong> for lingering reflections or <strong>Wind &amp; rumble</strong> for low-frequency bursts. Move one control at a time. If the voice sounds thin or watery, ease back. With noise reduction at zero, the room and wind controls work without a model.</li>
+<li>Use <strong>Replay</strong> to hear the same result again. Changing a setting clears that preview. Check the time range, then apply to the selection or clip. A short preview never shortens the full edit. Cancel Processing leaves the project unchanged.</li>
+</ol>
+<p>For a steady fan or electrical hiss with a clean sample of background sound, also try <a href="#noise-print">Noise Reduction with a noise print</a>.</p>
+<h3 id="speech-more">Choose a different repair</h3>
+<ul>
+<li><strong>Voice Isolation</strong> tries to bring the main speaker forward over music and noise. Start with a short passage. It uses more memory and can run much slower than playback. Use a track at 32 kHz or higher.</li>
+<li><strong>Speech Detail</strong> estimates upper frequencies missing from telephone or low-bandwidth speech. It cannot recover the original missing sound. Use a track at 22.05 kHz or higher, ideally 44.1 or 48 kHz. Studio keeps the track rate unchanged.</li>
+<li><strong>Rebuild Peaks</strong> looks for short flat tops at or above the threshold. It learns from intact peaks in the recording and uses the surrounding slopes when examples are scarce. Only the flattened samples change. Studio can keep a rebuilt peak above 0 dBFS in floating point. If you see a peak warning, lower the track gain and check the mix meters before exporting. Compare with <a href="#clip-fix">Clip Fix</a>. Long, severely overloaded passages may need a different take.</li>
+</ul>
+<h3 id="model-manager">Manage downloads</h3>
+<div data-edition="mac">
+<h4 class="edition-name">Mac</h4>
+<p>Choose <strong>AI &amp; MCP → Model Manager…</strong> even with an empty project. The trash button removes a model after confirmation.</p>
+<figure><a href="../assets/screens/audio-mac-models.webp"><img loading="lazy" src="../assets/screens/audio-mac-models.webp" width="1428" height="1128" alt="Mac Model Manager showing local storage usage and Verify, trash and Download buttons."></a>
+<figcaption>Mac · Scroll down for the Demucs models used by Split Stems. The specialist Audio Separator models have their own setup.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h4 class="edition-name">Windows and Linux</h4>
+<p>Choose <strong>Edit → Model Manager…</strong>. Click <strong>Remove</strong> and confirm to free space.</p>
+<figure><a href="../assets/screens/audio-desktop-models.webp"><img loading="lazy" src="../assets/screens/audio-desktop-models.webp" width="1520" height="1292" alt="Desktop Model Manager with sizes, installed models and separate Verify, Remove and Download buttons."></a>
+<figcaption>Windows and Linux · Speech and timing run on the CPU. Acceleration choices for Split Stems depend on your computer.</figcaption></figure>
+</div>
+<p>Download just the models you use. Once installed, built-in processing works offline. Use <strong>Verify</strong> to compare the file with Studio’s catalog and <strong>Repair</strong> to replace a damaged file. Removing a model leaves audio already in your projects intact. You can also reach Model Manager from AI Audio Tools or Split Stems.</p>
+<h3 id="comfyui">Use a local ComfyUI workflow</h3>
+<ol>
+<li>Start ComfyUI on this computer. Select a short clip in Studio and open <strong>AI Audio Tools → ComfyUI</strong>. Set the port to match your local server, normally <strong>8188</strong>.</li>
+<li>In <strong>Workflow</strong>, try <strong>Volume −6 dB</strong>. This built-in example tests the connection without a model download. You can also <a href="../assets/restore/comfyui-volume-test.json" download>inspect the example JSON</a>.</li>
+<li>For your own workflow, export API JSON from ComfyUI. Use one <strong>Load Audio</strong> and a separate <strong>Save Audio</strong> for each output. For Save Audio (Advanced), choose <strong>FLAC</strong>. Keep the duration the same. Review the workflow and installed nodes before confirming that you trust them.</li>
+<li>For one output, preview at 100% wet mix, then blend with the original if needed. Apply the effect to your clip or selection.</li>
+</ol>
+<h4>Bring separate parts into Multitrack</h4>
+<p>Choose <strong>Split left and right</strong> on a stereo clip. The <a href="../assets/restore/comfyui-split-channels.json" download>stereo channel example</a> puts each channel on a separate mono track. To separate instruments, connect each output of your own separator to a Save Audio node. Rename those nodes for the parts you want, such as Vocals, Bass and Drums.</p>
+<ol>
+<li>Choose the workflow. With 2–12 outputs, the button shows how many tracks you’ll add. Click <strong>Preview</strong> and use <strong>Listen to</strong> to switch between parts without restarting playback.</li>
+<li>By default, the new tracks start muted. For a whole clip, <strong>Mute original track</strong> plays the parts instead and mutes all clips on that track. For a shorter selection, the original stays unchanged.</li>
+<li>Click <strong>Add Tracks</strong>. Studio checks every file and lines up all parts at the clip or selection start. One Undo restores the previous mix.</li>
+</ol>
+<div data-edition="mac">
+<h4 class="edition-name" id="comfyui-mac" data-counterpart="comfyui-desktop">Mac</h4>
+<p>For your own workflow, open <strong>Workflow → Choose API JSON…</strong> and select the exported file.</p>
+<figure><a href="../assets/screens/audio-mac-workflow.webp"><img loading="lazy" src="../assets/screens/audio-mac-workflow.webp" width="1524" height="1160" alt="Mac ComfyUI preview with the right channel selected and Add 2 Tracks ready for a two-second selection."></a>
+<figcaption>Mac · This example uses a time selection. Listen to either channel, then add both at the start of the selection. The original track keeps playing.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h4 class="edition-name" id="comfyui-desktop" data-counterpart="comfyui-mac">Windows and Linux</h4>
+<p>For your own workflow, choose <strong>API JSON file</strong> in the <strong>Workflow</strong> menu, then select the exported file.</p>
+<figure><a href="../assets/screens/audio-desktop-workflow.webp"><img loading="lazy" src="../assets/screens/audio-desktop-workflow.webp" width="1584" height="1240" alt="Desktop ComfyUI preview with the stereo split example, a channel selector and the Mute original track checkbox."></a>
+<figcaption>Windows and Linux · This example uses a whole clip. Leave <strong>Mute original track</strong> off to keep your current mix while you add both channels.</figcaption></figure>
+</div>
+<p>At 48 kHz Studio accepts ten minutes for a single output, 8 minutes 20 seconds for six parts and 4 minutes 10 seconds for twelve. For higher rates or more parts, try a shorter selection.</p>
+<p><strong>Preview works but Apply hits an upload limit?</strong> A server set to 100 MiB accepts about 4 minutes 33 seconds of 48 kHz stereo. Select a shorter passage or raise ComfyUI’s upload limit. If you start ComfyUI from a terminal, <code>--max-upload-size 256</code> allows a ten-minute stereo WAV at that rate.</p>
+<p>Studio sends a WAV to ComfyUI on this computer. A workflow can call external services. Files and queued jobs may remain in ComfyUI after cancellation. A longer selection needs a second run when you apply after previewing.</p>
+</section>
+
+<section id="neural-quantize" data-keywords="audio timing quantization quantisation groove beats align drums grid BPM tempo strength swing reference phase link tracks">
+<h2>Neural Quantize</h2>
+<p class="build-note"><strong>In development.</strong> This tool is available in the new source builds. It edits recorded audio and keeps the range length fixed.</p>
+<p>Choose the track with the clearest attacks. For a drum recording, start with a close microphone. Select one clip or a range inside it. Right-click and choose <strong>Neural Quantize…</strong>.</p>
+<div data-edition="mac">
+<h3 class="edition-name" id="quantize-mac" data-counterpart="quantize-desktop">Mac</h3>
+<p>You can also use <strong>Effects → Neural Quantize…</strong>. Choose the timing source using the <strong>Align to</strong> buttons. Linked clips need the same sample rate.</p>
+<figure><a href="../assets/screens/audio-mac-timing.webp"><img loading="lazy" src="../assets/screens/audio-mac-timing.webp" width="1524" height="1160" alt="Neural Quantize on Mac showing the three alignment choices, BPM, grid, strength, swing and timing window."></a>
+<figcaption>Mac · The time display shows the exact selection. Expand Detection &amp; linked tracks for sensitivity and shared timing.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name" id="quantize-desktop" data-counterpart="quantize-mac">Windows and Linux</h3>
+<p>You can also use <strong>Edit → Neural Quantize…</strong>. Choose the timing source in the <strong>Align to</strong> menu. Each linked track needs an editable clip covering the same interval.</p>
+<figure><a href="../assets/screens/audio-desktop-moves.webp"><img loading="lazy" src="../assets/screens/audio-desktop-moves.webp" width="1584" height="1240" alt="Desktop Neural Quantize preview with yellow timing moves over a kick drum waveform."></a>
+<figcaption>Windows and Linux · The preview reports the number of attacks moved and the largest shift.</figcaption></figure>
+</div>
+<ol>
+<li>Choose <strong>Project grid</strong> to count from timeline zero, <strong>First attack</strong> to start the grid on the first detected note or hit, or <strong>Another track</strong> to follow a performance. The reference track stays unchanged.</li>
+<li>For grid alignment, enter the BPM or use <strong>Detect</strong>. Choose a subdivision such as 1/8. Check the preview tempo against the song. A steady pattern can suggest half or double the intended BPM. Enter the BPM manually if needed. This setting does not change the project tempo.</li>
+<li>Start with <strong>Strength</strong> around 50% for a natural feel. <strong>Swing</strong> at 50% keeps pairs even. Raise it to delay the second beat of each pair. Triplets use fixed spacing. <strong>Catch within</strong> leaves hits outside that distance alone.</li>
+<li>Expand <strong>Detection &amp; linked tracks</strong> to adjust sensitivity or link other microphones. Each clip must cover the entire range. Studio uses the same timing moves across linked tracks, up to 16 tracks including the main one.</li>
+<li>Preview and listen across the edits. Yellow lines show where attacks move. Studio limits moves near adjacent attacks and clip boundaries. If a hit doubles or sounds smeared, reduce Strength or narrow Catch within. Apply once to commit the group. One Undo restores all the affected tracks.</li>
+</ol>
+</section>
+
 <section id="split-stems">
 <h2>Split stems</h2>
 <div data-edition="mac">
@@ -425,6 +529,7 @@
 <p>Choose Free / Local → Open Mac Voices. Type a script or try an example, choose an installed voice and set the speaking rate. Click Generate speech. Listen in Results, then add the take at the playhead or on a new track. This works locally without an account.</p>
 <figure><a href="../assets/screens/mac.webp"><img src="../assets/screens/mac.webp" width="2760" height="1790" loading="lazy" alt="Example Mac Voices script, voice choice and speaking rate"></a><figcaption>Mac · Mac Voices runs locally and uses voices installed on your Mac.</figcaption></figure>
 <h4 id="agent-hub" data-counterpart="desktop-mcp">Connect an assistant on Mac</h4>
+<p>Assistant edits share your normal history. <kbd>Command</kbd> <kbd>Z</kbd> undoes the latest entry. Returning to an earlier cut in History also rolls back the edits that followed it. A series of assistant commands can create several entries.</p>
 <p>Open <strong>AI &amp; MCP → Agent Hub</strong> to configure the local MCP server. Follow the setup instructions for your assistant, start the server and ask it to list the tracks in the current session. Try “Solo the drums” and listen to the change. Use the AI &amp; MCP menu to stop the server when you finish.</p>
 <h4>Connect other tools</h4>
 <ul>
@@ -449,6 +554,7 @@
 <li><strong>Reuse a result.</strong> Choose <strong>Use in…</strong> to fill in text or an HTTPS audio link for another service. Review the form before choosing Run.</li>
 </ul>
 <h4 id="desktop-mcp" data-counterpart="agent-hub">Connect an assistant on Windows and Linux</h4>
+<p>Assistant edits share your normal history. <kbd>Ctrl</kbd> <kbd>Z</kbd> undoes the latest entry. Undoing an older cut also reverses the edits that followed it. A series of assistant commands can create several entries.</p>
 <p>Follow the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/README.md#connect-an-assistant">desktop MCP setup</a>. Configure your assistant to launch the installed executable with <code>--mcp</code>. On Windows use <code>audacity-studio-desktop.exe</code>. On Linux use the executable or AppImage.</p>
 <p>Import audio into the window that says <strong>MCP connected</strong> in the footer. Ask the assistant to list tracks or solo the drums. You choose the files and handle saves and exports. Launching Studio normally leaves this connection off.</p>
 </div>

@@ -3,6 +3,9 @@ import {frozenHint} from './source-fx.js';
 import {saveParts} from './document.js';
 import {zipStream,stemName} from './stem-zip.js';
 import {splitStems} from './stems.js';
+import {audioTools} from './audio-tools.js';
+import {audioTarget,applyEdit,describe} from './audio-edits.js';
+import {manageModels} from './audio-models.js';
 import {workspace} from './workspace.js';
 import {rackEditor,slot,validRack} from './rack.js';
 import {razor,slip,crossfade,stretch} from './clip-tools.js';
@@ -120,6 +123,8 @@ function buttons(){
     button.disabled=!!recording||(button.dataset.edit==='paste'?!clipboard:!c);
   $('#restore').disabled=$('#spectrum').disabled=$('#process').disabled=!c||!!recording;
   $('#split-stems').disabled=!c||!!recording;
+  $('#audio-tools').disabled=$('#neural-quantize').disabled=!c||!!recording;
+  $('#model-manager').disabled=!!recording;
   $('#services').disabled=!!recording;
   $('#marks').disabled=!!recording||!tracks.length;
   $('#marks').textContent=markers.length?'Markers · '+markers.length:'Markers';
@@ -798,14 +803,36 @@ async function openAudio(bytes,name){
   }
   return decode(bytes);
 }
+async function localAudio(tool,selectedRange=range){
+  $('#edit-menu').open=false;
+  pause();
+  const target=audioTarget(tracks,trackIndex,clipIndex,selectedRange);
+  const state=revision;
+  const result=await audioTools(target,projectGrid,tool,window.__TAURI__.core.invoke);
+  if(!result)return;
+  if(state!==revision||current()!==target.focus.track||selected()!==target.focus.clip)
+    throw Error('The session changed. Reopen the tool and try again.');
+  const changed=applyEdit(tracks,result);
+  remember();tracks=changed;
+  if(result.stemCount){
+    trackIndex=target.focus.index+1;clipIndex=0;refresh();showWave(false);seek(target.at);
+    status(result.stemCount+' tracks added · '+(result.muteSource?'Original muted':'New tracks muted')+' · Undo to restore');
+    return;
+  }
+  refresh();
+  if(selectedRange)selection(selectedRange);
+  const summary=result.report.moved!=null||result.report.repaired!=null?describe(result.report):'Undo to restore';
+  status(result.title+' applied · '+summary);
+}
 async function editAudio(mode){
   pause();
   const i=trackIndex,j=clipIndex,t=tracks[i],clip=t?.clips[j];
   if(!clip)return;
   if(t.sourceFX)throw Error(frozenHint);
   if(mode==='restore'){
-    const result=await editRestoration(t,clip,range,restoration);
+    const result=await editRestoration(t,clip,range,restoration,!$('#audio-tools').hidden);
     if(!result)return;
+    if(result.tool)return localAudio(result.tool,result.range);
     const edited=replaceRange(t,j,result.range,result.channels);
     remember();tracks[i]=edited;refresh();
     status(result.label+' applied · Undo to restore');
@@ -1081,6 +1108,12 @@ $('#save').onclick=()=>run(save);
 $('#export').onclick=()=>run(mixdown);
 $('#spectrum').onclick=()=>run(()=>editAudio('spectrum'));
 $('#restore').onclick=()=>run(()=>editAudio('restore'));
+$('#audio-tools').onclick=()=>run(()=>localAudio('speech'));
+$('#neural-quantize').onclick=()=>run(()=>localAudio('timing'));
+$('#model-manager').onclick=()=>run(async()=>{
+  $('#edit-menu').open=false;pause();
+  await manageModels(window.__TAURI__.core.invoke);
+});
 $('#split-stems').onclick=()=>run(async()=>{
   $('#edit-menu').open=false;
   const source=current(),clip=selected(),index=trackIndex;
@@ -1178,6 +1211,13 @@ if(window.__TAURI__){
     if(stems?.available){
       $('#split-stems').hidden=false;
       $('[data-action="split-stems"]').hidden=false;
+      if(stems.tools){
+        for(const id of ['audio-tools','neural-quantize','model-manager']){
+          $('#'+id).hidden=false;
+          const shortcut=$('[data-action="'+id+'"]');
+          if(shortcut)shortcut.hidden=false;
+        }
+      }
     }
     $('#edition').textContent='Audacity engine';
     $('#welcome .note').textContent='Open .asdp sessions, import Audacity projects or drop a set of stems.';

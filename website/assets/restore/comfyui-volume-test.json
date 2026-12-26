@@ -1,0 +1,14 @@
+{
+  "1": {
+    "class_type": "LoadAudio",
+    "inputs": { "audio": "studio-input.wav" }
+  },
+  "2": {
+    "class_type": "AudioAdjustVolume",
+    "inputs": { "audio": ["1", 0], "volume": -6 }
+  },
+  "3": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": { "audio": ["2", 0], "filename_prefix": "Studio-test", "format": "flac" }
+  }
+}

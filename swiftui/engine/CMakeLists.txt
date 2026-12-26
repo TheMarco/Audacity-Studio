@@ -45,7 +45,13 @@ set(AU_MODULE_EFFECTS_LV2 OFF CACHE BOOL "" FORCE)
 set(AU_USE_SBSMS ON CACHE BOOL "" FORCE)
 set(AU_USE_SOUNDTOUCH ON CACHE BOOL "" FORCE)
 set(AU_USE_LIBCURL OFF CACHE BOOL "" FORCE)
-set(AU_USE_PORTMIXER ON CACHE BOOL "" FORCE)
+# Studio on Mac selects Core Audio devices and mixes in software. Probing
+# hardware mixer sources can block launch on an unrelated input device.
+if(APPLE)
+    set(AU_USE_PORTMIXER OFF CACHE BOOL "" FORCE)
+else()
+    set(AU_USE_PORTMIXER ON CACHE BOOL "" FORCE)
+endif()
 set(MUSE_ENABLE_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 
 include(GetPlatformInfo)
@@ -88,7 +94,9 @@ include("${AU4_ROOT}/src/au3wrap/au3wrapDefs.cmake")
 
 # Third-party engine libraries
 add_subdirectory("${AU4_ROOT}/src/au3wrap/thirdparty/pffft" au3-pffft)
-add_subdirectory("${AU4_ROOT}/src/au3wrap/thirdparty/portmixer" au3-portmixer)
+if(AU_USE_PORTMIXER)
+    add_subdirectory("${AU4_ROOT}/src/au3wrap/thirdparty/portmixer" au3-portmixer)
+endif()
 tft_add_to_build()
 rapidjson_add_to_build()
 
@@ -149,6 +157,11 @@ target_compile_definitions(vst_sdk_3 PRIVATE RELEASE)
 
 # All headless AU3 libraries
 add_subdirectory("${AUDACITY_ROOT}/libraries" au3-libraries)
+if(APPLE)
+    # Studio supplies the actual project rate at creation or load. Core Audio
+    # opens streams even for PortAudio's format support query.
+    target_compile_definitions(au3-project-rate PRIVATE STUDIO_DEFAULT_PROJECT_RATE=48000)
+endif()
 
 # AU3 import/export format modules (PCM/WAV/AIFF, FLAC, MP3, OGG, Opus, MP2, WavPack, FFmpeg)
 set(AU3_IMPORT_EXPORT_SRC
@@ -320,7 +333,7 @@ target_link_libraries(AudacityEngine
         soundtouch
         libnyquist
         pffft
-        portmixer
+        $<$<BOOL:${AU_USE_PORTMIXER}>:portmixer>
         vst_sdk_3
         Qt6::Core
         Qt6::Network
@@ -404,3 +417,11 @@ add_test(NAME studio.smoke COMMAND audacity_engine_smoke_test "${AU4_ROOT}/share
 add_test(NAME studio.project COMMAND audacity_project_test "${AU4_ROOT}/share")
 add_test(NAME studio.meters COMMAND audacity_meter_test)
 add_test(NAME studio.recording COMMAND audacity_recording_test "${AU4_ROOT}/share")
+if(APPLE AND CMAKE_NM)
+    # Device enumeration runs on the main thread before the editor opens.
+    # Only the separate audio I/O library should open a hardware stream.
+    add_test(NAME studio.passive_devices
+        COMMAND "${CMAKE_NM}" -u -j $<TARGET_FILE:au3-audio-devices> $<TARGET_FILE:au3-project-rate>)
+    set_tests_properties(studio.passive_devices PROPERTIES
+        FAIL_REGULAR_EXPRESSION "Pa_Open(Default)?Stream|Px_OpenMixer|GetOptimalSupportedSampleRate")
+endif()

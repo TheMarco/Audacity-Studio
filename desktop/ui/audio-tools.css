@@ -1,0 +1,89 @@
+.audio-lab{
+  --mint:#82d9c8;--base:#1d1e22;--sub:#151619;
+  padding:0;width:min(792px,96vw);max-width:96vw;max-height:94vh;
+  overflow:hidden;background:var(--base);border-color:#494b52;color:#f3f4f7;
+  box-shadow:0 0 0 1px #090a0e,0 24px 64px #000a
+}
+.audio-lab[open]{display:flex;flex-direction:column}
+.audio-lab [hidden]{display:none!important}
+.audio-lab :is(header,footer){display:flex;align-items:center;gap:10px;padding:14px 20px;background:#222327}
+.audio-lab header{border-bottom:1px solid var(--hair);justify-content:space-between}
+.audio-lab header>div{min-width:0}
+.audio-lab header h2{font-size:17px;margin:0 0 2px}
+.audio-lab p{margin:0;color:var(--soft);font-size:12px;line-height:1.45}
+.audio-lab .filename{max-width:438px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.audio-lab .destination{flex:none;text-align:right;display:grid;gap:4px}
+.audio-lab .destination span,.audio-lab output,.audio-lab .elapsed{font:12px var(--mono)}
+.audio-lab .destination b,.audio-lab h3{font-size:10px;font-weight:680;letter-spacing:.9px;text-transform:uppercase;color:#a8adb8}
+.audio-lab .lab-body{display:grid;grid-template-columns:190px minmax(0,1fr);min-height:0;height:min(484px,calc(94vh - 141px))}
+.audio-lab .lab-nav{background:var(--sub);border-right:1px solid var(--hair);padding:10px;display:flex;flex-direction:column;gap:4px;overflow-y:auto}
+.audio-lab h3{margin:12px 10px 4px}
+.audio-lab .lab-nav button{justify-content:flex-start;gap:10px;padding:9px 10px}
+.audio-lab .lab-nav svg{width:17px;height:17px;stroke:var(--mint);fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7}
+.audio-lab [data-tool][aria-pressed=true] svg{stroke:white}
+.audio-lab .lab-nav button.models{color:var(--soft);border-top:1px solid #ffffff1c;padding-top:14px;border-radius:0}
+.audio-lab .lab-pane{display:flex;flex-direction:column;min-height:0;padding:17px 21px 12px;gap:10px;overflow:auto}
+.audio-lab .lab-pane h2{font-size:21px;font-weight:680;line-height:1.05;letter-spacing:-.4px}
+.audio-lab p.description{min-height:34px;color:#c5c8d0}
+.audio-lab .comparison,.audio-lab .tempo,.audio-lab .pick-workflow{display:flex;align-items:center;gap:10px}
+.audio-lab .pair{display:flex;background:#101115;border-radius:7px;padding:2px;gap:2px}
+.audio-lab .comparison button{font-size:12px;padding:5px 11px}
+.audio-lab .pair button[aria-pressed=true]{background:#464951;box-shadow:inset 0 1px #ffffff24}
+.audio-lab .elapsed{margin-left:auto;color:var(--soft)}
+.audio-lab canvas{width:100%;height:70px;flex:none;border-radius:6px;background:#101115;cursor:crosshair}
+.audio-lab .lab-form{min-height:110px;overflow:auto;overscroll-behavior:contain;padding-right:6px}
+.audio-lab .parameters,.audio-lab details[open]{display:grid;gap:10px}
+.audio-lab label{gap:8px;line-height:1.4;min-height:23px;font-size:12px;font-weight:550}
+.audio-lab label>span{width:108px}
+.audio-lab label.linked{justify-content:flex-start;overflow-wrap:anywhere}
+.audio-lab label output{min-width:61px;text-align:right;color:var(--mint)}
+.audio-lab input[type=range]{width:auto;min-width:0;flex:1}
+.audio-lab input[type=number]{width:76px;background:#121316;border:1px solid #41424a;border-radius:5px;padding:5px}
+.audio-lab input[type=checkbox]{accent-color:var(--blue);margin:0}
+.audio-lab input[type=file]{flex:1;min-width:0}
+.audio-lab input[type=file]::file-selector-button{color:inherit;background:#383b42;border:1px solid #52555c;border-radius:5px;padding:6px 10px;margin-right:9px;font:inherit;cursor:pointer}
+.audio-lab .workflow-source{flex:1;min-width:0}
+.audio-lab .workflow-source select{min-width:0}
+.audio-lab select{padding:6px 9px;flex:1;max-width:76%}
+.audio-lab .tempo label:last-child{margin-left:auto}
+.audio-lab :is(.guide,.linked){min-width:0}
+.audio-lab .guide p{margin-top:6px}
+.audio-lab summary{font-size:12px;cursor:pointer;color:#d1d6dd;font-weight:580}
+.audio-lab .model:not(:empty),.audio-lab .report:not(:empty){margin-top:12px}
+.audio-lab .model{color:var(--soft)}
+.audio-lab .report{color:var(--mint);font-weight:550}
+.audio-lab .problem{color:#ffb397;user-select:text;overflow-wrap:anywhere;line-height:1.35}
+.audio-lab .notice:empty{display:none}
+.audio-lab footer{border-top:1px solid var(--hair);min-height:64px}
+.audio-lab footer :is(.scope,.message){flex:1;font-size:12px}
+.audio-lab footer :is(.scope,.message):not(.problem){color:#cacdd6}
+.audio-lab footer progress{height:8px;width:34%;accent-color:var(--mint)}
+.audio-lab button{font-size:12px}
+.audio-models{width:min(760px,96vw)}
+.audio-models .disk{font:12px var(--mono);color:var(--mint)}
+.audio-models .model-list{padding:0 20px 12px;overflow:auto;max-height:min(510px,94vh - 158px)}
+.audio-models h3{display:flex;justify-content:space-between;margin:20px 0 6px}
+.audio-models h3 span{letter-spacing:0;text-transform:none;font-size:11px}
+.audio-models .model-item{display:grid;align-items:center;grid-template-columns:14px 1fr 69px 127px;gap:10px;
+  padding:11px 0;border-bottom:1px solid #ffffff14}
+.audio-models .model-item:before{content:"↓";color:var(--soft);font-size:16px}
+.audio-models .model-item.installed:before{content:"✓";color:var(--mint)}
+.audio-models .model-item small{color:#82b8f6;margin-left:4px}
+.audio-models .model-item p{font-size:11px;margin-top:4px}
+.audio-models .model-item>span{text-align:right;color:#bdc5cf;font:11px var(--mono)}
+.audio-models .actions{display:flex;justify-content:flex-end;gap:3px}
+.audio-models .actions button{background:#383a41;padding:6px 8px}
+.audio-models .actions button:hover{background:#464951}
+@media(max-width:710px){
+  .audio-lab .lab-body{grid-template-columns:150px minmax(0,1fr)}
+  .audio-lab .lab-nav button{gap:5px;padding:8px 4px}
+  .audio-lab .lab-pane{padding:15px}
+  .audio-lab footer{padding:10px;flex-wrap:wrap}
+  .audio-lab footer .scope{min-width:65px}
+}
+@media(max-height:620px){
+  .audio-lab .lab-pane{padding:10px 16px;gap:7px}
+  .audio-lab canvas{height:46px}
+  .audio-lab :is(header,footer){padding:8px 14px;min-height:52px}
+  .audio-lab .lab-body{height:calc(94vh - 112px)}
+}
