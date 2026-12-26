@@ -39,6 +39,54 @@ for (const gallery of document.querySelectorAll('[data-gallery]')) {
   }
 }
 
+// Keep the descriptions and guide links readable without JavaScript.
+const tour = document.querySelector('.audio-tour');
+if (tour) {
+  const topics = tour.querySelector('.choices');
+  const panels = tour.querySelectorAll('[data-topic]');
+  const platforms = tour.querySelectorAll('[data-platform]');
+  const preview = tour.querySelector('.audio-preview');
+  const image = preview.querySelector('img');
+  let active = panels[0];
+  let platform = platforms[0];
+
+  function showTool() {
+    const edition = platform.dataset.platform;
+    for (const choice of platforms) choice.setAttribute('aria-pressed', String(choice === platform));
+    panels.forEach((panel, index) => {
+      const current = panel === active;
+      topics.children[index].setAttribute('aria-pressed', String(current));
+      panel.setAttribute('aria-hidden', String(!current));
+    });
+    const guide = active.querySelector('a');
+    guide.search = '?platform=' + edition;
+    image.src = 'assets/screens/audio-' + edition + '-' + active.dataset[edition] + '.webp';
+    preview.href = image.src;
+    image.alt = platform.textContent + ' · ' + active.dataset.alt;
+    preview.setAttribute('aria-label', 'Enlarge ' + active.querySelector('h3').textContent + ' on ' + platform.textContent);
+  }
+
+  for (const panel of panels) {
+    const choice = document.createElement('button');
+    choice.type = 'button';
+    choice.textContent = panel.dataset.topic;
+    choice.addEventListener('click', () => {
+      active = panel;
+      showTool();
+    });
+    topics.append(choice);
+  }
+  for (const choice of platforms) {
+    choice.addEventListener('click', () => {
+      platform = choice;
+      showTool();
+    });
+  }
+  showTool();
+  topics.hidden = false;
+  tour.querySelector('.audio-platform').hidden = false;
+}
+
 for (const dialog of document.querySelectorAll('dialog')) {
   dialog.querySelector('.dismiss').addEventListener('click', () => dialog.close());
   dialog.addEventListener('click', event => {
@@ -52,7 +100,9 @@ for (const dialog of document.querySelectorAll('dialog')) {
 const viewer = document.querySelector('.viewer');
 const full = viewer.querySelector('.full-image');
 for (const trigger of document.querySelectorAll('[data-full]')) {
-  trigger.addEventListener('click', () => {
+  trigger.addEventListener('click', event => {
+    if (trigger.href && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !viewer.showModal)) return;
+    event.preventDefault();
     const img = trigger.querySelector('img');
     full.firstElementChild.src = img.src;
     full.firstElementChild.alt = img.alt;

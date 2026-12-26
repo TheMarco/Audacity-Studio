@@ -67,7 +67,7 @@ In a build with the packaged workers, select a clip or a passage in Waveform vie
 
 Choose **Edit → Neural Quantize…** to move attacks toward a beat grid or another performance. Use **Detection & linked tracks** to apply the same moves to aligned microphones. The reference stays intact. **Ctrl+Z** restores the group in one step.
 
-Use **Edit → Model Manager…** for local downloads, verification, repair and removal. These tools share the packaged stem worker. See the [processing guide](../docs/local-audio-tools.md) for supported models, optional ComfyUI workflows and limits. Desktop Preview 0.4.3 predates this addition.
+Use **Edit → Model Manager…** for local downloads, verification, repair and removal. These tools share the packaged stem worker. See the [Windows and Linux walkthrough](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio) or the [processing guide](../docs/local-audio-tools.md) for supported models, optional ComfyUI workflows and limits. Desktop Preview 0.4.3 predates this addition.
 
 ### Restore audio
 

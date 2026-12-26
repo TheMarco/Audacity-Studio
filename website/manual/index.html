@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="canonical" href="https://themarco.github.io/Audacity-Studio/manual/">
   <title>Audacity Studio manual — Mac, Windows and Linux</title>
-  <meta name="description" content="Choose Mac or Windows and Linux for step-by-step help with recording, audio restoration, mixing, Suno stems, shortcuts and export.">
+  <meta name="description" content="Follow the Mac or Windows and Linux steps for recording, restoring audio, splitting stems and mixing. Preview Speech Cleanup, Neural Quantize and ComfyUI in source builds.">
   <meta property="og:title" content="Audacity Studio manual">
   <meta property="og:image" content="https://themarco.github.io/Audacity-Studio/assets/social.jpg">
   <link rel="icon" href="../favicon.png" type="image/png">
@@ -40,8 +40,8 @@
         <a href="#timeline">Timeline and clips</a>
         <a href="#waveform">Waveform and spectral editing</a>
         <a href="#restoration">Restore audio</a>
-        <a href="#local-audio">AI Audio Tools</a>
-        <a href="#neural-quantize">Neural Quantize</a>
+        <a href="#local-audio">AI Audio Tools <span class="source-label">Source only</span></a>
+        <a href="#neural-quantize">Neural Quantize <span class="source-label">Source only</span></a>
         <a href="#split-stems">Split stems</a>
         <a href="#mixing">Mixing and effects</a>
         <a href="#workspaces">Workspaces and panels</a>
@@ -310,7 +310,7 @@
 
 <section id="local-audio" data-keywords="speech cleanup denoise noise removal no print voice isolation room dereverb rumble wind restoration artificial intelligence super resolution speech detail declip clipping peak model manager offline download ComfyUI workflow API">
 <h2>AI Audio Tools</h2>
-<p class="build-note"><strong>In development.</strong> This chapter describes the new source builds. Mac 4.0.9 and Desktop Preview 0.4.3 include the earlier <a href="#restoration">Restore tools</a>.</p>
+<p class="build-note"><strong>In development.</strong> These tools require a <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/docs/local-audio-tools.md#build-and-verify">build from source</a>. In Mac 4.0.9 and Desktop Preview 0.4.3, use <a href="#restoration">Restore</a> for noise, clicks and clipping or <a href="#split-stems">Split Stems</a> to separate a mix.</p>
 <p>To clean up an interview, start with a phrase containing both speech and a brief pause. You can hear what happens to the voice and to the background in one pass. Speech Cleanup works without recording a noise sample.</p>
 <div data-edition="mac">
 <h3 class="edition-name" id="local-mac" data-counterpart="local-desktop">Mac</h3>
@@ -337,9 +337,16 @@
 <ul>
 <li><strong>Voice Isolation</strong> tries to bring the main speaker forward over music and noise. Start with a short passage. It uses more memory and can run much slower than playback. Use a track at 32 kHz or higher.</li>
 <li><strong>Speech Detail</strong> estimates upper frequencies missing from telephone or low-bandwidth speech. It cannot recover the original missing sound. Use a track at 22.05 kHz or higher, ideally 44.1 or 48 kHz. Studio keeps the track rate unchanged.</li>
-<li><strong>Rebuild Peaks</strong> looks for short flat tops at or above the threshold. It learns from intact peaks in the recording and uses the surrounding slopes when examples are scarce. Only the flattened samples change. Studio can keep a rebuilt peak above 0 dBFS in floating point. If you see a peak warning, lower the track gain and check the mix meters before exporting. Compare with <a href="#clip-fix">Clip Fix</a>. Long, severely overloaded passages may need a different take.</li>
 </ul>
-<h3 id="model-manager">Manage downloads</h3>
+<h3 id="rebuild-peaks">Rebuild Peaks <span class="source-label">Source only</span></h3>
+<p>For short clipped peaks, try <strong>AI Audio Tools → Rebuild Peaks</strong>. Studio estimates the missing tips from intact peaks in the same recording. When there are too few examples, it follows the slopes on either side. No model download is needed.</p>
+<ol>
+<li>Select a short passage with audible distortion. Zoom in to find the flat tops. Set <strong>Clip threshold</strong> at or just below their level.</li>
+<li>Preview the repair. Switch between <strong>Original</strong> and <strong>Result</strong> and adjust <strong>Reconstruction</strong>. Only the flattened samples change. The surrounding audio keeps its level.</li>
+<li>Apply the repair. Studio keeps peaks above 0 dBFS in floating point. If you see a peak warning, lower the track gain and check the mix meters before exporting.</li>
+</ol>
+<p>Compare with <a href="#clip-fix">Clip Fix</a> in Restore. A long, severely overloaded passage may need a different take.</p>
+<h3 id="model-manager">Model Manager <span class="source-label">Source only</span></h3>
 <div data-edition="mac">
 <h4 class="edition-name">Mac</h4>
 <p>Choose <strong>AI &amp; MCP → Model Manager…</strong> even with an empty project. The trash button removes a model after confirmation.</p>
@@ -353,9 +360,9 @@
 <figcaption>Windows and Linux · Speech and timing run on the CPU. Acceleration choices for Split Stems depend on your computer.</figcaption></figure>
 </div>
 <p>Download just the models you use. Once installed, built-in processing works offline. Use <strong>Verify</strong> to compare the file with Studio’s catalog and <strong>Repair</strong> to replace a damaged file. Removing a model leaves audio already in your projects intact. You can also reach Model Manager from AI Audio Tools or Split Stems.</p>
-<h3 id="comfyui">Use a local ComfyUI workflow</h3>
+<h3 id="comfyui">Use a local ComfyUI workflow <span class="source-label">Source only</span></h3>
 <ol>
-<li>Start ComfyUI on this computer. Select a short clip in Studio and open <strong>AI Audio Tools → ComfyUI</strong>. Set the port to match your local server, normally <strong>8188</strong>.</li>
+<li>Start ComfyUI on this computer. Select a short clip in Studio and open <strong>AI Audio Tools → ComfyUI</strong>. Enter your server’s port as a whole number from 1 to 65535. The default is <strong>8188</strong>.</li>
 <li>In <strong>Workflow</strong>, try <strong>Volume −6 dB</strong>. This built-in example tests the connection without a model download. You can also <a href="../assets/restore/comfyui-volume-test.json" download>inspect the example JSON</a>.</li>
 <li>For your own workflow, export API JSON from ComfyUI. Use one <strong>Load Audio</strong> and a separate <strong>Save Audio</strong> for each output. For Save Audio (Advanced), choose <strong>FLAC</strong>. Keep the duration the same. Review the workflow and installed nodes before confirming that you trust them.</li>
 <li>For one output, preview at 100% wet mix, then blend with the original if needed. Apply the effect to your clip or selection.</li>
@@ -386,7 +393,7 @@
 
 <section id="neural-quantize" data-keywords="audio timing quantization quantisation groove beats align drums grid BPM tempo strength swing reference phase link tracks">
 <h2>Neural Quantize</h2>
-<p class="build-note"><strong>In development.</strong> This tool is available in the new source builds. It edits recorded audio and keeps the range length fixed.</p>
+<p class="build-note"><strong>In development.</strong> Neural Quantize requires a <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/docs/local-audio-tools.md#build-and-verify">build from source</a>. It adjusts the timing of recorded audio while keeping the length of the selection fixed.</p>
 <p>Choose the track with the clearest attacks. For a drum recording, start with a close microphone. Select one clip or a range inside it. Right-click and choose <strong>Neural Quantize…</strong>.</p>
 <div data-edition="mac">
 <h3 class="edition-name" id="quantize-mac" data-counterpart="quantize-desktop">Mac</h3>
@@ -402,7 +409,7 @@
 </div>
 <ol>
 <li>Choose <strong>Project grid</strong> to count from timeline zero, <strong>First attack</strong> to start the grid on the first detected note or hit, or <strong>Another track</strong> to follow a performance. The reference track stays unchanged.</li>
-<li>For grid alignment, enter the BPM or use <strong>Detect</strong>. Choose a subdivision such as 1/8. Check the preview tempo against the song. A steady pattern can suggest half or double the intended BPM. Enter the BPM manually if needed. This setting does not change the project tempo.</li>
+<li>For grid alignment, enter a tempo from 20 to 400 BPM or use <strong>Detect</strong>. Choose a subdivision such as 1/8. Check the preview tempo against the song. A steady pattern can suggest half or double the intended BPM. Enter the BPM manually if needed. This setting does not change the project tempo.</li>
 <li>Start with <strong>Strength</strong> around 50% for a natural feel. <strong>Swing</strong> at 50% keeps pairs even. Raise it to delay the second beat of each pair. Triplets use fixed spacing. <strong>Catch within</strong> leaves hits outside that distance alone.</li>
 <li>Expand <strong>Detection &amp; linked tracks</strong> to adjust sensitivity or link other microphones. Each clip must cover the entire range. Studio uses the same timing moves across linked tracks, up to 16 tracks including the main one.</li>
 <li>Preview and listen across the edits. Yellow lines show where attacks move. Studio limits moves near adjacent attacks and clip boundaries. If a hit doubles or sounds smeared, reduce Strength or narrow Catch within. Apply once to commit the group. One Undo restores all the affected tracks.</li>
@@ -738,6 +745,10 @@
 </section>
 <section id="troubleshooting">
 <h2>Troubleshooting</h2>
+<h3>Why can’t I find AI Audio Tools or Neural Quantize?</h3>
+<p>Mac 4.0.9 and Desktop Preview 0.4.3 predate these tools. You can <a href="../#ai-audio">explore the new layouts</a> or <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/docs/local-audio-tools.md#build-and-verify">build Studio from source</a>. A source build needs the packaged audio helper to process your recording.</p>
+<h3>A model download stopped</h3>
+<p>Check your connection and free space on the drive that stores Studio’s models. Leave room for the entire download, even when replacing a damaged model. In source builds, open <a href="#model-manager">Model Manager</a> and choose <strong>Verify</strong> for an installed file. Choose <strong>Repair</strong> if verification fails, or <strong>Download</strong> if the model is missing.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <h4>No sound or no input</h4>

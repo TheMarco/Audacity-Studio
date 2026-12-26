@@ -1,6 +1,6 @@
 # Local audio tools
 
-These instructions cover the source builds following Mac 4.0.9 and Desktop Preview 0.4.3. See the [illustrated manual](../website/manual/index.html#local-audio) for both layouts.
+These instructions cover the source builds following Mac 4.0.9 and Desktop Preview 0.4.3. [Explore the tools](https://themarco.github.io/Audacity-Studio/#ai-audio) or follow the illustrated steps for [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio).
 
 | Action | Mac | Windows and Linux |
 | --- | --- | --- |
@@ -54,7 +54,9 @@ Use **Model Manager** to download only what you need, check installed files with
 
 The hosted weights are downloaded on demand. See each linked source for its model card and terms. Rebuild Peaks fits the recording itself and needs no weight download. The optional Audio Separator command on Mac continues to manage its specialist models separately.
 
-Mac stores speech and timing models under `~/Library/Application Support/Audacity Studio/Models` and shares `~/Library/Caches/demucs-rs` with the native stem separator. Windows and Linux use the application's cache directory under `stems`. Clearing a system cache can require another download. Keep space free for both temporary renders and the edited project.
+Mac stores speech and timing models under `~/Library/Application Support/Audacity Studio/Models` and shares `~/Library/Caches/demucs-rs` with the native stem separator. Windows and Linux use the application's cache directory under `stems`. Clearing a system cache can require another download.
+
+Model Manager downloads to a temporary file in the model folder. It checks for the size of the incoming file plus 8 MiB of free space on that drive. During a repair the old file stays in place until the replacement passes verification. Leave additional room for temporary audio renders and the edited project.
 
 ## ComfyUI on this computer
 

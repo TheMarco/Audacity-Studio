@@ -25,7 +25,7 @@ Right-click a waveform or clip and choose **Split Stems…** to separate vocals 
 
 The new source builds add local speech cleanup without a noise print, voice isolation, speech detail, clipped-peak reconstruction and **Neural Quantize** for recorded audio. Follow a grid or another performance, preview the timing moves and apply them to linked microphones in one undoable edit. **Model Manager** handles downloads and checks the installed files. With [ComfyUI](docs/local-audio-tools.md#comfyui-on-this-computer), process a clip or audition and import up to 12 separate tracks from one workflow.
 
-See the [processing guide and model sources](docs/local-audio-tools.md). These additions are not in the Mac 4.0.9 or Desktop Preview 0.4.3 downloads.
+**Source builds only.** Mac 4.0.9 and Desktop Preview 0.4.3 predate these tools. [Explore the interactive tour](https://themarco.github.io/Audacity-Studio/#ai-audio), follow the [illustrated manual](https://themarco.github.io/Audacity-Studio/manual/#local-audio) or see the [build instructions and model sources](docs/local-audio-tools.md).
 
 ## From a song idea to twelve tracks
 

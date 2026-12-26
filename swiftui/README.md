@@ -99,7 +99,7 @@ Build with `scripts/build_app.sh` to include the background audio helper. SwiftP
 
 Select a range inside one clip and choose **Effects → AI Audio Tools…**. Use **Speech Cleanup** without a noise print, **Voice Isolation** for the main speaker, **Speech Detail** for a narrowband source or **Rebuild Peaks** for short flat tops. **Effects → Neural Quantize…** aligns recorded attacks to a rhythmic grid or a reference track. Expand **Detection & linked tracks** to move other microphones with the same timing. One Undo restores every affected clip, including any pitch or speed settings rendered by the edit.
 
-Open **AI & MCP → Model Manager…** to download, verify, repair or remove models. Built-in tools work offline with the required files in place. [Workflow setup, model sources, limits and test commands](../docs/local-audio-tools.md) include the optional ComfyUI path.
+Open **AI & MCP → Model Manager…** to download, verify, repair or remove models. Built-in tools work offline with the required files in place. See the [Mac walkthrough](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or the [processing guide](../docs/local-audio-tools.md) for ComfyUI setup, model sources, limits and test commands. Mac 4.0.9 predates these tools.
 
 ### Restore audio
 

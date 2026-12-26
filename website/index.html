@@ -6,10 +6,10 @@
   <title>Audacity Studio — AI-first audio editor for Mac, Windows and Linux</title>
   <link rel="canonical" href="https://themarco.github.io/Audacity-Studio/">
   <meta property="og:url" content="https://themarco.github.io/Audacity-Studio/">
-  <meta name="description" content="Record, edit and mix with Audacity’s engine, spectral tools, Suno stems and local MCP control. Get the free Mac app or try Desktop Preview for Windows and Linux.">
+  <meta name="description" content="Record, restore and mix audio on Mac, Windows and Linux. Split stems offline, bring in Suno tracks and explore Neural Quantize in development.">
   <meta name="theme-color" content="#06070b">
   <meta property="og:title" content="Audacity Studio — The artist is still you.">
-  <meta property="og:description" content="Record your own takes, bring in Suno stems and mix them side by side. Available for Mac, with previews for Windows and Linux.">
+  <meta property="og:description" content="Split stems locally, repair recordings and mix your takes with Suno tracks. Get the free Mac app or try Desktop Preview for Windows and Linux.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://themarco.github.io/Audacity-Studio/assets/social.jpg">
   <meta property="og:image:width" content="1200">
@@ -41,6 +41,7 @@
     <nav id="navigation" aria-label="Main">
       <a href="#studio">Studio</a>
       <a href="#tools">AI &amp; MCP</a>
+      <a href="#ai-audio">What’s next</a>
       <a href="manual/index.html">Manual</a>
       <a href="#faq">FAQ</a>
     </nav>
@@ -55,7 +56,7 @@
       <div class="hero-copy">
         <a class="version" href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.9"><span><i></i>Mac 4.0.9</span>What’s new<svg aria-hidden="true"><use href="#next"/></svg></a>
         <h1 id="heading">Audacity,<br><span>remastered.</span></h1>
-        <p class="lead">A free, AI-first audio editor. Record your own takes, bring in Suno stems and mix them side by side.</p>
+        <p class="lead">A free, AI-first audio editor. Split stems on your computer, bring in tracks from Suno and mix them with your own takes.</p>
         <div class="actions">
           <a class="button primary" href="#download"><svg aria-hidden="true"><use href="#download-icon"/></svg>Download</a>
           <a class="button listen" href="film/"><svg aria-hidden="true"><use href="#play"/></svg>Watch film</a>
@@ -147,6 +148,49 @@
       </figure>
     </section>
 
+    <section class="audio-tour wrap" id="ai-audio" aria-labelledby="audio-title">
+      <div class="audio-copy">
+        <p class="eyebrow">In development</p>
+        <h2 id="audio-title">AI Audio <span class="spectrum">Tools.</span></h2>
+        <p class="availability">Available in <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/docs/local-audio-tools.md#build-and-verify">source builds</a> only. The current downloads include <a href="#restoration">Restore</a> and <a href="manual/#split-stems">Split Stems</a>.</p>
+        <div class="choices" role="group" aria-label="Explore AI Audio Tools" hidden></div>
+        <div class="audio-panels" aria-live="polite">
+          <article data-topic="Timing" data-mac="timing" data-desktop="moves" data-alt="Neural Quantize with grid, strength, swing and timing controls">
+            <h3>Neural Quantize</h3>
+            <p>Pull a bass line toward the grid with just the right amount of swing, or let it follow the drummer. Link up to 16 tracks so every drum mic moves together. Listen before you apply.</p>
+            <a class="detail-link" href="manual/#neural-quantize">Align a performance <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </article>
+          <article data-topic="Speech" data-mac="speech" data-desktop="speech" data-alt="Speech Cleanup with a speech waveform and controls for noise, room reflections and wind">
+            <h3>Speech Cleanup</h3>
+            <p>Reduce wind, room reflections and noise without a noise sample. Switch between the original and the result mid‑sentence. Try Voice Isolation for a busy background or Speech Detail for a muffled call.</p>
+            <a class="detail-link" href="manual/#local-audio">Clean up an interview <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </article>
+          <article data-topic="ComfyUI" data-mac="workflow" data-desktop="workflow" data-alt="ComfyUI preview with separate left and right outputs ready to add as tracks">
+            <h3>ComfyUI workflows</h3>
+            <p>Send a selection to ComfyUI running on your computer. Blend one result with the original or audition up to 12 separate parts. Add them as aligned tracks and undo the whole edit in one step.</p>
+            <a class="detail-link" href="manual/#comfyui">Try a two-track workflow <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </article>
+          <article data-topic="Models" data-mac="models" data-desktop="models" data-alt="Model Manager listing speech, timing and stem separation models with download sizes">
+            <h3>Model Manager</h3>
+            <p>Choose which speech, timing and stem separation models to keep on your computer. Verify or repair a download, work offline and free up space later without changing the audio in your projects.</p>
+            <a class="detail-link" href="manual/#model-manager">Manage local models <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </article>
+        </div>
+      </div>
+      <figure>
+        <figcaption class="audio-platform" hidden>
+          <div role="group" aria-label="Choose editor layout">
+            <button type="button" data-platform="mac" aria-pressed="true">Mac</button>
+            <button type="button" data-platform="desktop" aria-pressed="false">Windows &amp; Linux</button>
+          </div>
+        </figcaption>
+        <a class="audio-preview" href="assets/screens/audio-mac-timing.webp" data-full aria-label="Enlarge Neural Quantize on Mac">
+          <span class="audio-zoom"><svg aria-hidden="true"><use href="#zoom"/></svg> Enlarge</span>
+          <img src="assets/screens/audio-mac-timing.webp" width="1524" height="1160" loading="lazy" alt="Neural Quantize on Mac with grid, strength, swing and timing controls">
+        </a>
+      </figure>
+    </section>
+
     <section class="wrap faq" id="faq" aria-labelledby="questions">
       <div>
         <p class="eyebrow">Getting started</p>
@@ -158,13 +202,15 @@
         <details><summary>How does it relate to Audacity?</summary><p>Audacity Studio is an independent, open-source editor built on the <a href="https://www.audacityteam.org/">Audacity</a> C++ audio engine. The Mac app uses SwiftUI and Metal. Windows and Linux run the engine in a separate process for project files, analysis and effects. The <a href="https://github.com/TheMarco/Audacity-Studio">source code</a> is available under the GPLv3.</p></details>
         <details><summary>Does Studio get fixes from Audacity?</summary><p>Yes. We review changes to Audacity’s C++ engine and adapt relevant fixes for Studio. GitHub counts commits across both projects, including changes to Audacity’s own interface. Our <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/docs/engine-updates.md">engine update history</a> shows which fixes we’ve tested and whether they’re in a published release.</p></details>
         <details><summary>Can I split a song into stems without an account?</summary><p>Yes. On <a href="manual/?platform=mac#split-stems">Mac</a> or <a href="manual/?platform=desktop#split-stems">Windows and Linux</a>, right-click a waveform or clip and choose <strong>Split Stems…</strong> to create two, four or six tracks. After the first model download, separation works offline. Your audio stays on your computer.</p></details>
-        <details><summary>Can I fix a clipped recording?</summary><p>Clip Fix can soften distortion from flattened peaks. Severe clipping can leave too little detail to recover. <a href="#restoration">Hear an example</a> or follow the steps for <a href="manual/?platform=mac#restoration">Mac</a> or <a href="manual/?platform=desktop#restoration">Windows and Linux</a>.</p></details>
+        <details><summary>Can I fix a clipped recording?</summary><p>Start with Clip Fix in Restore. <a href="#restoration">Hear an example</a> or follow the steps for <a href="manual/?platform=mac#restoration">Mac</a> or <a href="manual/?platform=desktop#restoration">Windows and Linux</a>. Source builds also offer <a href="manual/#rebuild-peaks">Rebuild Peaks</a>, which learns from intact peaks in the same take. Severe clipping can leave too little detail to recover.</p></details>
+        <details><summary>Do I need to record background noise first?</summary><p>For steady hiss, use a brief pause in the recording to <a href="manual/#noise-print">capture a noise print</a> in Restore. If there’s no clean pause, <a href="manual/#local-audio">Speech Cleanup</a> in the development builds can reduce background noise without a sample.</p></details>
+        <details><summary>Where can I try Neural Quantize?</summary><p>To try it now, <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/docs/local-audio-tools.md#build-and-verify">build Studio from source</a>. Select a recording, right-click the clip and choose <a href="manual/#neural-quantize">Neural Quantize…</a>. Mac 4.0.9 and Desktop Preview 0.4.3 predate this tool.</p></details>
         <details><summary>Will it run on my Mac?</summary><p>You need a Mac with Apple silicon and macOS 14 Sonoma or later. In the Apple menu, choose About This Mac to check your chip and macOS version.</p></details>
         <details><summary>How far along are Windows and Linux?</summary><p>The <a href="#desktop">0.4.3 preview</a> includes recording, waveform and multitrack editing, Restore Audio, spectral repair, local stem separation, automation, AI Studio and a local MCP server. The installers passed automated checks on both platforms. Audio hardware coverage is still limited. The preview has a different interface and project format from the Mac app. Keep your originals and save test sessions separately.</p></details>
         <details><summary>Can I open my existing projects?</summary><p>On Mac, choose File → Open Project for .aup3 or .aup4. In Desktop Preview, use Import to bring in rendered tracks. Save as .asdp to keep editable preview sessions. Export .aup3 to move tracks and markers between editors. Some effects and fades become part of the audio, so keep the source project.</p></details>
         <details><summary>Can I use my own plug-ins?</summary><p>Mac supports Audio Units, VST3 and Nyquist. Windows and Linux offer built-in real-time racks and compatible VST3 processors through Source FX. Source FX renders changes and keeps the original audio. The preview doesn’t open live vendor plug-in windows or support Mac Audio Units.</p></details>
         <details><summary>How do I update Studio?</summary><p>On Mac 4.0.5 or later, choose Audacity Studio → Check for Updates… For earlier versions, quit Studio and replace the app in Applications. On Windows and Linux, open Updates in the footer. The EXE, MSI and AppImage support signed updates. Use your package manager to install a newer .deb.</p></details>
-        <details><summary>Do I need an internet connection?</summary><p>The editor and Mac Voices work locally. Connect a remote service only when you want to use it. Studio supports compatible Model Context Protocol (MCP) servers, with each provider deciding which tools to offer.</p></details>
+        <details><summary>Do I need an internet connection?</summary><p>Recording, editing and mixing work offline. Split Stems and the built-in AI Audio Tools in development run locally once you’ve downloaded the models you need. Online providers such as Suno require a connection. A local <a href="manual/#comfyui">ComfyUI workflow</a> can also use external services, depending on its nodes.</p></details>
       </div>
     </section>
 
@@ -200,6 +246,7 @@
           <div class="file-info"><a href="manual/?platform=desktop#desktop">Installation guide</a><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.3/SHA256SUMS.txt">SHA-256</a><a href="https://github.com/TheMarco/Audacity-Studio/actions/runs/51536147169">Build results</a><a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.3">Release notes</a></div>
         </div>
       </div>
+      <p class="download-note">Looking for Neural Quantize? <a href="#ai-audio">See what’s in development.</a></p>
     </section>
   </main>
 

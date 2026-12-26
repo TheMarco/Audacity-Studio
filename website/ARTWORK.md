@@ -6,7 +6,7 @@ Manrope is distributed with its SIL Open Font License in assets/fonts/Manrope-LI
 
 The Windows and Linux preview screenshot shows the shared Desktop Preview 0.4.0 interface playing its built-in Midnight demo in a local Chromium session using system playback. The other workspace screenshots show the Mac app.
 
-## Local audio tools in the manual
+## Local audio tools on the homepage and in the manual
 
 The eight `assets/screens/audio-*.webp` screenshots show development builds. The Mac captures use the SwiftUI sheets in an offscreen test window. The Windows and Linux captures use the shared desktop interface in Chromium with an emulated native bridge and the packaged processing worker. The examples use synthetic speech and test pulses. The two ComfyUI previews show the results of processing stereo test pulses with the bundled channel split example on a local ComfyUI server. Model storage and acceleration options depend on the computer.
 
