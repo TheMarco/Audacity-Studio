@@ -8,7 +8,7 @@ The Windows and Linux preview screenshot shows the shared Desktop Preview 0.4.0 
 
 ## Local audio tools on the homepage and in the manual
 
-The eight `assets/screens/audio-*.webp` screenshots show development builds. The Mac captures use the SwiftUI sheets in an offscreen test window. The Windows and Linux captures use the shared desktop interface in Chromium with an emulated native bridge and the packaged processing worker. The examples use synthetic speech and test pulses. The two ComfyUI previews show the results of processing stereo test pulses with the bundled channel split example on a local ComfyUI server. Model storage and acceleration options depend on the computer.
+The ten `assets/screens/audio-*.webp` screenshots show the tools included in Mac 4.0.10 and Desktop Preview 0.4.4. The Mac captures use the SwiftUI sheets in an offscreen test window. The Windows and Linux captures use the shared desktop interface in Chromium with an emulated native bridge and the packaged processing worker. The examples use synthetic speech and test pulses. The desktop Rebuild Peaks screen shows a measured +1.08 dBFS result from nine clipped test pulses. The two ComfyUI previews show the results of processing stereo test pulses with the bundled channel split example on a local ComfyUI server. Model storage and acceleration options depend on the computer.
 
 ## Restoration example
 

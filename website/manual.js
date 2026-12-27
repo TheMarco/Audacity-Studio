@@ -80,9 +80,10 @@ for (const button of buttons) {
     if (next === edition) return;
     // Read the current section before reflow. Scroll events can lag behind a direct link.
     const anchor = target();
-    // Focusing a sticky button can center it in the viewport and displace the heading.
+    // Focusing a sticky button can shift the heading below the viewport center
+    // by the space reserved for the platform chooser on small screens.
     const anchorTop = anchor?.getBoundingClientRect().top;
-    const nearAnchor = anchorTop >= -60 && anchorTop <= window.innerHeight * 0.55;
+    const nearAnchor = anchorTop >= -60 && anchorTop <= window.innerHeight * 0.55 + chooser.offsetHeight;
     const linked = nearAnchor && !anchor.closest('[hidden]') && anchor.closest('section');
     const current = linked || readingPosition()?.section;
     const topic = linked ? anchor : Array.from(current?.querySelectorAll('h3[id],h4[id]') || [])
@@ -92,10 +93,10 @@ for (const button of buttons) {
     selectEdition(next);
     // Keep the reader on the same topic, including the two installation chapters.
     let chapter = topic || current;
-    if (current?.dataset.exclusive && next !== 'both') {
-      chapter = document.getElementById(next === 'desktop' ? 'desktop' : 'install');
-    } else if (topic?.closest('[hidden]') && topic.dataset.counterpart) {
+    if (topic?.closest('[hidden]') && topic.dataset.counterpart) {
       chapter = document.getElementById(topic.dataset.counterpart);
+    } else if (current?.dataset.exclusive && current.hidden) {
+      chapter = document.getElementById(next === 'desktop' ? 'desktop' : 'install');
     }
     const follow = chapter && !chapter.closest('[hidden]');
     url.hash = follow ? chapter.id : '';

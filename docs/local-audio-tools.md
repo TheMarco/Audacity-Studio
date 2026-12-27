@@ -1,6 +1,6 @@
 # Local audio tools
 
-These instructions cover the source builds following Mac 4.0.9 and Desktop Preview 0.4.3. [Explore the tools](https://themarco.github.io/Audacity-Studio/#ai-audio) or follow the illustrated steps for [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio).
+AI Audio Tools ship with Mac 4.0.10 and Desktop Preview 0.4.4. The installers include the processing worker. Only the models you use need a separate download. [Explore the tools](https://themarco.github.io/Audacity-Studio/#ai-audio) or follow the illustrated steps for [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio).
 
 | Action | Mac | Windows and Linux |
 | --- | --- | --- |

@@ -221,9 +221,9 @@ h2{font-size:clamp(43px,4.8vw,72px);line-height:1.065;letter-spacing:-.062em}
 .audio-tour h2{font-size:clamp(40px,4.5vw,65px)}
 .availability,.audio-panels p{color:var(--muted);font-size:clamp(16px,1.25vw,18px);line-height:1.65;letter-spacing:-.015em;text-wrap:pretty}
 .availability{margin-top:18px}
-.availability a,.download-note a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
-.audio-tour .choices{margin-block:30px 21px;justify-content:flex-start;gap:3px}
-.audio-tour .choices button{padding:10px clamp(9px,.95vw,15px)}
+.download-note a{display:inline-block;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.audio-tour .choices{max-width:455px;margin-block:30px 21px;justify-content:flex-start;gap:3px}
+.audio-tour .choices button{flex:1 0 auto;padding:10px 6px}
 .audio-panels{display:grid;gap:24px}
 /* Reserve the tallest description so the controls stay still while switching tools. */
 .audio-panels article[aria-hidden]{grid-area:1/1}
@@ -261,7 +261,7 @@ h2{font-size:clamp(43px,4.8vw,72px);line-height:1.065;letter-spacing:-.062em}
 .downloads h4{font-size:20px}
 .downloads h3 span{font-size:13px;color:#63dfbe;font-weight:700;letter-spacing:0}
 .download .downloads p{font-size:15px;margin-top:4px}
-.download .download-note{font-size:15px;margin-top:36px}
+.download .download-note{font-size:15px;margin-top:36px;text-wrap:balance}
 .downloads .button{min-height:47px;font-size:15px;padding-inline:22px}
 #preview-downloads{border-top:1px solid var(--line);margin-top:34px;padding-top:30px}
 #preview-downloads h3 span{color:#c3a4ff}
@@ -324,7 +324,6 @@ input[type=range]{cursor:pointer;accent-color:#459fff}
   .audio-copy,.audio-tour figure{grid-column:1;grid-row:auto}
   .audio-tour h2{font-size:clamp(38px,8vw,56px)}
   .audio-tour .choices{margin-block:20px 18px}
-  .audio-tour .choices button{padding-inline:clamp(8px,2.7vw,18px)}
   .desktop-copy,.desktop .screen{grid-column:1;grid-row:auto}
   .desktop h2 br{display:none}
   .feature-copy{padding-right:0}
@@ -375,7 +374,7 @@ input[type=range]{cursor:pointer;accent-color:#459fff}
   #reset-mix{margin:8px auto 0}
 }
 @media(max-width:370px){
-  .audio-tour .choices button{padding-inline:7px;font-size:12px}
+  .audio-tour .choices button{padding-inline:4px;font-size:12px}
   .audio-platform button{padding-inline:9px}
   .hero .button{padding:0 10px;font-size:12px}
   .hero h1{font-size:14.6vw}
@@ -409,7 +408,6 @@ input[type=range]{cursor:pointer;accent-color:#459fff}
 .guide [data-edition=desktop]{--editor-color:#70e1ce}
 .guide section .edition-name{font-size:14px;line-height:1.4;letter-spacing:.02em;font-weight:800;color:var(--editor-color);margin:0;break-after:avoid}
 .guide .build-note{padding:16px 20px;border-radius:12px;background:#152134;color:#d0dced}
-.manual .source-label{display:inline-block;color:#99c9ff;font-size:11px;font-weight:700;letter-spacing:.01em;margin-left:5px;vertical-align:middle;white-space:nowrap}
 .guide code{color:#dbe7fa;overflow-wrap:anywhere;font-size:.91em}
 .guide section p,.guide section ul,.guide section ol,.guide table{margin:18px 0 0}
 .guide section h3+p,.guide section h4+p,.guide section .edition-name+*{margin-top:8px}

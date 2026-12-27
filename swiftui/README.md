@@ -1,4 +1,4 @@
-# Audacity Studio 4.0.9 for macOS
+# Audacity Studio 4.0.10 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
@@ -93,17 +93,19 @@ The optional local [Audio Separator CLI](https://github.com/nomadkaraoke/python-
 
 With uv installed, use `uv tool install --python 3.12 'audio-separator[cpu]==0.49.2'`. Studio looks in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Use **Choose Tool…** to point to another local `audio-separator` executable. The CLI may download models on first use. Review the chosen model’s terms before use.
 
-### Local audio tools in source builds
+### AI Audio Tools
 
-Build with `scripts/build_app.sh` to include the background audio helper. SwiftPM by itself builds the editor without that helper. The script creates a Python 3.12 environment under the engine build directory. To use an existing environment with [the required packages](../desktop/stems/requirements.txt), set `STUDIO_AUDIO_PYTHON` to its Python executable.
+The signed app includes the background audio helper. Download models on first use. ComfyUI requires a separate local installation.
+
+When building from source, use `scripts/build_app.sh` to include the helper. SwiftPM by itself builds the editor without that helper. The script creates a Python 3.12 environment under the engine build directory. To use an existing environment with [the required packages](../desktop/stems/requirements.txt), set `STUDIO_AUDIO_PYTHON` to its Python executable.
 
 Select a range inside one clip and choose **Effects → AI Audio Tools…**. Use **Speech Cleanup** without a noise print, **Voice Isolation** for the main speaker, **Speech Detail** for a narrowband source or **Rebuild Peaks** for short flat tops. **Effects → Neural Quantize…** aligns recorded attacks to a rhythmic grid or a reference track. Expand **Detection & linked tracks** to move other microphones with the same timing. One Undo restores every affected clip, including any pitch or speed settings rendered by the edit.
 
-Open **AI & MCP → Model Manager…** to download, verify, repair or remove models. Built-in tools work offline with the required files in place. See the [Mac walkthrough](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or the [processing guide](../docs/local-audio-tools.md) for ComfyUI setup, model sources, limits and test commands. Mac 4.0.9 predates these tools.
+Open **AI & MCP → Model Manager…** to download, verify, repair or remove models. Built-in tools work offline with the required files in place. See the [Mac walkthrough](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or the [processing guide](../docs/local-audio-tools.md) for ComfyUI setup, model sources, limits and test commands.
 
 ### Restore audio
 
-**Mac 4.0.9** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
+**Mac 4.0.10** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
 
 **Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
 
@@ -169,7 +171,7 @@ export STUDIO_DIST_DIR="$PWD/swiftui/dist/qt-sdk"
 ./swiftui/scripts/build_app.sh
 ```
 
-Mac 4.0.9 imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
+Mac 4.0.10 imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
 
 ### Run the engine and editor tests
 
