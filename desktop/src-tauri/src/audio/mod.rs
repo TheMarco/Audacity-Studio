@@ -90,7 +90,9 @@ impl Timing {
     // asleep as queued input. Trimming by that delay can remove the first
     // beat of an overdub. CPAL 0.15 requests a 100 ms ALSA buffer on Auto.
     fn alsa_input_delay(&self, reported: Duration, block: Duration, buffer: Duration) -> Duration {
-        if reported > block + buffer.max(Duration::from_millis(50)) {
+        // A nonempty capture block cannot have zero elapsed time. Some
+        // Pulse monitors return zero for both clocks on the first callback.
+        if reported.is_zero() || reported > block + buffer.max(Duration::from_millis(50)) {
             self.estimated.store(true, Release);
             block
         } else {
@@ -100,7 +102,12 @@ impl Timing {
     fn alsa_output_delay(&self, reported: Duration, block: Duration, buffer: Duration) -> Duration {
         if self.estimated.load(Acquire) {
             // The new callback's frames aren't already in the playback queue.
-            reported.min(buffer.saturating_sub(block))
+            let queued = buffer.saturating_sub(block);
+            if reported.is_zero() {
+                queued
+            } else {
+                reported.min(queued)
+            }
         } else {
             reported
         }
@@ -1049,6 +1056,16 @@ mod tests {
         }
         let [l, r] = m.next();
         assert!((l - 0.25).abs() < 0.001 && r.abs() < 0.001);
+    }
+    #[test]
+    fn missing_alsa_clocks_account_for_both_buffers() {
+        let t = Timing::default();
+        let ms = Duration::from_millis;
+        assert_eq!(t.alsa_output_delay(ms(0), ms(25), ms(100)), ms(0));
+        assert_eq!(t.alsa_input_delay(ms(0), ms(52), ms(100)), ms(52));
+        assert!(t.estimated.load(Acquire));
+        assert_eq!(t.alsa_output_delay(ms(0), ms(25), ms(100)), ms(75));
+        assert_eq!(t.alsa_output_delay(ms(0), ms(100), ms(100)), ms(0));
     }
     #[test]
     fn stale_alsa_queue_does_not_cut_a_cold_overdub() {
