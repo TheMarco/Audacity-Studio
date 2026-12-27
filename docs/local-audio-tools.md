@@ -1,6 +1,6 @@
 # Local audio tools
 
-AI Audio Tools ship with Mac 4.0.10 and Desktop Preview 0.4.4. The installers include the processing worker. Only the models you use need a separate download. [Explore the tools](https://themarco.github.io/Audacity-Studio/#ai-audio) or follow the illustrated steps for [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio).
+AI Audio Tools first shipped with Mac 4.0.10 and Desktop Preview 0.4.4. The installers include the processing worker. Only the models you use need a separate download. [Explore the tools](https://themarco.github.io/Audacity-Studio/#ai-audio) or follow the illustrated steps for [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio).
 
 | Action | Mac | Windows and Linux |
 | --- | --- | --- |
@@ -38,6 +38,12 @@ Choose a steady kick or close microphone. Try **Project grid**, the project's BP
 - Yellow lines in the preview indicate shifts. The renderer protects the starts of attacks, limits movement near other attacks and the edges, and combines overlapping waveform segments between hits. It keeps the sample count fixed and aims to preserve pitch. One Undo restores the entire group.
 
 Audio is processed before playback gain and mixer effects. On Mac, applying renders pitch and speed changes on the affected clips and retains their volume envelopes. On desktop, resolve Source FX in the track inspector before editing. Wait for a recording to finish or recover before starting an edit.
+
+## Checking separated tracks
+
+In Mac 4.0.11 the progress bar covers the entire queue. When you split multiple clips from one soloed track and mute the original, Solo follows each clip to its new tracks. If you split the queue with 4.0.10, check Solo on the second and later groups before exporting.
+
+Desktop Preview 0.4.5 keeps mono sources mono during local separation. Its CPU worker uses smaller batches to reduce peak memory. If memory is tight, try Standard before Fine-tuned. Allow room for temporary audio as well as the finished tracks. [See the controls for each editor](https://themarco.github.io/Audacity-Studio/manual/#split-stems).
 
 ## Models and storage
 

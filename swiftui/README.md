@@ -1,4 +1,4 @@
-# Audacity Studio 4.0.10 for macOS
+# Audacity Studio 4.0.11 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
@@ -8,9 +8,33 @@
 
 Open **Audacity Studio → Check for Updates…** to check immediately, adjust the daily check and automatic installation options, or skip a release. Signed updates download in the background and install on the next normal quit. Cancelling quit keeps the session open and the current version in place. Older versions through 4.0.4 need one manual upgrade. See [shipping updates](../packaging/AUTOMATIC_UPDATES.md) for the release procedure.
 
+## Saving a project safely
+
+Mac 4.0.11 protects the existing project if a first save fails while replacing it. If a save fails, leave the session open, free up space and use **File → Save Project As…** with a fresh name. Reopen the copy and check the end of the recording before removing any older files.
+
 ## Recording recovery
 
+If a close was interrupted and you find `_compact_back` or `_compact_temp` files, back up the whole project folder before reopening it. If you still use 4.0.10, update first. Mac 4.0.11 leaves previous recovery copies and their journals in place.
+
+After a move or an incomplete sync, Studio checks for recovery files from an earlier project with the same name. Leave any `-wal`, `-shm` and `-journal` files intact. If Studio reports a conflict, use **Save Project As…** with another name. See the [illustrated project guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#export).
+
+Press **Stop** before saving, undoing or editing audio. You can add markers and adjust the mix during a take. Closing a project or quitting while recording asks for confirmation.
+
 If **Recording stopped · Take not saved** appears, Studio has stopped capturing audio. Leave the project open, free up disk space, click **Retry** and save. Check the end of your take before continuing. **Discard Recording** permanently removes only the pending take after confirmation.
+
+**Check recording** includes the time of the first detected input dropout. Listen there before continuing. Studio fills known gaps with silence to keep the rest of the take in time. A device may report a dropout without saying how many frames went missing.
+
+## Importing recordings
+
+Supported audio streams in one movie open on separate tracks. Leading silence in the movie’s edit list preserves the timing of delayed dialogue. Fragmented AAC without reliable gapless information can include a little encoder padding. Listen to the start before trimming it.
+
+Studio checks declared media lengths before attaching a decoded track. An incomplete stem cancels the entire group. Download the file again and retry. Some streams do not declare a length, so also check the end of interrupted recordings by ear.
+
+## Export resolution
+
+If you exported AIFF with Mac 4.0.10, re-export from your original project. That release wrote 8-bit AIFF. Changing the bit depth of an existing export cannot restore the missing detail.
+
+Studio defaults to 16-bit PCM for WAV, AIFF and FLAC. The **Bit Depth** menu also offers 24-bit PCM for all three and 32-bit float for WAV and AIFF. The same setting applies to mixes, selections, tracks and markers.
 
 ## Architecture
 
@@ -89,6 +113,8 @@ Studio uses the original engine if the installed weights differ from the support
 
 **Include more clips** queues other project clips. Studio splits them one at a time. **Cancel** stops the current clip and keeps completed ones. **Resume Queue** retries unfinished clips while the sheet remains open. Each completed clip has its own Undo.
 
+The progress bar covers the entire queue. If you mute a soloed source, every clip in that queue inherits Solo on its new tracks. For queues split with 4.0.10, check the Solo buttons on the stems of the second and later clips from that track before exporting. Enable Solo on any missing parts.
+
 The optional local [Audio Separator CLI](https://github.com/nomadkaraoke/python-audio-separator#installation) and FFmpeg enable three more choices. **BS-RoFormer** isolates vocals. **Lead & backing vocals** uses Mel-Band RoFormer on the Demucs vocal track and keeps the instrumental. **Individual drums** runs DrumSep on the Demucs drum track, returning kick, snare, toms, hi-hat, ride, crash and the remaining mix.
 
 With uv installed, use `uv tool install --python 3.12 'audio-separator[cpu]==0.49.2'`. Studio looks in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. Use **Choose Tool…** to point to another local `audio-separator` executable. The CLI may download models on first use. Review the chosen model’s terms before use.
@@ -105,7 +131,7 @@ Open **AI & MCP → Model Manager…** to download, verify, repair or remove mod
 
 ### Restore audio
 
-**Mac 4.0.10** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
+**Mac 4.0.11** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
 
 **Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
 
@@ -171,7 +197,7 @@ export STUDIO_DIST_DIR="$PWD/swiftui/dist/qt-sdk"
 ./swiftui/scripts/build_app.sh
 ```
 
-Mac 4.0.10 imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
+Mac 4.0.11 imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
 
 ### Run the engine and editor tests
 

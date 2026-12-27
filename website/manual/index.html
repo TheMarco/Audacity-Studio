@@ -54,7 +54,7 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Mac 4.0.10 · Desktop Preview 0.4.4</p>
+      <p class="eyebrow">Mac 4.0.11 · Desktop Preview 0.4.5</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Follow the instructions for your editor, or choose <strong>Both</strong> to compare layouts. Click a screenshot to see the full workspace.</p>
 <section id="install" data-exclusive="mac">
@@ -73,9 +73,9 @@
 
 <section id="desktop" data-exclusive="desktop">
 <h2>Install on Windows and Linux</h2>
-<p>Desktop Preview 0.4.4 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
+<p>Desktop Preview 0.4.5 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
 <h3>Install the preview</h3>
-<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.4/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.4">preview release</a>.</p>
+<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.5">preview release</a>.</p>
 <ul>
 <li><strong>Windows x64</strong> requires WebView2. Run the setup EXE or choose the MSI if you use Windows Installer. Install only one.</li>
 <li><strong>Linux x64</strong> was tested on Ubuntu 24.04. Open the .deb in your package manager, or make the AppImage executable and run it. The AppImage needs GTK 3, WebKitGTK 4.1 and the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/src-tauri/engine.conf.json">listed audio libraries</a>.</li>
@@ -96,7 +96,8 @@
 <li>Drag a recording onto the timeline or choose File → Import → Audio Files.</li>
 <li>Choose Save Project. To try a different edit while keeping the original, use Save Project As.</li>
 </ol>
-<p>Mac 4.0.10 opens mono and stereo AAC and M4A files, including Apple Lossless, directly. M4A export still requires FFmpeg.</p>
+<p>Mac 4.0.11 opens mono and stereo AAC and M4A files, including Apple Lossless, directly. M4A export still requires FFmpeg.</p>
+<p>When a movie has separate audio streams, Studio imports each supported stream on its own track. Leading silence keeps delayed dialogue in sync. Some fragmented AAC files have no reliable trimming information. Studio keeps the encoder padding in those files so you can check the first sound before trimming.</p>
 <p>The numbers on the display describe your project. A new session uses 120 BPM, 4/4 and 48 kHz by default. Click the tempo area to change the grid tempo or time signature. Importing a song leaves its original speed intact.</p>
 </div>
 <div data-edition="desktop">
@@ -109,7 +110,9 @@
 <li>Click <strong>Save</strong> to keep an editable .asdp session. Use <strong>Export</strong> when you want a file to play elsewhere.</li>
 </ol>
 <p>The interval beside <strong>Snap</strong> opens grid settings. Choose a time interval or set a tempo, time signature and note division.</p>
+<p>Multichannel audio opens on separate numbered tracks in file order. A stereo recording stays on one stereo track. Solo each track to identify the microphones, then set the levels and pan before exporting a stereo mix. One Undo removes the entire import.</p>
 </div>
+<p>If Studio reports incomplete audio, download or copy the file again before editing. When one stem fails to load, the group stays out of the project. Check the end of recordings from interrupted downloads, especially when the format has no reliable length information.</p>
 </section>
 
 <section id="recording">
@@ -129,7 +132,10 @@
 <li>Click the ruler where the take should start, or press <kbd>Home</kbd> to go to the beginning.</li>
 <li>Click Record. When you finish, click Stop and save the project.</li>
 </ol>
-<p class="build-note">In Mac 4.0.10, <strong>Recording stopped · Take not saved</strong> means capture has ended. Keep the project open, free up disk space, click <strong>Retry</strong> and save the project. Retry keeps the audio captured before the failure. If you try to quit, choose <strong>Keep Project Open</strong> to return to the take. Confirm <strong>Discard Recording</strong> only if you want to delete this take permanently. Other edits stay in the project.</p>
+<p>You can add markers and adjust the mix while recording. Press <strong>Stop</strong> before saving, undoing or editing audio. Studio asks before closing a project or quitting during a take.</p>
+<p>If you see <strong>Recording interrupted</strong> on Mac, check the input device and listen to the end of the take before you continue. Studio keeps the audio it received. It waits up to ten seconds for the first samples and stops after three seconds without new samples. A quiet room or a deliberate pause does not trigger this warning.</p>
+<p><strong>Check recording</strong> on Mac means the input dropped out. Listen at the first time shown in the warning. Studio fills gaps of known length with silence to keep the rest of the take in time. If the device did not report the length of a gap, check the timing against your other tracks too.</p>
+<p class="build-note">In Mac 4.0.11, <strong>Recording stopped · Take not saved</strong> means capture has ended. Keep the project open, free up disk space, click <strong>Retry</strong> and save the project. Retry keeps the audio captured before the failure. If you try to quit, choose <strong>Keep Project Open</strong> to return to the take. Confirm <strong>Discard Recording</strong> only if you want to delete this take permanently. Other edits stay in the project.</p>
 <p>Mac 4.0.7 can still show Record after a disk error. If you suspect capture has stopped, keep Studio open, free up space, click <strong>Stop</strong> and check the end of the take before saving.</p>
 <p>For a second take, disarm the first track and arm a new one. Use the Mute and Solo buttons to compare them.</p>
 </div>
@@ -146,6 +152,13 @@
 <li>Click the red <strong>Record</strong> button. Press <kbd>Space</kbd> to stop. Studio adds the take on a new track. Use Mute and Solo to compare takes.</li>
 </ol>
 <p>If a take consistently arrives late, enter a positive value in <strong>Move recording earlier (ms)</strong>. Compatibility mode pauses existing tracks while you record.</p>
+<p>While <strong>Waiting for audio input…</strong> appears, the backing track and clock wait for the first input samples. Start performing when you see <strong>Recording</strong> and the clock advances. If a Linux driver reports missing or stale timing, Studio estimates the delay from the audio buffers. If you see <strong>Input latency estimated</strong>, check the timing of the new take against the backing track.</p>
+<p>Studio waits up to ten seconds for the first input samples. If input stops arriving for three seconds after recording begins, Studio stops and keeps the audio it received. A quiet microphone still sends samples and can record silence. Check the end of an interrupted take before continuing. If a disk write fails, save the recovered take to a drive with free space.</p>
+<p>If Studio shows <strong>Still recording input</strong>, the output stalled but Studio is still capturing your performance. Finish the take and click <strong>Stop</strong>. The backing track and monitoring stay off for the rest of the take. Check timing and playback before recording again.</p>
+<p>If Studio shows <strong>Recording captured</strong>, keep Studio open. Click <strong>Retry</strong> to add the take to the timeline, or <strong>Save WAV…</strong> to keep a separate 32-bit float file. Cancelling the save lets you try again. <strong>Discard Take…</strong> deletes the pending recording after confirmation. Very large WAV files use RF64. You can reopen them with <strong>Import</strong>. Studio reads them in small blocks. You still need enough memory for the decoded tracks, so keep the saved file if you need to switch computers.</p>
+<figure style="max-width:398px"><a href="../assets/screens/desktop-recover.webp"><img loading="lazy" src="../assets/screens/desktop-recover.webp" width="796" height="352" alt="Recording captured dialog with Discard Take, Save WAV and Retry."></a><figcaption>Windows and Linux · Keep Studio open. Retry adds the take to the timeline. Save WAV keeps a separate copy.</figcaption></figure>
+<p>In Compatibility mode, choose <strong>Save Original…</strong> if Studio cannot open a recording. This keeps the original encoded audio for recovery. Studio asks before discarding a take.</p>
+<p>If a take would extend past the 24-hour timeline, Studio moves it earlier on its own track and shows the new start time. Check alignment before mixing.</p>
 </div>
 </section>
 
@@ -177,6 +190,7 @@
 <li>Press <kbd>V</kbd> and click to add volume points. Shift-click a point to remove it. Press <kbd>V</kbd> again to finish.</li>
 <li>Press <kbd>M</kbd> to mark the playhead or a selected range. Open <strong>Markers</strong> in the footer to jump, rename or remove a marker.</li>
 </ul>
+<p>Applying an effect to one clip preserves the extra audio behind other clips’ trim handles. Save a Studio project (<code>.asdp</code>) to keep that audio available for slip edits.</p>
 <h4>Grid and zoom</h4>
 <figure class="guide-detail" style="--x:855;--y:59;--w:245;--h:38">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Fit and zoom beside the Inspector button in the top toolbar"></a>
@@ -202,6 +216,9 @@
 <li>Use Silence Audio to preserve timing or ripple Delete to close the gap. For a quieter phrase, adjust the gain of the selection.</li>
 <li>For steady background noise, select a sample of the noise alone and choose Capture Noise Print. Select the passage to repair, then preview Noise Reduction.</li>
 </ol>
+<h4>Paste audio from a different track</h4>
+<p>Copy the passage, select the destination track and click where it should start. To replace audio, select that range before you paste. Use <strong>Undo</strong> to restore an exact take. Pasting a cut back into a stretched clip can restart time stretching at the edit.</p>
+<p>When tracks use different sample rates, Studio aligns the pasted clips to the destination samples. If a clip is too short to keep even one sample, the paste stops and the selection stays intact. Copy a slightly longer passage or paste into a higher-rate track.</p>
 <h4>Remove a whistle without shortening the recording</h4>
 <p><strong>Requires 4.0.5 or later.</strong> In older versions, Delete can remove the entire time range and shorten your recording.</p>
 <p>Open Waveform and press <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>D</kbd> if the spectrogram is hidden. Drag a rectangle around the whistle in the colored display below the waveform. In Multitrack, press <kbd>B</kbd> and drag over the colored part of the clip.</p>
@@ -231,7 +248,7 @@
 <p class="build-note"><strong>Which version do I have?</strong> The Restore sidebar is available in Mac 4.0.7 and later. Windows and Linux have a separate Restore Audio window in Preview 0.4.1 and later. Older releases have individual effects.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
-<p><strong>In Mac 4.0.10</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
+<p><strong>In Mac 4.0.11</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
 <figure>
   <div class="restore-map mac-map" aria-hidden="true">
     <div class="map-tools"><strong>Restore</strong><b>⌄ Clipping</b><span>Scan for Clipping</span><span>Clip threshold</span><span>Headroom</span><b>Apply Clip Fix</b></div>
@@ -243,7 +260,7 @@
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<p><strong>In Preview 0.4.4</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
+<p><strong>In Preview 0.4.5</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
 <figure>
   <div class="restore-map desktop-map" aria-hidden="true">
     <strong>Restore Audio</strong>
@@ -310,7 +327,7 @@
 
 <section id="local-audio" data-keywords="speech cleanup denoise noise removal no print voice isolation room dereverb rumble wind restoration artificial intelligence super resolution speech detail declip clipping peak model manager offline download ComfyUI workflow API">
 <h2>AI Audio Tools</h2>
-<p class="build-note"><strong>Included in Mac 4.0.10 and Desktop Preview 0.4.4.</strong> Studio includes the audio processor. On first use, download the model for the tool you choose. After that, built-in processing works offline. <a href="#rebuild-peaks">Rebuild Peaks</a> needs no download. <a href="#comfyui">ComfyUI</a> requires a separate local installation.</p>
+<p class="build-note"><strong>Included in Mac 4.0.11 and Desktop Preview 0.4.5.</strong> Studio includes the audio processor. On first use, download the model for the tool you choose. After that, built-in processing works offline. <a href="#rebuild-peaks">Rebuild Peaks</a> needs no download. <a href="#comfyui">ComfyUI</a> requires a separate local installation.</p>
 <p>To clean up an interview, start with a phrase containing both speech and a brief pause. You can hear what happens to the voice and to the background in one pass. Speech Cleanup works without recording a noise sample.</p>
 <div data-edition="mac">
 <h3 class="edition-name" id="local-mac" data-counterpart="local-desktop">Mac</h3>
@@ -437,7 +454,7 @@
 <li>Choose <strong>Download &amp; Split</strong> the first time you use a model. The 2- and 4-stem options share a model. Once it’s on your Mac, choose <strong>Split Stems</strong> to work offline.</li>
 </ol>
 <p>The new tracks start at the same time as the original clip. <strong>Mute original track</strong> silences every clip on that track. Studio leaves it off by default on tracks with multiple clips and starts the stems muted to avoid doubling the mix. Press <kbd>⌘</kbd> <kbd>Z</kbd> once to undo the split.</p>
-<h4>Acceleration and model choices in Mac 4.0.10</h4>
+<h4>Acceleration and model choices in Mac 4.0.11</h4>
 <p>Save the separated tracks with your project if you need the exact same audio later. Repeating an accelerated split can produce small sample differences, even with the same settings.</p>
 <p>For <strong>Vocals &amp; instrumental</strong> or <strong>4 stems</strong>, use the <strong>Model</strong> menu to switch between Standard and Fine-tuned Demucs. The 6-stem option uses its own Demucs model.</p>
 <p>On Apple Silicon, leave <strong>Engine</strong> on <strong>Automatic · Apple Silicon</strong> for faster splitting with any Demucs model. Fine-tuned vocals runs just the vocal model. Fine-tuned four-stem separation runs four models in sequence, so it takes longer. The first split can also take longer while the Mac prepares the model.</p>
@@ -450,11 +467,12 @@
 <li>Individual drums gives you kick, snare, toms, hi-hat, ride, crash and a mix without drums.</li>
 </ul>
 <p>Use <strong>Include more clips</strong> to queue other clips in the project. Studio processes one at a time. <strong>Cancel</strong> stops the active clip and keeps finished clips. Choose <strong>Resume Queue</strong> in the same window to retry unfinished clips. Undo once per finished clip.</p>
+<p>The progress bar covers the whole queue. If you mute a soloed source, all its queued clips pass Solo on to their stems. For queues split with Mac 4.0.10, check Solo on the stems of the second and later clips from that track before exporting. Turn it on for any parts you want to hear.</p>
 <p>If a split stalls or memory runs low, Studio stops the helper. Close other apps or try a shorter clip before retrying.</p>
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<p>In <strong>Desktop Preview 0.4.4</strong>, split a clip locally without an account or credits. For a song generated with Suno, you can also use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
+<p>In <strong>Desktop Preview 0.4.5</strong>, split a clip locally without an account or credits. For a song generated with Suno, you can also use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
 <h4>Split a clip on this computer</h4>
 <ol>
 <li>Right-click the waveform or a Multitrack clip and choose <strong>Split Stems…</strong>, or select a clip and use <strong>Edit → Split Stems…</strong>. Studio processes the whole trimmed clip. Split the clip first to isolate a shorter passage.</li>
@@ -463,6 +481,7 @@
 <li>Check <strong>Mute original track</strong> to hear the new tracks in place of the original. This mutes every clip on the original track. Leave it off to start the stems muted and keep the current mix.</li>
 <li>Choose <strong>Download &amp; Split</strong> the first time, then <strong>Split Stems</strong> for cached models. Audio stays on this computer. Cancel leaves the session unchanged. When finished, the parts appear at the original clip’s position in Multitrack. Press <kbd>Ctrl</kbd> <kbd>Z</kbd> once to undo.</li>
 </ol>
+<p>CPU separation uses less memory. If your computer is low on memory, start with <strong>Standard</strong> for vocals or four stems. The progress bar includes reading the source, separating it and loading the new tracks. Split Stems also keeps mono recordings mono and stereo recordings stereo. Mono stems created in Preview 0.4.4 can play louder than the original. Check the meters before exporting.</p>
 <p><strong>Export → WAV → All tracks as stems</strong> writes the tracks you already have as separate files. It can’t isolate instruments from a finished stereo mix.</p>
 </div>
 </section>
@@ -479,7 +498,7 @@
 <ol>
 <li>Adjust the faders and pan controls. To enter precise values, type gain in dB and pan in percent in the Inspector. Negative pan moves left.</li>
 <li>Open the FX Rack and choose Track FX or Master Bus. Each rack has up to 16 slots. Start with an EQ or compressor and compare with the effect bypassed.</li>
-<li>Use the Effects menu for Audio Units, VST3 and Nyquist. <strong>Repeat Last Effect</strong> (<kbd>⌘</kbd> <kbd>R</kbd>) reuses the previous settings. In Mac 4.0.10, Repeat keeps a single-track edit on the original track. Focus that track and make a new selection. For Band EQ or Spectral Delete, draw a new frequency selection.</li>
+<li>Use the Effects menu for Audio Units, VST3 and Nyquist. <strong>Repeat Last Effect</strong> (<kbd>⌘</kbd> <kbd>R</kbd>) reuses the previous settings. In Mac 4.0.11, Repeat keeps a single-track edit on the original track. Focus that track and make a new selection. For Band EQ or Spectral Delete, draw a new frequency selection.</li>
 <li>Use Mix and Render to New Track to keep an editable version of the arrangement alongside a rendered mix. Solo the render so you hear it once.</li>
 </ol>
 <p class="build-note"><strong>On Mac 4.0.7</strong>, Repeat can also change other selected tracks. For a single-track edit, deselect the other tracks and run the original tool again.</p>
@@ -556,7 +575,7 @@
 <li><strong>fal.ai, Scenario and Replicate.</strong> Use Find a model, search by task and select Set up. If a version is missing, check the provider’s model page for its exact ID.</li>
 <li><strong>Custom MCP servers.</strong> Add the server in Connect. All tools lists the actions the server makes available. Switch to JSON for complex inputs.</li>
 </ul>
-<p>In Mac 4.0.10, changing a local server’s command or arguments clears its saved keys. Enter the keys and environment values for the new command before saving. In Mac 4.0.7, add the new command as a separate server to avoid reusing the previous keys.</p>
+<p>In Mac 4.0.11, changing a local server’s command or arguments clears its saved keys. Enter the keys and environment values for the new command before saving. In Mac 4.0.7, add the new command as a separate server to avoid reusing the previous keys.</p>
 <p>For queued jobs, choose Check progress in Results. Use Get job output if the provider offers a separate download step. Sign out from Connect on shared Macs.</p>
 </div>
 <div data-edition="desktop">
@@ -608,31 +627,45 @@
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>Save the editable project first. Export creates an audio file you can share with someone who doesn’t have Studio.</p>
+<p class="build-note"><strong>Mac 4.0.11 protects the previous project if a first save fails while replacing it.</strong> If a save fails, keep the session open, free up space and choose <strong>File → Save Project As…</strong> with a fresh name. Reopen the new copy and listen to the end of the take before removing an older file.</p>
+<p>After a move or an incomplete sync, a folder may still contain files ending in <code>-wal</code>, <code>-shm</code> or <code>-journal</code>. These can hold unsaved audio. Leave them in place. If Studio finds recovery files with the same name as your new project, choose another name.</p>
+<p>After an interrupted close, keep any <code>_compact_back</code> or <code>_compact_temp</code> files with the project and back up the whole folder. If you still use 4.0.10, update before reopening the project. Mac 4.0.11 leaves earlier recovery copies intact.</p>
+<p>If Studio says a project is already open, close it in the other editor first. If a sync service moves or replaces your open project, choose <strong>Save Project As…</strong> and use a new name. If an export stops because the destination changed, check the newer file before trying again.</p>
+<p>If Studio offers recovery when you open a project, choose <strong>Recover Copy</strong> to hear the unsaved edits. Choose <strong>Open Last Saved Copy</strong> to check the earlier version, when available. Save the version you want under a new name.</p>
 <figure class="guide-detail" style="--x:1065;--y:23;--w:103;--h:43">
 <a href="../assets/screens/multitrack.webp"><img src="../assets/screens/multitrack.webp" loading="lazy" width="2920" height="1800" alt="Blue Export button at the top right"></a>
 <figcaption>Mac · The blue Export button also opens the export controls.</figcaption>
 </figure>
 <ol>
 <li>Listen through the mix, check the fades and choose Edit Metadata Tags to add the title and artist.</li>
-<li>Choose File → Export → Export Audio. Pick the format, sample rate, bit depth and channels required for delivery.</li>
+<li>Choose File → Export → Export Audio. Choose the format and sample rate. For a mix, selection or marker export, also choose mono or stereo.</li>
 <li>Use Export Multiple for chapters or loop packs, or Export Labels and Markers for a cue sheet.</li>
 <li>Open the exported file in another player and check the start, end and loudness.</li>
 </ol>
+<p class="build-note"><strong>Exported AIFF in Mac 4.0.10?</strong> That version wrote 8-bit audio. Re-export from the original project in 4.0.11. Converting the 8-bit file cannot restore the missing detail.</p>
+<p>The Mac <strong>Bit Depth</strong> menu offers 16-bit or 24-bit PCM for WAV, AIFF and FLAC. WAV and AIFF also offer 32-bit float to preserve peaks above 0 dBFS during further editing. The setting applies to Export Multiple too.</p>
+<figure style="max-width:490px"><a href="../assets/screens/mac-export.webp"><img loading="lazy" src="../assets/screens/mac-export.webp" width="980" height="720" alt="Mac Export Audio sheet with WAV, 48,000 Hz, 16-bit PCM and stereo selected."></a><figcaption>Mac · Choose the format first, then set Bit Depth. WAV, AIFF and FLAC default to 16-bit PCM.</figcaption></figure>
 <p>Keep the .aup3 or .aup4 file for revisions. For repeated exports, explore Macros and Batch Processing.</p>
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
 <p>Use <strong>Save</strong> for an editable .asdp session. It includes source samples, edits, grid and racks. Open it again with <strong>Import</strong>. For a file to share, choose <strong>Export</strong>.</p>
+<p>If a Linux preview saved a session without the .asdp extension, add it to the filename and import the session again. Studio also recognizes these files when you drop them onto the editor. It adds the matching extension when you save or export. To replace a file, select its full name in the save dialog.</p>
 <figure class="guide-detail" style="--x:926;--y:0;--w:174;--h:59">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Save and Export in the top right"></a>
 <figcaption>Windows and Linux · Use Save to keep editing. Use Export to make a mix or send stems.</figcaption>
 </figure>
 <ul>
 <li><strong>Mix or excerpt.</strong> Choose <strong>Full mix</strong>, <strong>Selected time</strong> across audible tracks, or <strong>Current track</strong>. For WAV, set the sample rate and choose 16-bit, 24-bit or 32-bit float.</li>
+<li><strong>FLAC.</strong> Choose 16-bit or 24-bit PCM under <strong>Resolution</strong>. Both use 48 kHz.</li>
 <li><strong>Aligned tracks.</strong> Choose WAV and <strong>All tracks as stems (.zip)</strong>. Each file starts at zero and includes its track effects. Muted tracks are included. Solo and the master rack are ignored.</li>
 <li><strong>Exchange with Audacity.</strong> Choose <strong>Audacity project</strong> for .aup3. Track effects and fades are rendered. Markers and compatible cuts carry over. Shared master effects cannot be split across tracks. Keep the .asdp for future edits.</li>
 </ul>
+<figure style="max-width:398px"><a href="../assets/screens/desktop-export.webp"><img loading="lazy" src="../assets/screens/desktop-export.webp" width="796" height="668" alt="Windows and Linux Export mix dialog with FLAC, Full mix and 24-bit PCM selected."></a><figcaption>Windows and Linux · Choose FLAC and set Resolution to 24-bit PCM for a higher precision copy.</figcaption></figure>
+<p>If the destination changes during a save or export, choose a new name and try again. If Studio says an Audacity project may be open or need recovery, open it in its original editor and check for unsaved work before replacing it.</p>
 <p>Importing an Audacity project brings in rendered tracks. Check the timing and mix before continuing. To move a session to Mac, use .aup3 or aligned WAV tracks.</p>
+<p><strong>Master effects.</strong> If the Audacity project has active master effects, choose <strong>Stereo mix</strong> to hear all audible tracks together through those effects. Choose <strong>Separate tracks</strong> to edit each part. This keeps individual track effects but bypasses the shared master effects. Check the level before playing, especially if the project used a limiter.</p>
+<p>Imported Audacity tracks retain their extended fader range and use <strong>Balance</strong>. Turning it left reduces the right channel, and vice versa. When you export a desktop track to .aup3, Studio converts its pan to balance and renders the difference into the track. The displayed value can change to keep the same sound. Keep your .asdp to adjust the original pan later.</p>
 </div>
 </section>
 

@@ -26,3 +26,5 @@ Composition: headphones are the center of this asset, fill about 85% of image he
 The 84-second web film is encoded from the 1080p Evolution master, with English WebVTT captions and a poster frame at 0:13. The score and sound design are original. Narration uses Sarah from ElevenLabs. The Suno example uses demonstration data. The spectral repair scene shows an early build of the controls released in 4.0.5.
 
 Archival excerpts come from [Living Stereo (1958)](https://archive.org/details/LivingSt1958) and [Sound Recording and Reproduction (1943)](https://archive.org/details/SoundRec1943) via the Prelinger Archives. Both archive entries carry public-domain labels. The film uses no archival audio.
+
+The 4.0.11 export example in `assets/screens/mac-export.webp` comes from the native SwiftUI export sheet in an offscreen test window. The Desktop Preview 0.4.5 examples in `desktop-export.webp` and `desktop-recover.webp` show the shared Windows and Linux editor dialogs captured in Chromium with the native bridge simulated. The recovery image shows the dialog without an additional device error. All three are lossless WebP captures.

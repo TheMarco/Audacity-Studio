@@ -1,4 +1,4 @@
-# Audacity Studio Desktop Preview 0.4.4
+# Audacity Studio Desktop Preview 0.4.5
 
 The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
@@ -6,10 +6,10 @@ The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker b
 
 ## Install the preview
 
-Choose a [Windows or Linux installer](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.4). The [0.4.4 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/52055123311) passed the Windows and Linux installer checks. [SHA-256 checksums](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.4/SHA256SUMS.txt) are available for all four packages.
+Choose a [Windows or Linux installer](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.5). The [0.4.5 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/52146577049) passed the Windows and Linux installer checks. [SHA-256 checksums](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/SHA256SUMS.txt) are available for all four packages.
 
-- **Windows x64** — Run the [setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.4/Audacity-Studio-Preview_0.4.4_x64-setup.exe) or [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.4/Audacity-Studio-Preview_0.4.4_x64_en-US.msi). Use one installer. WebView2 is required.
-- **Linux x64** — On Ubuntu 24.04, install the [.deb](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.4/Audacity-Studio-Preview_0.4.4_amd64.deb) with your package manager, or make the [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.4/Audacity-Studio-Preview_0.4.4_amd64.AppImage) executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
+- **Windows x64** — Run the [setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/Audacity-Studio-Preview_0.4.5_x64-setup.exe) or [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/Audacity-Studio-Preview_0.4.5_x64_en-US.msi). Use one installer. WebView2 is required.
+- **Linux x64** — On Ubuntu 24.04, install the [.deb](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/Audacity-Studio-Preview_0.4.5_amd64.deb) with your package manager, or make the [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/Audacity-Studio-Preview_0.4.5_amd64.AppImage) executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
 
 The preview installers are unsigned. Studio verifies signed update manifests for the EXE, MSI and AppImage. Keep original projects and save test sessions to separate files.
 
@@ -28,6 +28,7 @@ Use **Mixer** (Ctrl/⌘ 3) to balance tracks and **Meters & Scope** (Ctrl/⌘ 4)
 - Open the **Audacity Studio ▾** menu after loading audio. Pick Multitrack, Mixing, Waveform or Analysis, resize the mixer and inspector by dragging their dividers, and save the layout by name. Double-click a divider to reset it. Alt + Up/Down selects a track. Alt + Left/Right moves between clips.
 - Click the interval beside **Snap** to choose a time interval or musical grid with BPM, time signature and note division. G toggles snapping. Hold Alt during a drag for free positioning.
 - Press **R** for the razor and click a clip to split it. Shift-click cuts every track at that point. **Shift + S** splits all tracks at the playhead. Escape exits the razor. Shift-drag a trimmed clip to slip the audio underneath it.
+- Processing a clip keeps the material behind the trim handles of other clips. If several clips share the same source audio, only the edited copy needs separate samples. Save as an **.asdp** session to keep editing those trims later.
 - Drag a gold corner handle to fade. Hand-drawn envelopes stay editable with **V**. Overlap two clips on one track, then choose **Edit → Crossfade overlap** for an equal-power transition. For pitch-preserving time stretch, Shift-drag the right trim edge or choose **Edit → Stretch clip**. Stretch renders the clip with the Audacity Change Tempo effect and leaves neighboring clips in place.
 - Choose **FX → Realtime FX** or **Mixer → Master FX**. Each track and the master bus can hold 16 built-in filters, including parametric EQ, trim, high-pass, low-pass and notch. Change their order, bypass individual slots and listen. Start with a preset such as Voice clarity or Gentle presence, then save your own named chain. Presets work on both tabs. Rack changes are undoable. **Meters & Scope → Spectrum** shows a live FFT.
 
@@ -41,11 +42,25 @@ When a VST3 moves to another folder or computer, Studio looks for the same plug-
 
 ### Record and export
 
+An imported multichannel WAV or FLAC can produce several numbered tracks. Stereo pairs remain together when the decoder supplies them as a pair. Check the individual channels with Solo and set levels and pan for the stereo mix. The editor has a stereo output bus. One Undo removes all tracks in an import. If an incomplete source is detected, replace that file and retry the whole batch.
+
 Drop WAV stems together to open each on a separate track at zero. Click **Audio** in the footer to select devices, an output pair and a mono input or adjacent stereo pair. Auto selects a supported rate independently for each device. A manual rate requests the same rate on both devices. The native interface supports 32, 44.1, 48, 88.2, 96, 176.4 and 192 kHz when available. The mixer and project clock stay at 48 kHz. Start with Auto for the buffer size and use Compatibility if your device cannot open.
 
 Set the cursor, then click **Record** to overdub while listening to the existing tracks. Stop adds a separate track. Use headphones. Input monitoring is off on launch and can be enabled for the current session. Driver timestamps align the take with playback. If your interface records late, use a positive correction in milliseconds to move takes earlier. A negative correction moves them later. Compatibility mode uses the system webview and pauses playback while recording.
 
+**Waiting for audio input…** means the native device is starting up. Wait for **Recording** and the clock to advance before you play. The backing track waits for the first input buffer. If a Linux driver reports missing or stale timing, Studio estimates the delay from the audio buffers. If you see **Input latency estimated**, check the new take against your backing track before mixing.
+
+If you see **Still recording input**, the output stalled but the input is working. Finish the take and press Stop. Studio keeps recording without the backing track or monitoring until you stop. Check the timing before you start another take.
+
+If native recording stops and **Recording captured** appears, keep Studio open. **Retry** adds the take to the timeline. **Save WAV…** writes a separate 32-bit float file from the recorder without loading the whole take into the editor. Choose a drive with free space. Cancelling the save keeps the take available. **Discard Take…** permanently removes it after confirmation. Takes too large for standard WAV use RF64. Reopen the saved file with **Import**. Studio reads it in small blocks, but the decoded tracks still need enough memory. Keep the original file if you need to open it on another machine.
+
+If Compatibility mode cannot open the take, choose **Save Original…** to keep the encoded recording. Studio asks before discarding a take. If you use the browser editor, confirm that the file downloaded or click **Cancel** to try again.
+
 **Save** writes a self-contained `.asdp` session with source samples, edits, grid and racks. Reopen it with **Import**. **Export** offers the full mix, the selected time across audible tracks, or the current track alone. WAV supports 16-bit, 24-bit and 32-bit float at 44.1, 48, 88.2 or 96 kHz. Rate conversion happens after the 48 kHz mix.
+
+Studio adds the matching extension when saving a session or exporting. If an earlier Linux build saved a Studio session without its extension, drop it onto the editor or add `.asdp` to its name.
+
+**Export → FLAC → Resolution** offers both 16-bit and 24-bit PCM at 48 kHz.
 
 If you close or replace a modified session, choose **Save Project** to save before continuing. Canceling the file picker or encountering a write error leaves your edits open. **Discard** continues without saving.
 
@@ -56,6 +71,7 @@ Right-click a clip in Multitrack or Waveform and choose **Split Stems…**. You 
 - Choose **Vocals & instrumental**, **Drums & backing**, **4 stems** or **6 stems**. The first three share the standard Demucs model (84 MB). Six stems adds separate guitar and piano tracks (55 MB). Fine-tuned vocals and four stems share a 336 MB download. Fine-tuned four stems runs four passes.
 - **Automatic** tries DirectML on Windows. Linux starts on CPU and tries CUDA after you install the optional runtime by selecting **CUDA · NVIDIA** once. CUDA requires compatible NVIDIA drivers, CUDA 12 and cuDNN 9. Allow another 215 MB on Windows or 283 MB on Linux for the runtime download. Choose **CPU** to avoid GPU use. CPU work is limited to four threads.
 - The editor downloads models once to its cache. Audio stays local. Allow temporary disk space for the clip and each stereo stem, plus memory for the new tracks. Cancel leaves the project intact. A successful split opens Multitrack with the stems aligned to the original clip. **Mute original track** affects every clip on that track. Leave it off to keep the current mix and start the stems muted. Undo once to revert the split.
+- Mono clips return mono stems and stereo clips return stereo stems. This keeps the original pan behavior when you switch between a voice recording and its separated parts. The worker still needs stereo scratch space. CPU separation now processes the model in smaller batches to reduce peak memory. If memory is tight, try **Standard** before **Fine-tuned**.
 
 ### Export existing tracks
 
@@ -71,7 +87,7 @@ Use **Edit → Model Manager…** for local downloads, verification, repair and 
 
 ### Restore audio
 
-**Desktop Preview 0.4.4** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
+**Desktop Preview 0.4.5** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
 
 **Desktop Preview 0.4.0** has individual tools. Select a clip or range and press **E** for **Effects**. Search for **Clip Fix**, **Click Removal** or **Repair**. Use **Spectrum** (**B**) to capture a noise print or edit a frequency band. [Follow the Windows and Linux instructions](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration).
 
@@ -88,7 +104,11 @@ Select a clip and open **Effects** (E) to measure loudness, preview a processor 
 
 For broadband noise, open **Spectrum**, highlight a noise-only time range and choose **Capture noise print**. Select the portion to clean, adjust strength and preview it. Apply to the time range or whole clip, then use Undo to compare. Noise reduction analyzes all frequencies in the selected time interval.
 
-**Import** can read Audacity projects as separate rendered tracks. For interchange, choose **Export → Audacity project** to write an .aup3 file. Markers, mixer settings and compatible cuts and gaps carry over. The editor renders track effects and clip fades into the audio. A shared master rack cannot be split across independent tracks. Studio asks before exporting an Audacity project without those master effects. For overlapping clips or audible effect tails in gaps, it keeps a continuous track to preserve the sound. Keep the original .asdp file to retain source samples and editable fades. The native engine also supplies FLAC, MP3 and Ogg export.
+**Import** can read Audacity projects as separate rendered tracks. For interchange, choose **Export → Audacity project** to write an .aup3 file. Markers, volume, mute, solo and compatible cuts and gaps carry over.
+
+Studio offers **Stereo mix** when the source project has active master effects. This renders the audible mix with those effects applied once. **Separate tracks** bypasses shared effects so you can edit the individual parts. Check levels before playback, especially with a limiter on the original mix.
+
+Imported tracks preserve the wider Audacity fader range, including silent channels. On export, Studio translates pan to Audacity balance. It renders the mono level adjustment or stereo channel blend needed to keep the same sound. The balance number may differ from the original pan. Imported Audacity tracks use **Balance** even after you save and reopen the .asdp. The editor renders track effects and clip fades into the audio. A shared master rack cannot be split across independent tracks. Studio asks before exporting an Audacity project without those master effects. For overlapping clips or audible effect tails in gaps, it keeps a continuous track to preserve the sound. Keep the original .asdp file to retain source samples and editable fades. The native engine also supplies FLAC, MP3 and Ogg export.
 
 ### Create and import audio
 
@@ -134,6 +154,8 @@ npm ci
 npm test
 npm run tauri -- dev
 ```
+
+For the optional browser checks, run `python test/editor_interactions.py` with Python Playwright and its Chromium browser installed. Add `--chrome` to use an existing Chrome installation. These checks use a muted browser, temporary audio and a loopback server. They exercise track renaming, drag cancellation, Undo and Redo, and playback ending during a slow save.
 
 On Linux, include the ALSA development headers (`libasound2-dev` on Ubuntu). For a native build, initialize the repository submodules and use the Qt, compiler and OS dependencies in the [engine workflow](../.github/workflows/studio-engine.yml). Set QT_ROOT_DIR to the Qt kit directory and make Qt available to CMake. From the repository root on Linux or in an MSVC developer shell on Windows, run
 
