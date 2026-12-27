@@ -36,7 +36,10 @@ class WorkerTests(unittest.TestCase):
                 worker.main()
             self.assertEqual(download.call_count, 1)
             load.assert_not_called()
-            self.assertTrue(all(Path(call.args[0]).resolve() == Path.cwd() for call in disk.call_args_list))
+            # Windows can report the same temp directory by its short or long name.
+            self.assertEqual(disk.call_count, 3)
+            for call in disk.call_args_list:
+                self.assertTrue(Path(call.args[0]).samefile(tmp), call)
 
     def test_batched_cpu_attention_keeps_full_cross_track_context(self):
         import onnxruntime as ort
