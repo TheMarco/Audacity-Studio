@@ -119,7 +119,7 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @MainActor
-private func isEditingText(in window: NSWindow? = nil) -> Bool {
+func isEditingText(in window: NSWindow? = nil) -> Bool {
     guard let fr = (window ?? NSApp.keyWindow)?.firstResponder else { return false }
     if fr is NSTextView || fr is NSTextField { return true }
     if let view = fr as? NSView, view.superview is NSTextField { return true }
@@ -373,24 +373,32 @@ struct AudacityStudioApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Multitrack Session") { store.newProject(sampleRate: 48000) }
                     .keyboardShortcut("n", modifiers: .command)
+                    .disabled(store.telemetry.hasRecordingTake)
                 Button("New Demo Multitrack Session") { store.createStarterSession() }
+                    .disabled(store.telemetry.hasRecordingTake)
                 Divider()
                 Button("Open Project (.aup3 / .aup4)…") { store.openProjectPanel() }
                     .keyboardShortcut("o", modifiers: .command)
+                    .disabled(store.telemetry.hasRecordingTake)
                 Button("Save Project") { store.saveProject(saveAs: false) }
                     .keyboardShortcut("s", modifiers: .command)
+                    .disabled(store.telemetry.recording)
                 Button("Save Project As…") { store.saveProject(saveAs: true) }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(store.telemetry.recording)
                 Divider()
                 Menu("Import") {
                     Button("Audio Files…") { store.importAudioPanel() }
                         .keyboardShortcut("i", modifiers: [.command, .shift])
+                        .disabled(store.telemetry.hasRecordingTake)
                     Button("Raw Data…") { store.showImportRawSheet = true }
+                        .disabled(store.telemetry.hasRecordingTake)
                     Button("Labels / Markers…") { store.importLabelsPanel() }
                 }
                 Menu("Export") {
                     Button("Export Audio / Export Multiple…") { store.showExportSheet = true }
                         .keyboardShortcut("e", modifiers: [.command, .shift])
+                        .disabled(store.telemetry.hasRecordingTake)
                     Button("Export Labels / Markers…") { store.exportLabelsPanel() }
                 }
                 Divider()
@@ -405,7 +413,7 @@ struct AudacityStudioApp: App {
                 Button("Undo") {
                     if isEditingText() {
                         NSApp.sendAction(Selector(("undo:")), to: nil, from: nil)
-                    } else if !isModalOrSheetActive(store) && store.snapshot.canUndo {
+                    } else if !isModalOrSheetActive(store) && store.canUndoAudio {
                         store.undo()
                     }
                 }
@@ -414,7 +422,7 @@ struct AudacityStudioApp: App {
                 Button("Redo") {
                     if isEditingText() {
                         NSApp.sendAction(Selector(("redo:")), to: nil, from: nil)
-                    } else if !isModalOrSheetActive(store) && store.snapshot.canRedo {
+                    } else if !isModalOrSheetActive(store) && store.canRedoAudio {
                         store.redo()
                     }
                 }
@@ -729,6 +737,20 @@ struct StudioRootWorkspaceView: View {
                 .padding(.vertical, 8)
                 .background(StudioTheme.recordRed.opacity(0.28))
                 .accessibilityElement(children: .contain)
+            } else if store.telemetry.recoveryFailed {
+                HStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(StudioTheme.soloYellow)
+                    Text("Studio couldn’t update the recovery copy. Save your project to a drive with available space.")
+                        .font(StudioTheme.captionFont)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Save As…") { store.saveProject(saveAs: true) }
+                        .disabled(store.telemetry.recording)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(StudioTheme.soloYellow.opacity(0.15))
             }
 
             // Error Alert Banner if engine reports an issue

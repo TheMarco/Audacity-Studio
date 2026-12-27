@@ -21,6 +21,8 @@ pub struct Strip {
     rack: Vec<[f64; 5]>,
     gain: f32,
     pan: f32,
+    #[serde(default, rename = "audacityMix")]
+    audacity_mix: bool,
     low: f32,
     high: f32,
     mute: bool,
@@ -100,7 +102,11 @@ pub struct Control {
 impl Control {
     pub fn set(&self, k: &str, x: f32) -> Result<(), String> {
         match k {
-            "gain" if (-60.0..=12.0).contains(&x) => self.gain.set(10f32.powf(x / 20.0)),
+            "gain" if (-120.0..=36.0).contains(&x) => self.gain.set(if x <= -119.5 {
+                0.
+            } else {
+                10f32.powf(x / 20.0)
+            }),
             "pan" if (-1.0..=1.0).contains(&x) => self.pan.set(x),
             "low" if (-12.0..=12.0).contains(&x) => self.low.set(x),
             "high" if (-12.0..=12.0).contains(&x) => self.high.set(x),
@@ -155,7 +161,14 @@ impl Shelf {
         y as f32
     }
 }
-fn balance(mono: bool, pan: f32, gain: f32) -> [f32; 4] {
+fn balance(mono: bool, pan: f32, gain: f32, audacity_mix: bool) -> [f32; 4] {
+    // Audacity's balance attenuates a side without mixing it into the other.
+    // A centered mono track goes to both channels at unity.
+    if audacity_mix {
+        let l = gain * (1. - pan.max(0.));
+        let r = gain * (1. + pan.min(0.));
+        return if mono { [l, 0., r, 0.] } else { [l, 0., 0., r] };
+    }
     let angle = if mono { (pan + 1.0) * 0.5 } else { pan.abs() };
     let (s, c) = (angle * std::f32::consts::FRAC_PI_2).sin_cos();
     if mono {
@@ -205,6 +218,7 @@ struct Voice {
     next: usize,
     active: Vec<usize>,
     control: Arc<Control>,
+    audacity_mix: bool,
     current: [f32; 4],
     target: [f32; 4],
     eq: [Shelf; 2],
@@ -216,6 +230,7 @@ impl Voice {
             self.channels.len() == 1,
             self.control.pan.get(),
             self.control.gain.get(),
+            self.audacity_mix,
         );
         self.eq[0].set(self.control.low.get(), false);
         self.eq[1].set(self.control.high.get(), true);
@@ -305,8 +320,14 @@ impl Mixer {
             ] {
                 control.set(key, v)?;
             }
-            let current = balance(channels.len() == 1, t.pan, control.gain.get());
+            let current = balance(
+                channels.len() == 1,
+                t.pan,
+                control.gain.get(),
+                t.audacity_mix,
+            );
             mixer.voices.push(Voice {
+                audacity_mix: t.audacity_mix,
                 rack: compile_rack(&t.rack)?,
                 channels: channels.into_iter().map(Reader::new).collect(),
                 active: Vec::with_capacity(t.clips.len()),

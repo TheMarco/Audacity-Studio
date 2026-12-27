@@ -748,6 +748,18 @@ int main(int argc, char** argv) {
             shortPlay = pollFor(30);
         CHECK(!shortPlay.playing && !shortPlay.paused && !shortPlay.recording);
         CHECK(shortPlay.playhead > 0.5 && shortPlay.playhead < 0.7);
+
+        // The audio thread primes a new stream before its first callback.
+        // Even that first buffer must exclude a newly non-soloed channel.
+        auto rightTrack = au_track_duplicate(calTrack);
+        CHECK(rightTrack >= 0 && au_track_set_pan(calTrack, -1) && au_track_set_pan(rightTrack, 1));
+        CHECK(au_track_set_solo(calTrack, true));
+        CHECK(au_transport_play(0, 1, false));
+        CHECK(waitForPlayheadAdvance(0, 600).playing);
+        pollFor(100);
+        CHECK(au_meter_poll_fast(&ms));
+        CHECK(ms.master.peak_l > -30 && ms.master.peak_r < -90);
+        CHECK(au_transport_stop());
     }
 
     std::cout << "[TEST] ALL AUDACITY STUDIO ACCEPTANCE TESTS PASSED!" << std::endl;

@@ -413,6 +413,10 @@ public:
     void Clear(double t0, double t1, bool moveClips) override;
     void Paste(double t0, const Track& src, bool moveClips) override;
     using Track::Paste; // Get the non-virtual overload too
+    //! Paste without merging and return the final cursor on this track's
+    //! sample grid, including any trailing whitespace on the clipboard.
+    //! @pre `other.NChannels() == NChannels()`
+    double PasteWaveTrack(double t0, const WaveTrack& other, bool moveClips);
 
     /*!
      @brief Replaces t0 to t1 by silence and then pastes src at t0, eating into clips in the way.
@@ -831,16 +835,12 @@ private:
     void DoSetVolume(float value);
 
     /*
-     @pre `other.NChannels() == 1 || other.NChannels() == NChannels()`
-     */
-    void PasteWaveTrack(double t0, const WaveTrack& other, bool merge, bool moveClips);
-    /*
      * @copybrief ClearAndPasteAtSameTempo
      * @pre Preconditions of `PasteWaveTrack`
      * @pre `GetProjectTempo().has_value() && GetProjectTempo() ==
      * other.GetProjectTempo()`
      */
-    void
+    double
     PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, bool merge, bool moveClips);
 
     //! Whether all clips of an unzipped leader track have a common rate

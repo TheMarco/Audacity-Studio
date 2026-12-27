@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {RATE,makeTrack} from '../ui/session.js';
-import {jobResult,floatWave,replaceRange} from '../ui/engine.js';
+import {jobResult,floatWave,replaceRange,clipAudio} from '../ui/engine.js';
 import {decodeWav} from '../ui/wav.js';
 import {restoreTarget,zoomAround,audition} from '../ui/restore-tools.js';
 
@@ -53,11 +53,16 @@ test('scan offsets and peak navigation preserve the exact range of a trimmed ste
   assert.deepEqual(zoomAround(report.regions[0],clip.frames,1024),{start:1594,end:2618});
   const result=await target.render('clip',{threshold:95,headroom:9});
   const edited=replaceRange(track,0,range,result);
-  for(const [i,channel] of edited.channels.entries()){
+  assert.deepEqual(edited.clips,[clip]);
+  for(const [i,channel] of clipAudio(edited,edited.clips[0]).entries()){
     assert.equal(channel.length,clip.frames);
     assert.deepEqual(channel.slice(0,2000),track.channels[i].slice(500,2500));
     assert.deepEqual(channel.slice(8000),track.channels[i].slice(8500,11500));
     assert.ok(channel.subarray(2000,8000).every(v=>v===0));
+    // A subsequent slip must still be able to reveal the trimmed handles.
+    assert.equal(edited.channels[i].length,track.channels[i].length);
+    assert.deepEqual(edited.channels[i].subarray(0,500),track.channels[i].subarray(0,500));
+    assert.deepEqual(edited.channels[i].subarray(11500),track.channels[i].subarray(11500));
   }
   assert.notEqual(track.channels[0][3000],0);
 });

@@ -153,7 +153,9 @@ bool au_track_set_gain_db(int64_t track_id, float gain_db) {
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         WaveTrack* wt = st.findWaveTrack(track_id);
         if (!wt || !std::isfinite(gain_db)) return false;
-        float clamped = std::clamp(gain_db, -60.0f, 36.0f);
+        // Splitting a hard-panned pair can produce a truly silent channel.
+        // Preserve it across project interchange without silencing its PCM.
+        float clamped = std::clamp(gain_db, -120.0f, 36.0f);
         const auto volume = dbToLinear(clamped);
         if (wt->GetVolume() == volume) return true;
         wt->SetVolume(volume);
@@ -213,6 +215,24 @@ bool au_track_set_selected(int64_t track_id, bool selected) {
     } AU_CATCH_ALL_RET(false)
 }
 
+// AU3 can write a prefix of a multi-clip, multi-channel or multi-track edit
+// before a later block fails. Restore the whole edit, including the selection.
+template<typename Edit>
+static bool applyTrackEdit(EngineState& st, Edit edit) {
+    auto& history = ProjectHistory::Get(*st.project);
+    history.ModifyState(false);
+    const auto playhead = st.playheadFallback;
+    try {
+        edit();
+    } catch (...) {
+        history.RollbackState();
+        st.playheadFallback = playhead;
+        st.syncSelectionFromViewInfo();
+        throw;
+    }
+    return true;
+}
+
 bool au_track_mix_to_mono(int64_t track_id) {
     try {
         auto& st = EngineState::get();
@@ -220,11 +240,12 @@ bool au_track_mix_to_mono(int64_t track_id) {
         WaveTrack* wt = st.findWaveTrack(track_id);
         if (!wt || wt->NChannels() < 2) return false;
         stopStreamAndReset(st);
-        bool ok = true;
-        if (wt->GetNumClips() == 0) wt->MakeMono();
-        else ok = wt->MixDownToMono([](double) {}, []() { return false; });
-        if (ok) st.pushUndo("Mixed Stereo Track to Mono", "Mix to Mono");
-        return ok;
+        return applyTrackEdit(st, [&] {
+            if (wt->GetNumClips() == 0) wt->MakeMono();
+            else if (!wt->MixDownToMono([](double) {}, [] { return false; }))
+                throw std::runtime_error("Could not mix the track to mono");
+            st.pushUndo("Mixed Stereo Track to Mono", "Mix to Mono");
+        });
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -654,11 +675,11 @@ bool au_clip_join(int64_t track_id, double t0, double t1) {
             t1 = wt->GetEndTime();
         }
         if (t1 <= t0) return false;
-        const int before = wt->GetNumClips();
-        wt->Join(t0, t1, [](double) {}, true);
-        if (wt->GetNumClips() == before) return true;
-        st.pushUndo("Joined Clips", "Join Clips");
-        return true;
+        return applyTrackEdit(st, [&] {
+            const int before = wt->GetNumClips();
+            wt->Join(t0, t1, [](double) {}, true);
+            if (wt->GetNumClips() != before) st.pushUndo("Joined Clips", "Join Clips");
+        });
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -684,6 +705,44 @@ bool au_clip_delete(int64_t track_id, int64_t clip_id, bool ripple) {
     } AU_CATCH_ALL_RET(false)
 }
 
+// A pitch shifter's output depends on its earlier input. Starting a new
+// StretchingSequence at each staging block changes the signal and can click
+// at every boundary. Keep the owners of the sequence and clip alive, in
+// that order, until the reader is finished or the project changes.
+struct au_studio::ClipReadCursor {
+    static constexpr int block = 16384;
+    std::shared_ptr<const WaveTrack> track;
+    std::shared_ptr<WaveClip> clip;
+    int64_t version;
+    std::shared_ptr<StretchingSequence> sequence;
+    int next = 0;
+
+    ClipReadCursor(WaveTrack& source, const std::shared_ptr<WaveClip>& interval)
+        : track(source.SharedPointer<const WaveTrack>()), clip(interval), version(clip->GetVersion()),
+          sequence(StretchingSequence::Create(source, {clip})) {}
+
+    bool read(float* left, float* right, int count) {
+        float* output[] = {left, right};
+        if (!sequence->GetFloats(output, clip->GetPlayStartSample() + next, count, false)) return false;
+        next += count;
+        return true;
+    }
+
+    bool advance(int first) {
+        if (first == next) return true;
+        if (!clip->HasPitchOrSpeed()) {
+            next = first;
+            return true;
+        }
+        // Starting a selection partway through a stretched clip must agree
+        // with a continuous read. Discard the prefix in bounded buffers.
+        std::vector<float> scratch(2 * block);
+        while (next < first)
+            if (!read(scratch.data(), scratch.data() + block, std::min(block, first - next))) return false;
+        return true;
+    }
+};
+
 static int readClipAudio(int64_t track_id, int64_t clip_id, int first, float* left, float* right,
                          int frames, bool whole, bool automation) {
     try {
@@ -701,14 +760,17 @@ static int readClipAudio(int64_t track_id, int64_t clip_id, int first, float* le
 
         // Reading the clip directly avoids changing selection, solo, mute or
         // transport state to isolate a track for a temporary mixdown.
-        auto seq = StretchingSequence::Create(*track, {clip});
-        if (!seq) return 0;
-        constexpr int block = 16384;
+        auto cursor = std::move(st.clipReader);
+        if (!cursor || cursor->track.get() != track || cursor->clip != clip
+            || cursor->version != clip->GetVersion() || cursor->next > first)
+            cursor = std::make_shared<ClipReadCursor>(*track, clip);
+        if (!cursor->advance(first)) return 0;
+        constexpr int block = ClipReadCursor::block;
         std::vector<double> gains(automation ? block : 0);
         for (int offset = 0; offset < frames;) {
             const int n = std::min(block, frames - offset);
             float* output[] = {left + offset, right + offset};
-            if (!seq->GetFloats(output, start + offset, n, false)) return 0;
+            if (!cursor->read(output[0], output[1], n)) return 0;
             if (!automation) {
                 if (track->NChannels() == 1) std::copy_n(output[0], n, output[1]);
                 offset += n;
@@ -723,6 +785,8 @@ static int readClipAudio(int64_t track_id, int64_t clip_id, int first, float* le
             }
             offset += n;
         }
+        if (clip->HasPitchOrSpeed() && cursor->next < length)
+            st.clipReader = std::move(cursor);
         return frames;
     } AU_CATCH_ALL_RET(0)
 }
@@ -737,6 +801,51 @@ int au_clip_stem_range(int64_t track_id, int64_t clip_id, int first, float* left
 
 int au_clip_edit_range(int64_t track_id, int64_t clip_id, int first, float* left, float* right, int frames) {
     return readClipAudio(track_id, clip_id, first, left, right, frames, false, false);
+}
+
+// Generic ApplyPitchAndSpeed warms up the stretcher with hidden trim handles.
+// The editor previews the visible clip. Mixing these two renders changes even
+// unselected samples and can introduce a jump at either edge of an edit.
+static bool applyStretchedEdit(WaveTrack& track, const std::shared_ptr<WaveClip>& clip, const AUClipEdit& edit) {
+    const auto length = clip->GetPlayEndSample() - clip->GetPlayStartSample();
+    if (length > std::numeric_limits<int>::max()) return false;
+    const int frames = static_cast<int>(length.as_size_t());
+    const auto channels = track.NChannels();
+    auto rendered = WaveClip::NewShared(channels, track.GetSampleBlockFactory(), floatSample,
+                                        track.GetRate(), GetProjectTempo(track));
+    ClipReadCursor cursor(track, clip);
+    constexpr int block = ClipReadCursor::block;
+    std::vector<float> scratch(block * channels);
+    for (int pos = 0; pos < frames; ) {
+        const int count = std::min(block, frames - pos);
+        const int from = std::max(edit.offset, pos);
+        const int to = std::min(edit.offset + edit.frames, pos + count);
+        // Advance through the changed part too if there is a tail to render.
+        if ((pos < edit.offset || edit.offset + edit.frames < frames)
+            && !cursor.read(scratch.data(), scratch.data() + block, count)) return false;
+        constSamplePtr buffers[2]{};
+        for (size_t ch = 0; ch < channels; ++ch) {
+            auto* out = scratch.data() + ch * block;
+            if (from < to) {
+                const float* input = ch == 0 ? edit.left : edit.right;
+                std::copy_n(input + (from - edit.offset), to - from, out + (from - pos));
+            }
+            buffers[ch] = reinterpret_cast<constSamplePtr>(out);
+        }
+        rendered->Append(buffers, floatSample, count, 1, floatSample);
+        pos += count;
+    }
+    rendered->Flush();
+    const double start = clip->GetPlayStartTime();
+    rendered->SetPlayStartTime(start);
+    rendered->SetEnvelope(std::make_unique<Envelope>(clip->GetEnvelope(), start, clip->GetPlayEndTime()));
+    rendered->SetColorIndex(clip->GetColorIndex());
+    if (rendered->GetPlayStartSample() != clip->GetPlayStartSample()
+        || rendered->GetPlayEndSample() != clip->GetPlayEndSample()) return false;
+    track.RemoveInterval(clip);
+    track.InsertInterval(rendered, false);
+    rendered->SetName(clip->GetName());
+    return true;
 }
 
 bool au_apply_clip_edits(const AUClipEdit* edits, int count, const char* title) {
@@ -770,15 +879,12 @@ bool au_apply_clip_edits(const AUClipEdit* edits, int count, const char* title) 
                 auto* track = st.findWaveTrack(edit.track_id);
                 auto clip = st.findClip(track, edit.clip_id);
                 if (clip->HasPitchOrSpeed()) {
-                    const double start = clip->GetPlayStartTime(), end = clip->GetPlayEndTime();
-                    track->ApplyPitchAndSpeed({{start, end}}, [](double) {});
-                    clip = track->GetIntervalAtTime((start + end) * .5);
-                    if (!clip || clip->HasPitchOrSpeed()
-                        || clip->GetPlayEndSample() - clip->GetPlayStartSample() - edit.offset < edit.frames) {
+                    if (!applyStretchedEdit(*track, clip, edit)) {
                         history.RollbackState();
                         st.syncSelectionFromViewInfo();
                         return false;
                     }
+                    continue;
                 }
                 // SetSamples preserves trims, cut lines, envelopes and mixer settings.
                 for (size_t ch = 0; ch < clip->NChannels(); ++ch)
@@ -797,7 +903,8 @@ bool au_apply_clip_edits(const AUClipEdit* edits, int count, const char* title) 
 
 static bool addClipParts(int64_t track_id, int64_t clip_id, int64_t version, int offset,
                          const char* const* names, const int* channels,
-                         const float* const* planes, int count, int frames, bool mute_source) {
+                         const float* const* planes, int count, int frames, bool mute_source,
+                         bool previously_soloed = false) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
@@ -826,7 +933,7 @@ static bool addClipParts(int64_t track_id, int64_t clip_id, int64_t version, int
             part->SetName(utf8ToWx(names[i]));
             part->GetClip(0)->SetName(part->GetName());
             part->SetMute(!mute_source);
-            part->SetSolo(mute_source && source->GetSolo());
+            part->SetSolo(mute_source && (source->GetSolo() || previously_soloed));
             part->SetVolume(source->GetVolume());
             part->SetPan(source->GetPan());
             parts.push_back(std::move(part));
@@ -852,8 +959,15 @@ static bool addClipParts(int64_t track_id, int64_t clip_id, int64_t version, int
 
 bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
                        const float* const* planes, int count, int frames, bool mute_source) {
+    return au_clip_add_queued_stems(track_id, clip_id, names, planes, count, frames, mute_source, false);
+}
+
+bool au_clip_add_queued_stems(int64_t track_id, int64_t clip_id, const char* const* names,
+                             const float* const* planes, int count, int frames, bool mute_source,
+                             bool previously_soloed) {
     // Existing separators always process the entire clip and return stereo.
-    return count <= 7 && addClipParts(track_id, clip_id, 0, 0, names, nullptr, planes, count, frames, mute_source);
+    return count <= 7 && addClipParts(track_id, clip_id, 0, 0, names, nullptr, planes, count, frames,
+                                     mute_source, previously_soloed);
 }
 
 bool au_clip_add_stems_in_range(int64_t track_id, int64_t clip_id, int64_t version, int offset,
@@ -1175,11 +1289,18 @@ static std::vector<WaveTrack*> selectedWaveTracks(EngineState& st) {
     return out;
 }
 
-static std::vector<WaveTrack*> rangeEditTargets(EngineState& st, bool stopTransport = true) {
+static std::vector<WaveTrack*> rangeEditTargets(EngineState& st, double t0, double t1, bool stopTransport = true) {
     // Reject an empty selection before interrupting playback or a take.
     // Finishing a take can remove an empty track, so only keep pointers
     // obtained after the transport has stopped.
-    if (!TrackList::Get(*st.project).Selected<WaveTrack>().empty()) {
+    const auto selected = TrackList::Get(*st.project).Selected<WaveTrack>();
+    if (!selected.empty()) {
+        for (const auto* track : selected) {
+            if (track->TimeToLongSamples(t1) <= track->TimeToLongSamples(t0)) {
+                st.setError("Select at least one sample on each selected track.");
+                return {};
+            }
+        }
         if (stopTransport) stopStreamAndReset(st);
         auto targets = selectedWaveTracks(st);
         if (!targets.empty()) return targets;
@@ -1200,7 +1321,7 @@ static std::shared_ptr<WaveTrack> adaptTrackChannels(const WaveTrack& src, size_
 
 static bool copyOrCut(EngineState& st, double t0, double t1, bool cut, bool split) {
     if (!st.project || !std::isfinite(t0) || !std::isfinite(t1) || t1 <= t0) return false;
-    auto targets = rangeEditTargets(st, cut);
+    auto targets = rangeEditTargets(st, t0, t1, cut);
     if (targets.empty()) return false;
     auto& history = ProjectHistory::Get(*st.project);
     if (cut) history.ModifyState(false);
@@ -1225,7 +1346,6 @@ static bool copyOrCut(EngineState& st, double t0, double t1, bool cut, bool spli
     }
     st.clearClipboard();
     st.clipboardTracks = std::move(copied);
-    st.clipboardDuration = t1 - t0;
     return true;
 }
 
@@ -1264,6 +1384,7 @@ bool au_edit_paste_replacing(double t0, double t1) {
             const auto rate = ProjectRate::Get(*st.project).GetRate();
             const auto sources = st.clipboardTracks.size();
             const auto count = sources == 1 ? std::max<size_t>(1, targets.size()) : sources;
+            double nextCursor = pasteStart;
             for (size_t i = 0; i < count; ++i) {
                 const auto& source = static_cast<const WaveTrack&>(*st.clipboardTracks[sources == 1 ? 0 : i]);
                 if (i >= targets.size()) {
@@ -1281,9 +1402,14 @@ bool au_edit_paste_replacing(double t0, double t1) {
                 // An editor paste must make room for the full copied duration,
                 // including gaps and every clip after the insertion point.
                 if (pasteEnd > pasteStart) target.Clear(pasteStart, pasteEnd, true);
-                target.Paste(pasteStart, adapted ? *adapted : source, true);
+                const auto end = target.PasteWaveTrack(pasteStart, adapted ? *adapted : source, true);
+                if (end <= target.SnapToSample(pasteStart))
+                    throw std::runtime_error("The copied range is shorter than one sample at the destination rate");
+                // A single playhead follows the first target's grid. Adding
+                // the unsnapped selection length drifts on every repeat.
+                if (i == 0) nextCursor = end;
             }
-            st.collapseSelectionAt(pasteStart + st.clipboardDuration);
+            st.collapseSelectionAt(nextCursor);
             st.pushUndo("Pasted Audio", "Paste");
         } catch (...) {
             history.RollbackState();
@@ -1299,21 +1425,26 @@ bool au_edit_paste(double t0) {
     return au_edit_paste_replacing(t0, t0);
 }
 
+template<typename Edit>
+static bool applyRangeEdit(EngineState& st, double t0, double t1, Edit edit) {
+    const auto targets = rangeEditTargets(st, t0, t1);
+    if (targets.empty()) return false;
+    return applyTrackEdit(st, [&] { edit(targets); });
+}
+
 bool au_edit_delete(double t0, double t1, bool ripple) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !std::isfinite(t0) || !std::isfinite(t1) || t1 <= t0) return false;
-        const auto targets = rangeEditTargets(st);
-        if (targets.empty()) return false;
-        for (WaveTrack* wt : targets) {
-            if (ripple) wt->Clear(t0, t1, true);
-            else wt->SplitDelete(t0, t1);
-        }
-        // Collapse selection and place playhead at deletion point (Audacity / Audition parity!)
-        st.collapseSelectionAt(t0);
-        st.pushUndo(ripple ? "Ripple Deleted Selection" : "Split Deleted Selection", ripple ? "Delete" : "Split Delete");
-        return true;
+        return applyRangeEdit(st, t0, t1, [&](const auto& targets) {
+            for (WaveTrack* wt : targets) {
+                if (ripple) wt->Clear(t0, t1, true);
+                else wt->SplitDelete(t0, t1);
+            }
+            st.collapseSelectionAt(t0);
+            st.pushUndo(ripple ? "Ripple Deleted Selection" : "Split Deleted Selection", ripple ? "Delete" : "Split Delete");
+        });
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -1322,13 +1453,10 @@ bool au_edit_silence(double t0, double t1) {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !std::isfinite(t0) || !std::isfinite(t1) || t1 <= t0) return false;
-        const auto targets = rangeEditTargets(st);
-        if (targets.empty()) return false;
-        for (WaveTrack* wt : targets) {
-            wt->Silence(t0, t1, [](double) {});
-        }
-        st.pushUndo("Silenced Selection", "Silence Audio");
-        return true;
+        return applyRangeEdit(st, t0, t1, [&](const auto& targets) {
+            for (auto* wt : targets) wt->Silence(wt->SnapToSample(t0), wt->SnapToSample(t1), [](double) {});
+            st.pushUndo("Silenced Selection", "Silence Audio");
+        });
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -1337,14 +1465,11 @@ bool au_edit_trim_to_selection(double t0, double t1) {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !std::isfinite(t0) || !std::isfinite(t1) || t1 <= t0) return false;
-        const auto targets = rangeEditTargets(st);
-        if (targets.empty()) return false;
-        for (WaveTrack* wt : targets) {
-            wt->Trim(t0, t1);
-        }
-        st.collapseSelectionAt(t0);
-        st.pushUndo("Trimmed Audio to Selection", "Trim");
-        return true;
+        return applyRangeEdit(st, t0, t1, [&](const auto& targets) {
+            for (auto* wt : targets) wt->Trim(wt->SnapToSample(t0), wt->SnapToSample(t1));
+            st.collapseSelectionAt(t0);
+            st.pushUndo("Trimmed Audio to Selection", "Trim");
+        });
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -1353,14 +1478,27 @@ bool au_edit_insert_silence(double t0, double duration) {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !std::isfinite(t0) || !std::isfinite(duration) || t0 < 0 || duration <= 0) return false;
-        const auto targets = rangeEditTargets(st);
-        if (targets.empty()) return false;
-        for (WaveTrack* wt : targets) {
-            wt->InsertSilence(t0, duration);
-        }
-        st.collapseSelectionAt(t0 + duration);
-        st.pushUndo("Inserted Silence", "Insert Silence");
-        return true;
+        return applyRangeEdit(st, 0, duration, [&](const auto& targets) {
+            for (auto* wt : targets) {
+                const auto start = wt->SnapToSample(t0);
+                const auto len = wt->SnapToSample(duration);
+                const auto clip = wt->GetIntervalAtTime(start);
+                if (clip && clip->SplitsPlayRegion(start) && clip->HasPitchOrSpeed()) {
+                    // Padding the raw source feeds the pause through the pitch
+                    // shifter. Insert a silent timeline clip instead, keeping
+                    // both sides editable and the following clips aligned.
+                    auto pause = WaveTrackFactory::Get(*st.project).Create(
+                        wt->NChannels(), wt->GetSampleFormat(), wt->GetRate());
+                    pause->InsertSilence(0, len);
+                    wt->PasteWaveTrack(start, *pause, true);
+                } else {
+                    wt->InsertSilence(start, len);
+                }
+            }
+            const auto& first = *targets.front();
+            st.collapseSelectionAt(first.SnapToSample(t0) + first.SnapToSample(duration));
+            st.pushUndo("Inserted Silence", "Insert Silence");
+        });
     } AU_CATCH_ALL_RET(false)
 }
 

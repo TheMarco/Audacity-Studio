@@ -27,10 +27,24 @@ final class StemBatch {
     private(set) var stage = ""
     private(set) var fraction: Double?
     private var downloadID: UUID?
+    private var transferredSolos: Set<Int64> = []
+
+    // The main meter covers the queue. A download has its own byte count,
+    // and a finished prediction still needs to be inserted into the project.
+    private func preparation(_ text: String, _ progress: Double) {
+        stage = text
+        if progress > 0, progress < 1 {
+            stage += " · " + progress.formatted(.percent.precision(.fractionLength(0)))
+        }
+    }
 
     func run(_ sources: [StemSource], store: StudioStore, sheetID: UUID, mode: StemMode,
              engine: StemEngine = .automatic, mute: Bool, separator: URL?) async throws {
-        guard !sources.isEmpty else { return }
+        guard completed < sources.count else { return }
+        let total = Double(sources.count)
+        currentTitle = sources[completed].title
+        fraction = completed > 0 ? Double(completed) / total : nil
+        defer { fraction = Double(completed) / total }
         guard !mode.specialist || separator != nil else {
             throw StemFailure("Choose your local audio-separator executable first.")
         }
@@ -38,18 +52,16 @@ final class StemBatch {
             // Verify existing weights once per batch. A damaged file should
             // surface a repair option before the separator starts.
             try await item.perform(item.state == .installed ? .verify : .install) { [weak self] stage, fraction in
-                self?.stage = stage
-                self?.fraction = fraction > 0 ? fraction : nil
+                self?.preparation(stage, fraction)
             }
         } else if let model = mode.model, !DemucsEngine.isDownloaded(model) {
             let token = UUID()
             downloadID = token
             defer { downloadID = nil }
             stage = "Downloading Demucs…"
-            fraction = nil
             try await DemucsEngine.download(model) { [weak self] update in
                 Task { @MainActor in
-                    if self?.downloadID == token { self?.fraction = update.fraction }
+                    if self?.downloadID == token { self?.preparation("Downloading Demucs…", update.fraction) }
                 }
             }
         }
@@ -68,7 +80,8 @@ final class StemBatch {
             }
             try validate()
             currentTitle = source.title
-            fraction = nil
+            let base = Double(completed)
+            fraction = completed > 0 ? base / total : nil
             stage = "Reading clip…"
             let dir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("StudioStems-" + UUID().uuidString, isDirectory: true)
@@ -78,20 +91,27 @@ final class StemBatch {
             try validate()
             if mode.model != nil {
                 stage = "Separating with Demucs…"
+                let share = mode.specialist ? 0.5 : 0.95
                 try await StemProcess.run(StemProcess.helper(), arguments: [dir.path], job: job) { [weak self] progress in
-                    self?.fraction = progress
+                    self?.fraction = (base + share * progress) / total
                 }
             }
             if mode.specialist, let separator {
                 try validate()
                 stage = mode == .drums ? "Separating the drum kit…" : "Separating with RoFormer…"
-                fraction = nil
                 try await SpecialistStems.run(job, executable: separator)
             }
-            try validate()
             stage = "Adding tracks…"
+            fraction = (base + 0.97) / total
+            await Task.yield()
+            try validate()
+            // Replacing the first clip clears Solo on its source track. Keep
+            // that routing for later clips from this track, even after Resume.
+            let solo = store.snapshot.tracks.first { $0.id == source.trackID }?.solo == true
             try store.addSeparatedParts(job, to: source, muteSource: mute,
+                                        previouslySoloed: transferredSolos.contains(source.trackID),
                                         prefix: sources.count > 1 ? source.title + " · " : "")
+            if mute && solo { transferredSolos.insert(source.trackID) }
             completed += 1
         }
         if completed > 1 { store.statusMessage = "Separated \(completed) clips · Undo once per clip" }

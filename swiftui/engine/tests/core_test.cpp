@@ -1,4 +1,5 @@
 #include "au3-audio-io/PlaybackSchedule.h"
+#include "au3-mixer/Envelope.h"
 #include "au3-project-file-io/ProjectSerializer.h"
 #include "au3-time-and-pitch/StaffPad/TimeAndPitch.h"
 #include "au3-utility/BufferedStreamReader.h"
@@ -9,6 +10,43 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+
+static bool checkSpliceGain() {
+    // Cut a section out of a fade, then paste it back. The right clip now
+    // starts at an internal jump in its (trimmed) sequence envelope.
+    constexpr double rate = 48000;
+    constexpr double start = 16435 / rate, end = 87320 / rate;
+    Envelope gain(true, 1e-7, 4, 1);
+    gain.SetTrackLen(2);
+    gain.Insert(0., 0.2);
+    gain.Insert(start, 0.6);
+    gain.Insert(end, 0.16);
+    gain.Insert(2., 0.06);
+    gain.CollapseRegion(start, end, 1 / rate);
+    gain.SetOffset((87320 - 16435) / rate);
+    double continuous[3]{}, restarted[2]{};
+    gain.GetValues(continuous, 3, end - 1 / rate, 1 / rate);
+    gain.GetValues(restarted, 2, end, 1 / rate);
+    if (std::abs(continuous[0] - 0.6) > 5e-5 || std::abs(continuous[1] - 0.16) > 1e-8
+        || std::abs(restarted[0] - continuous[1]) > 1e-8 || std::abs(restarted[1] - continuous[2]) > 1e-8) {
+        std::cerr << "Gain changed on the first frame after a splice: " << restarted[0] << '\n';
+        return false;
+    }
+    // A cut near the end of a fade must keep the remaining low-level
+    // automation. An absolute tolerance of 0.001 erases this 18 dB change.
+    Envelope tail(true, 1e-7, 4, 1);
+    tail.SetTrackLen(2);
+    tail.Insert(0., 0.0008);
+    tail.Insert(0.5, 0.0008);
+    tail.Insert(1.5, 0.0001);
+    tail.Insert(2., 0.0001);
+    tail.CollapseRegion(0.5, 1.5, 1 / rate);
+    if (std::abs(tail.GetValue(0.25) - 0.0008) > 1e-9 || std::abs(tail.GetValue(0.75) - 0.0001) > 1e-9) {
+        std::cerr << "Cut changed quiet material outside the selection\n";
+        return false;
+    }
+    return true;
+}
 
 // Reproduce both growth cases from Audacity's TimeQueue tests (388afe3bc4).
 // Check every timestamp, since the very last one can be right even after a skip.
@@ -104,6 +142,7 @@ int main() {
     wxInitializer wx;
     if (!wx.IsOk()) return 1;
     bool ok = checkTimeQueue(5, 1);
+    ok = checkSpliceGain() && ok;
     ok = checkTimeQueue(0, 3) && ok;
     ok = checkStretchLevel() && ok;
     WindowsDocument doc;

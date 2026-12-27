@@ -1,5 +1,5 @@
 import {fftMagDb} from './spectrum.js';
-import {RATE} from './session.js';
+import {RATE,gainRange} from './session.js';
 const buffer=new Float32Array(1024);
 const stereo=[new Float32Array(1024),new Float32Array(1024)];
 const db=v=>20*Math.log10(v);
@@ -63,15 +63,22 @@ export function createMixer({linkSlider,toggle,choose,color}){
   function select(index){
     channels.forEach((strip,i)=>strip.classList.toggle('selected',i===index));
   }
+  function labelStrip(strip,name){
+    const heading=strip.querySelector('.strip-name');
+    heading.textContent=heading.title=name;
+    strip.querySelector('.strip-gain').setAttribute('aria-label',name+' gain');
+    const pan=strip.querySelector('.strip-pan');
+    pan.setAttribute('aria-label',name+' '+pan.title.toLowerCase());
+    for(const key of ['mute','solo'])strip.querySelector('.'+key).setAttribute('aria-label',key+' '+name);
+  }
   function sync(i,key,value){
     const el=channels[i];
     if(!el)return;
     if(key==='name'){
-      const heading=el.querySelector('.strip-name');
-      heading.textContent=heading.title=value;
+      labelStrip(el,value);
     }else{
       el.querySelector('.strip-'+key).value=value;
-      el.querySelector('.read-'+key).textContent=key==='gain'?value.toFixed(1)+' dB':
+      el.querySelector('.read-'+key).textContent=key==='gain'?(value<=-119.5?'−∞':value.toFixed(1))+' dB':
         value===0?'C':(value<0?'L':'R')+Math.round(Math.abs(value)*100);
     }
   }
@@ -84,17 +91,17 @@ export function createMixer({linkSlider,toggle,choose,color}){
       const strip=document.createElement('section');
       strip.className='strip';strip.style.setProperty('--tint',color(i));
       strip.innerHTML='<button class="strip-name"></button><div class="mix-pan"><input class="strip-pan" type="range" min="-1" max="1" step=".01"><span class="read-pan"></span></div><div class="mix-fader"><input class="strip-gain" type="range" min="-60" max="12" step=".1"><div class="meter"><div></div></div><div class="mix-switch"><button class="mute">M</button><button class="solo">S</button></div></div><output class="read-gain"></output>';
-      const heading=strip.querySelector('.strip-name');
-      heading.textContent=heading.title=t.name;
-      heading.onclick=()=>choose(i);
+      strip.querySelector('.strip-pan').title=t.audacityMix?'Balance':'Pan';
+      const fader=strip.querySelector('.strip-gain');
+      [fader.min,fader.max]=gainRange(t);
+      labelStrip(strip,t.name);
+      strip.querySelector('.strip-name').onclick=()=>choose(i);
       for(const key of ['gain','pan']){
         const slider=strip.querySelector('.strip-'+key);
-        slider.setAttribute('aria-label',t.name+' '+key);
         linkSlider(slider,i,key);
       }
       for(const key of ['mute','solo']){
         const btn=strip.querySelector('.'+key);
-        btn.setAttribute('aria-label',key+' '+t.name);
         btn.setAttribute('aria-pressed',String(t[key]));
         btn.onclick=()=>toggle(i,key);
       }

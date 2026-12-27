@@ -3,6 +3,7 @@ import {crop} from './envelope.js';
 import {clipAudio,replaceRange} from './engine.js';
 import {frozenHint} from './source-fx.js';
 import {runLocal} from './local-worker.js';
+import {finiteSamples} from './wav.js';
 
 export function audioTarget(tracks,index,clipIndex,selection){
   const track=tracks[index],clip=track?.clips[clipIndex];
@@ -95,9 +96,10 @@ export function applyEdit(tracks,result){
       throw Error('A partial selection cannot mute the original track.');
     const stems=stemLayout(result.report,result.stemCount).map(({name,channels},i)=>{
       const part=result.parts[i];
-      if(part?.length!==channels||!part.every(c=>c.length===result.report.frames&&c.every(Number.isFinite)))
+      if(part?.length!==channels||!part.every(c=>c.length===result.report.frames&&finiteSamples(c)))
         throw Error('Incomplete audio for '+name+'. No tracks were added.');
       const stem=makeTrack(name,part,clip.at+range.start);
+      if(track.audacityMix)stem.audacityMix=true;
       Object.assign(stem.clips[0],crop(clip.curve,range.start/clip.frames,range.end/clip.frames));
       return {...stem,gain:track.gain,pan:track.pan,mute:!mute,solo:mute&&track.solo};
     });

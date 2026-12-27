@@ -83,6 +83,27 @@ impl Converter {
         self.phase %= self.taps.len();
         Some(out)
     }
+
+    // At EOF the last HALF input frames are still inside the sinc filter.
+    // Supply zero lookahead, but emit only the real duration of the take.
+    pub(super) fn finish(mut self, mut emit: impl FnMut(Pair)) {
+        // The next output is 'need' inputs away from a full kernel. Express
+        // its distance to EOF in phase units, then round to output frames.
+        let whole = (HALF + 1).saturating_sub(self.need);
+        let pending = (whole * self.taps.len()).saturating_sub(self.phase);
+        if pending == 0 {
+            return;
+        }
+        let frames = ((pending + self.step / 2) / self.step).max(1);
+        for _ in 0..frames {
+            while self.need > 0 {
+                self.put([0.; 2]);
+            }
+            if let Some(pair) = self.take() {
+                emit(pair);
+            }
+        }
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -100,6 +121,34 @@ mod tests {
         }
         assert_eq!(v.len(), to as usize);
         v
+    }
+    #[test]
+    fn stopping_capture_keeps_the_last_samples_at_every_device_rate() {
+        for rate in RATES.into_iter().filter(|&rate| rate != RATE) {
+            for n in [0, 1, 27, HALF, HALF + 1, 127, 441, 9883] {
+                // Reference a real input that continues with silence after Stop.
+                let run = |live: bool| {
+                    let mut src = Converter::new(rate, RATE).unwrap();
+                    let mut samples = Vec::new();
+                    for i in 0..n + if live { HALF } else { 0 } {
+                        let value = if i + 1 == n { 0.8 } else { 0. };
+                        src.put([value, -value]);
+                        while let Some(pair) = src.take() {
+                            samples.push(pair);
+                        }
+                    }
+                    if !live {
+                        src.finish(|pair| samples.push(pair));
+                    }
+                    samples
+                };
+                let expected = ((n as f64 * RATE as f64 / rate as f64).round() as usize)
+                    .max(usize::from(n != 0));
+                let take = run(false);
+                assert_eq!(take.len(), expected, "{rate} Hz, {n} frames");
+                assert_eq!(take, &run(true)[..expected], "{rate} Hz, {n} frames");
+            }
+        }
     }
     #[test]
     fn both_directions_keep_pitch_phase_and_exact_frame_counts() {

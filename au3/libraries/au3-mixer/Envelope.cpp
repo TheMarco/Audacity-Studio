@@ -39,7 +39,12 @@ a draggable point type.
 #include <wx/log.h>
 #include <wx/utils.h>
 
-static const double VALUE_TOLERANCE = 0.001;
+// Splice simplification must preserve quiet fades and small gain steps.
+// Only remove a point when the interpolated value agrees to float precision.
+static bool DistinctEnvelopeValues(double a, double b) noexcept
+{
+    return fabs(a - b) > FLT_EPSILON * std::max(fabs(a), fabs(b));
+}
 
 Envelope::Envelope(bool exponential, double minValue, double maxValue, double defaultValue)
     : mDB(exponential)
@@ -612,7 +617,7 @@ void Envelope::RemoveUnneededPoints(
         const EnvPoint& point1 = mEnv[ index ];
         const EnvPoint& point2 = mEnv[ index + 1 ];
         return point1.GetT() == point2.GetT()
-               && fabs(point1.GetVal() - point2.GetVal()) > VALUE_TOLERANCE;
+               && DistinctEnvelopeValues(point1.GetVal(), point2.GetVal());
     };
 
     auto remove = [this]( size_t index, bool leftLimit ) noexcept {
@@ -622,7 +627,7 @@ void Envelope::RemoveUnneededPoints(
         auto val = point.GetVal();
         Delete(index);  // try it to see if it's doing anything
         auto val1 = GetValueRelative(when, leftLimit);
-        if (fabs(val - val1) > VALUE_TOLERANCE) {
+        if (DistinctEnvelopeValues(val, val1)) {
             // put it back, we needed it
             Insert(index, EnvPoint { when, val });
             return false;
@@ -874,7 +879,8 @@ void Envelope::SetTrackLen(double trackLen, double sampleDur)
 {
     // Preserve the left-side limit at trackLen.
     auto range = EqualRange(trackLen, sampleDur);
-    bool needPoint = (range.first == range.second && trackLen < mTrackLen);
+    const bool shrinking = trackLen < mTrackLen;
+    const bool needPoint = (range.first == range.second && shrinking);
     double value=0.0;
     if (needPoint) {
         value = GetValueRelative(trackLen);
@@ -882,9 +888,10 @@ void Envelope::SetTrackLen(double trackLen, double sampleDur)
 
     mTrackLen = trackLen;
 
-    // Shrink the array.
-    // If more than one point already at the end, keep only the first of them.
-    int newLen = std::min(1 + range.first, range.second);
+    // A cut keeps the left limit. On load the envelope grows from zero
+    // after its points have been read. Keep both sides of an existing
+    // step there, including distinct points within the final half sample.
+    const int newLen = shrinking ? std::min(1 + range.first, range.second) : range.second;
     mEnv.resize(newLen);
 
     ++mVersion;
@@ -1091,6 +1098,19 @@ const noexcept
                 BinarySearchForTime_LeftLimit(lo, hi, tplus);
             } else {
                 BinarySearchForTime(lo, hi, tplus);
+                // The first frame of a trimmed clip can land a fraction of a
+                // sample before an internal discontinuity after subtracting
+                // its offset. There is no preceding frame to set increment.
+                // Use the same right-hand limit as a continuous render.
+                if (b == 0 && hi + 1 < len && mEnv[hi].GetT() == mEnv[hi + 1].GetT()
+                    && t + epsilon >= mEnv[hi].GetT()) {
+                    BinarySearchForTime(lo, hi, mEnv[hi].GetT());
+                    if (hi == len) {
+                        buffer[b] = mEnv[lo].GetVal();
+                        t += tstep;
+                        continue;
+                    }
+                }
             }
 
             // mEnv[0] is before tplus because of eliminations above, therefore lo >= 0

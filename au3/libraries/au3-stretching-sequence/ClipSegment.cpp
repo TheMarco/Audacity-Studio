@@ -28,9 +28,11 @@ GetStretchingParameters(const ClipInterface& clip)
 sampleCount
 GetTotalNumSamplesToProduce(const ClipInterface& clip, double durationToDiscard)
 {
-    return sampleCount { clip.GetVisibleSampleCount().as_double()
-                         * clip.GetStretchRatio()
-                         - durationToDiscard * clip.GetRate() + .5 };
+    // AudioSegmentFactory queues consecutive segments by their play edges.
+    // Converting the already rounded source trims back through the stretch
+    // ratio can move every following segment into or out of a silent edit.
+    const auto remaining = clip.GetPlayEndTime() - clip.GetPlayStartTime() - durationToDiscard;
+    return remaining > 0 ? sampleCount{ remaining * clip.GetRate() + .5 } : sampleCount{ 0 };
 }
 } // namespace
 

@@ -27,6 +27,8 @@
 #include "au3-strings/Internat.h"
 #include "au3-components/ComponentInterface.h"
 
+#include <algorithm>
+#include <cmath>
 #include <soxr.h>
 
 Resample::Resample(const bool useBestMethod, const double dMinFactor, const double dMaxFactor)
@@ -103,6 +105,13 @@ Resample::Process(double factor,
                      outBuffer, outBufferLen, &odone);
     }
     return { idone, odone };
+}
+
+size_t Resample::OutputCapacity(double factor, size_t inputFrames) const
+{
+    // soxr_delay is in output samples. Allow for rounding even when the
+    // final exchange has no new input and only drains the converter.
+    return 1 + static_cast<size_t>(std::ceil(inputFrames * factor + std::max(0.0, soxr_delay(mHandle.get()))));
 }
 
 void Resample::SetMethod(const bool useBestMethod)

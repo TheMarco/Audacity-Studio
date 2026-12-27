@@ -46,6 +46,21 @@ test('extractAudio finds nested Suno stems, text links and dedupes', () => {
   assert.deepEqual(extractAudio(null), []);
 });
 
+test('embedded audio wins over a link and only ElevenLabs collapses identical takes', () => {
+  const result={content:[
+    {type:'resource',resource:{name:'Voice',uri:'https://example.org/original.wav',mimeType:'audio/WAV; codecs=1',blob:'AAAA'}},
+    {type:'audio',title:'Alternate',mimeType:'audio/wav',data:'AAAA'},
+    {type:'resource_link',name:'Room',uri:'https://example.org/result/4',mimeType:'audio/flac'},
+    {type:'resource_link',name:'Picture',uri:'https://example.org/image',mimeType:'image/jpeg'},
+  ]};
+  assert.deepEqual(extractAudio(result),[
+    {name:'Voice',url:'data:audio/wav;base64,AAAA'},
+    {name:'Alternate',url:'data:audio/wav;base64,AAAA'},
+    {name:'Room',url:'https://example.org/result/4'},
+  ]);
+  assert.deepEqual(extractAudio(result,'elevenlabs').map(item=>item.name),['Voice','Room']);
+});
+
 test('suggestNext surfaces a follow-up tool for a discovered song id', () => {
   const followup = {name: 'suno_extend', title: 'Extend', description: 'Suno song extend from songId',
     inputSchema: {type: 'object', properties: {songId: {type: 'string'}}, required: []}};

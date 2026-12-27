@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {saveParts} from '../ui/document.js';
+import {makeTrack,projectStream} from '../ui/session.js';
+
+test('a bad late sample aborts a partially written session before replacing the project',async()=>{
+  const audio=new Float32Array(1_100_000);
+  audio[audio.length-1]=NaN;
+  const {parts,size}=projectStream([makeTrack('Interview',[audio])]);
+  let bytes=0,committed;
+  await assert.rejects(saveParts('asdp',parts,size,undefined,async(name,args)=>{
+    if(name==='document_write')bytes+=args.byteLength;
+    if(name==='document_end')committed=args.commit;
+    return true;
+  }),/invalid audio samples/);
+  assert.ok(bytes>=4*1024*1024&&bytes<size);
+  assert.equal(committed,false);
+});
 
 test('stream commits only the bytes in a subarray and bounds each write',async()=>{
   const first=new Uint8Array(5*1024*1024+2).fill(7);

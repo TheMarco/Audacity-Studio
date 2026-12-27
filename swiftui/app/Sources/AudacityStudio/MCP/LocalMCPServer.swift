@@ -641,11 +641,13 @@ final class LocalMCPServerManager {
                var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 var loud = AULoudnessSnapshot()
                 _ = au_loudness_poll_fast(&loud)
-                obj["transport"] = [
+                var transport: [String: Any] = [
                     "playing": snap.playing,
                     "paused": snap.paused,
                     "recording": snap.recording,
                     "recordingPending": snap.recording_pending,
+                    "recordingInterrupted": snap.recording_interrupted,
+                    "recoveryFailed": snap.recovery_failed,
                     "monitoring": snap.monitoring,
                     "loopEnabled": snap.loop_enabled,
                     "loopStart": snap.loop_start,
@@ -659,6 +661,9 @@ final class LocalMCPServerManager {
                     "loudnessIncomplete": loud.incomplete,
                     "truePeakMaxDbtp": Double(loud.true_peak_max)
                 ]
+                let firstDropout = au_transport_first_dropout()
+                if firstDropout >= 0 { transport["firstDropout"] = firstDropout }
+                obj["transport"] = transport
                 return (true, jsonString(obj))
             }
             return (true, s)

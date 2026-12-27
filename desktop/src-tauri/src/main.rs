@@ -41,12 +41,7 @@ async fn save_document(app: tauri::AppHandle, request: Request<'_>) -> Result<bo
         .blocking_save_file();
     let Some(file) = file else { return Ok(false) };
     let path = file.into_path().map_err(|e| e.to_string())?;
-    let parent = path.parent().ok_or("Choose a folder")?;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    tmp.write_all(bytes)
-        .and_then(|_| tmp.as_file().sync_all())
-        .map_err(|e| e.to_string())?;
-    tmp.persist(path).map_err(|e| e.to_string())?;
+    document::save_bytes(path, extension, bytes)?;
     Ok(true)
 }
 
@@ -103,6 +98,8 @@ fn main() {
             audio::audio_status,
             audio::audio_adjust,
             audio::audio_stop,
+            audio::audio_take_read,
+            audio::audio_take_release,
             updates::get_update_preferences,
             updates::set_update_preferences,
             updates::check_for_updates,

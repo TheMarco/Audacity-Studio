@@ -64,7 +64,9 @@ enum SpecialistStems {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(job.rate), channels: 2) else {
             throw StemFailure("Unsupported sample rate for stem separation.")
         }
-        let output = try AVAudioFile(forWriting: url, settings: format.settings)
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        let output = try AVAudioFile(forWriting: url, settings: settings)
         let planes = try [job.mapped(0, part: source), job.mapped(1, part: source)]
         guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32768),
               let channels = buffer.floatChannelData else { throw StemFailure("Couldn’t prepare the input audio.") }

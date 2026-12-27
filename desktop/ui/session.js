@@ -1,16 +1,37 @@
 import {validSourceFX} from './source-fx.js';
 import {validRack} from './rack.js';
 import {validCurve,crop} from './envelope.js';
+import {finiteSamples} from './wav.js';
 // Times are integral project frames. Undo snapshots share immutable PCM.
 export const RATE = 48000;
 export const clamp = (x, min, max) => Math.max(min, Math.min(x, max));
-export const db = value => Math.pow(10, value / 20);
+// Audacity can store more gain than a desktop fader, including digital
+// silence on a split channel. Never clamp these settings on import.
+export const audacityLevels = [-120,36];
+export const gainRange = t => t.audacityMix ? audacityLevels : [-60,12];
+export const db = value => value<=-119.5 ? 0 : Math.pow(10, value / 20);
 export const duration = tracks => tracks.reduce((end, t) =>
   t.clips.reduce((n,c) => Math.max(n,c.at+c.frames),end), 0);
+
+// Full mixes end at the last audible clip. The timeline and aligned stems
+// still need every track, including tracks muted for the current mix.
+function audible(tracks) {
+  const solo = tracks.some(t => t.solo);
+  return t => !t.mute && (!solo || t.solo);
+}
+export const mixDuration = tracks => duration(tracks.filter(audible(tracks)));
 
 export function makeTrack(name, channels, at = 0) {
   return {name, channels, gain: 0, pan: 0, mute: false, solo: false,
     low: 0, high: 0, clips: [{at, start: 0, frames: channels[0].length}]};
+}
+
+export function importedTracks(name,parts) {
+  const kind=parts.every(ch=>ch.length===1)?'Ch':'Track';
+  return parts.map((channels,i)=>{
+    const suffix=parts.length>1?' · '+kind+' '+(i+1):'';
+    return makeTrack(name.slice(0,512-suffix.length)+suffix,channels);
+  });
 }
 
 export function split(clip, frame) {
@@ -33,10 +54,10 @@ export function adjust(clip, edge, delta) {
 }
 
 export function schedule(tracks, frame) {
-  const solo = tracks.some(t => t.solo);
+  const include = audible(tracks);
   const cues = [];
   tracks.forEach((t,index) => {
-    if (t.mute || (solo && !t.solo)) return;
+    if (!include(t)) return;
     for (const c of t.clips) {
       const trim = Math.max(frame-c.at,0);
       if (c.frames > trim) cues.push({index, delay:Math.max(0,c.at-frame),
@@ -52,7 +73,8 @@ function validTrack(t) {
   return t && !Object.hasOwn(t,"alternate") && validSourceFX(t.sourceFX) && validRack(t.rack) && typeof t.name === 'string' && t.name.length <= 512
     && [1,2].includes(t.count) && int(t.size) && t.size > 0
     && [t.mute,t.solo].every(v=>typeof v === 'boolean')
-    && inRange(t.gain,-60,12) && inRange(t.pan,-1,1)
+    && inRange(t.gain,...gainRange(t)) && inRange(t.pan,-1,1)
+    && (t.audacityMix===undefined||typeof t.audacityMix==='boolean')
     && inRange(t.low,-12,12) && inRange(t.high,-12,12)
     && Array.isArray(t.clips) && t.clips.length && t.clips.every(c =>
       c && validCurve(c.curve) && int(c.at) && int(c.start) && int(c.frames) && c.frames>0
@@ -123,18 +145,33 @@ function assertDoc(data) {
   return markers;
 }
 
-export function projectParts(tracks,markers=[],grid,master=[]) {
+const PCM_CHUNK = 4*1024*1024;
+
+// Validate the same bounded windows we write. A late failure cancels the
+// native temporary file before it can replace the last working project.
+export function projectStream(tracks,markers=[],grid,master=[]) {
   const {info, json, start} = docParts(tracks,markers,grid,master);
   const header = new Uint8Array(start);
   header.set([65,83,68,80]);
   new DataView(header.buffer).setUint32(4,json.length,true);
   header.set(json,8);
-  const parts = [header];
-  for (const {channels,alternate=[]} of tracks) for (const ch of [...channels,...alternate]) {
-    parts.push(new Uint8Array(ch.buffer, ch.byteOffset, ch.byteLength));
+  const channels = tracks.flatMap(t=>[...t.channels,...(t.alternate??[])]);
+  function* parts(){
+    yield header;
+    const step = PCM_CHUNK / Float32Array.BYTES_PER_ELEMENT;
+    for (const ch of channels) for (let i = 0; i < ch.length; i += step) {
+      const block = ch.subarray(i,i+step);
+      if (!finiteSamples(block)) throw Error('Cannot save invalid audio samples');
+      yield new Uint8Array(block.buffer, block.byteOffset, block.byteLength);
+    }
   }
   const size = info.reduce((n,t) => n+4*t.size*planes(t),start);
-  return {size, parts};
+  return {size, parts:parts()};
+}
+
+export function projectParts(...args) {
+  const {size,parts} = projectStream(...args);
+  return {size,parts:Array.from(parts)};
 }
 
 export function pack(tracks,markers=[],grid,master=[]) {
@@ -169,7 +206,7 @@ export function unpackSession(buf) {
     const channels = Array.from({length:n},() => {
       const ch=new Float32Array(buf,pos,size);
       pos+=size*4;
-      if (!ch.every(Number.isFinite)) bad();
+      if (!finiteSamples(ch)) bad();
       return ch;
     });
     return hydrate(meta,channels,count);
@@ -178,9 +215,7 @@ export function unpackSession(buf) {
   return {tracks:result,markers,...(data.grid?{grid:data.grid}:{}),...(data.master?{master:data.master}:{})};
 }
 
-const PCM_CHUNK = 4*1024*1024;
-
-export async function readProject(file,onProgress) {
+export async function readProject(file,onProgress,onSamples) {
   const bad = () => { throw Error('Invalid or incomplete Studio Preview project'); };
   const total = file?.size;
   if (!file || typeof file.slice !== 'function' || !Number.isSafeInteger(total) || total < 8) bad();
@@ -233,9 +268,10 @@ export async function readProject(file,onProgress) {
         } catch { bad(); }
         if (!part || part.byteLength !== bytes) bad();
         const vals = new Float32Array(part);
-        if (vals.length !== want || !vals.every(Number.isFinite)) bad();
+        if (vals.length !== want || !finiteSamples(vals)) bad();
         ch.set(vals, off);
         off += want;
+        if (c<count) onSamples?.(ch,off);
         pos += bytes;
         notify(pos);
       }

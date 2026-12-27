@@ -78,6 +78,9 @@ public:
     std::pair<size_t, size_t>
     Process(double factor, const float* inBuffer, size_t inBufferLen, bool lastFlag, float* outBuffer, size_t outBufferLen);
 
+    //! Room for this constant-rate block and all output held by the filter.
+    size_t OutputCapacity(double factor, size_t inputFrames) const;
+
 protected:
     void SetMethod(const bool useBestMethod);
 

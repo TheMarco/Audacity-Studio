@@ -141,6 +141,9 @@ fn catalog(cache: &std::path::Path) -> Result<Vec<Value>, String> {
 }
 
 fn io(err: std::io::Error) -> String {
+    if err.kind() == std::io::ErrorKind::StorageFull {
+        return "There isn’t enough temporary disk space. Free some space and try again.".into();
+    }
     err.to_string()
 }
 
@@ -323,9 +326,15 @@ impl Job {
         if let Some(status) = exited {
             self.child = None;
             if !status.success() {
-                return Err(fs::read_to_string(dir.join("failure")).unwrap_or_else(|_| {
-                    "Processing stopped unexpectedly. Try a shorter selection.".into()
-                }));
+                let detail = fs::read_to_string(dir.join("failure")).unwrap_or_default();
+                if !detail.trim().is_empty() {
+                    return Err(detail);
+                }
+                return Err(if self.mode == "audio" {
+                    "Processing stopped unexpectedly. Check available memory and disk space.".into()
+                } else {
+                    "Separation stopped before all stems were ready. Your original clip is unchanged. Check available memory and temporary disk space, then try again.".into()
+                });
             }
             for i in 0..self.parts {
                 if fs::metadata(dir.join(format!("part-{i}.f32")))

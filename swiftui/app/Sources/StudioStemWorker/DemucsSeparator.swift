@@ -1,7 +1,8 @@
-#if arch(arm64)
-import Accelerate
 import Foundation
 import StemKit
+
+#if arch(arm64)
+import Accelerate
 
 /// Process one bounded editor window at a time. All requested instruments
 /// share the segment's FFT and normalization, including fine-tuned passes.
@@ -10,7 +11,6 @@ final class DemucsSeparator {
     private let fft: vDSP.DiscreteFourierTransform<Float>
     private let inverse: vDSP.DiscreteFourierTransform<Float>
     private let window: [Float]
-    private let rate: Int
     private let size = DemucsGraph.length
     private let bins = DemucsGraph.bins
     private let frameCount = DemucsGraph.frames
@@ -25,50 +25,10 @@ final class DemucsSeparator {
         self.graph = graph
         fft = try vDSP.DiscreteFourierTransform(count: 4096, direction: .forward, transformType: .complexComplex, ofType: Float.self)
         inverse = try vDSP.DiscreteFourierTransform(count: 4096, direction: .inverse, transformType: .complexComplex, ofType: Float.self)
-        self.rate = Int(rate)
         window = (0..<4096).map { 0.5 * (1 - cos(Float($0) * (2 * Float.pi / 4096))) }
     }
 
-    func separate(_ audio: [[Float]], progress: (Double) -> Void) throws -> [[Float]] {
-        let frames = audio[0].count
-        let length = (frames * 44100 + rate - 1) / rate
-        let step = size * 3 / 4
-        let chunks = 1 + (max(0, length - size) + step - 1) / step
-        let input = Resampler(from: rate, to: 44100).apply(audio, count: length)
-        let output = Resampler(from: 44100, to: rate)
-        if chunks == 1 {
-            let planes = try predict(input, start: 0, count: length, progress: progress)
-            return output.apply(planes, count: frames)
-        }
-        var planes = Array(repeating: [Float](repeating: 0, count: length), count: graph.heads.count * graph.passes * 2)
-        var sums = [Float](repeating: 0, count: length)
-        for chunk in 0..<chunks {
-            let offset = chunk * step
-            let count = min(size, length - offset)
-            let result = try autoreleasepool {
-                try predict(input, start: offset, count: count) { fraction in
-                    progress((Double(chunk) + fraction) / Double(chunks))
-                }
-            }
-            // Same triangular overlap-add as Demucs, including the short tail.
-            let weights = (0..<count).map { 1 - abs(2 * Float($0) / Float(count - 1) - 1) }
-            for i in 0..<count { sums[offset + i] += weights[i] }
-            for channel in planes.indices {
-                planes[channel].withUnsafeMutableBufferPointer { dst in
-                    let src = result[channel]
-                    for i in 0..<count { dst[offset + i] += src[i] * weights[i] }
-                }
-            }
-        }
-        for channel in planes.indices {
-            planes[channel].withUnsafeMutableBufferPointer { dst in
-                for i in sums.indices where sums[i] > 0 { dst[i] /= sums[i] }
-            }
-        }
-        return output.apply(planes, count: frames)
-    }
-
-    private func predict(_ audio: [[Float]], start: Int, count: Int, progress: (Double) -> Void) throws -> [[Float]] {
+    func predict(_ audio: [[Float]], start: Int, count: Int, progress: (Double) -> Void) throws -> [[Float]] {
         var time = [Float](repeating: 0, count: size * 2)
         for i in 0..<count {
             time[2*i] = audio[0][start+i]
@@ -140,6 +100,63 @@ final class DemucsSeparator {
         return (mean, std)
     }
 }
+#endif
+
+/// Both backends process one 44.1 kHz segment at a time. The original
+/// library's internal overlap window drops the first and last samples of
+/// longer clips, so perform the same overlap and rate conversion here.
+enum DemucsSegments {
+    static let size = 343_980  // 7.8 seconds at 44.1 kHz
+    typealias Progress = @Sendable (Double) -> Void
+    typealias Predict = ([[Float]], Int, Int, @escaping Progress) async throws -> [[Float]]
+
+    static func separate(_ audio: [[Float]], rate: Int, channels: Int, predict: Predict,
+                         progress: @escaping Progress) async throws -> [[Float]] {
+        let frames = audio[0].count
+        let length = (frames * 44100 + rate - 1) / rate
+        let step = size * 3 / 4
+        let chunks = 1 + (max(0, length - size) + step - 1) / step
+        let input = Resampler(from: rate, to: 44100).apply(audio, count: length)
+        let output = Resampler(from: 44100, to: rate)
+        func segment(_ start: Int, _ count: Int, _ report: @escaping Progress) async throws -> [[Float]] {
+            let values = try await predict(input, start, count, report)
+            guard values.count == channels, values.allSatisfy({ $0.count == count }) else {
+                throw StemFailure("The model returned incomplete audio.")
+            }
+            return values
+        }
+        if chunks == 1 {
+            let planes = try await segment(0, length, progress)
+            return output.apply(planes, count: frames)
+        }
+        var planes = Array(repeating: [Float](repeating: 0, count: length), count: channels)
+        var sums = [Float](repeating: 0, count: length)
+        for chunk in 0..<chunks {
+            let offset = chunk * step
+            let count = min(size, length - offset)
+            let result = try await segment(offset, count) { fraction in
+                progress((Double(chunk) + fraction) / Double(chunks))
+            }
+            // The outer samples have no neighbouring segment to contribute
+            // to the sum. Start and end the triangle one step above zero.
+            let peak = Float((count + 1) / 2)
+            let weights = (0..<count).map { Float(min($0 + 1, count - $0)) / peak }
+            for i in 0..<count { sums[offset + i] += weights[i] }
+            for channel in planes.indices {
+                planes[channel].withUnsafeMutableBufferPointer { dst in
+                    let src = result[channel]
+                    for i in 0..<count { dst[offset + i] += src[i] * weights[i] }
+                }
+            }
+        }
+        for channel in planes.indices {
+            planes[channel].withUnsafeMutableBufferPointer { dst in
+                for i in sums.indices { dst[i] /= sums[i] }
+            }
+        }
+        return output.apply(planes, count: frames)
+    }
+}
 
 /// Polyphase Hann-windowed sinc with the same cutoff and six zero crossings
 /// as the original worker. Store only nonzero taps, even for unusual rates.
@@ -198,4 +215,3 @@ private struct Resampler {
         }
     }
 }
-#endif

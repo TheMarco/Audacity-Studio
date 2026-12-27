@@ -74,6 +74,8 @@ extension EditorTests {
             }
         }
         try samples.withUnsafeBytes { try Data($0).write(to: input) }
+        try await checkStretchedSelection(store, input: input, directory: directory)
+        XCTAssertTrue(au_project_new(Double(rate)))
         for _ in 0..<2 { XCTAssertTrue(au_import_raw(input.path, 1, Double(rate), 32, true, false, 0)) }
         XCTAssertTrue(store.refreshSnapshot(invalidateWaveforms: true))
         let track = try XCTUnwrap(store.snapshot.tracks.first)
@@ -105,7 +107,7 @@ extension EditorTests {
         XCTAssertEqual(render.regions.count, 2)
         XCTAssertEqual(store.snapshot.historyIndex, history)
         let comparison = AudioComparison()
-        try comparison.prepare(target)
+        try await comparison.prepare(target)
         try comparison.compare(render)
         XCTAssertTrue(comparison.hasResult && comparison.useResult)
         XCTAssertEqual(comparison.duration, 3.5, accuracy: 0.001)
@@ -143,6 +145,31 @@ extension EditorTests {
             try await audioScreens(store, track: interview, clip: clip, directory: URL(fileURLWithPath: output),
                                    modes: [.speech])
         }
+    }
+
+    @MainActor
+    private func checkStretchedSelection(_ store: StudioStore, input: URL, directory: URL) async throws {
+        XCTAssertTrue(au_import_raw(input.path, 1, 48000, 32, true, false, 0))
+        XCTAssertTrue(store.refreshSnapshot())
+        let track = try XCTUnwrap(store.snapshot.tracks.first)
+        let clip = try XCTUnwrap(track.clips?.first)
+        XCTAssertTrue(au_clip_set_stretch_ratio(track.id, clip.id, 1.25))
+        XCTAssertTrue(store.refreshSnapshot())
+        let updated = try XCTUnwrap(store.snapshot.tracks.first)
+        let source = try XCTUnwrap(updated.clips?.first)
+        let part = try XCTUnwrap(AudioRegion(track: updated, clip: source, projectRate: 48000, from: 2.25, to: 4.5))
+        let url = directory.appendingPathComponent("Stretched.f32")
+        // An interrupted warm-up must not write any preroll into the output.
+        do {
+            try await part.stage(url, frames: part.frames, includingEnvelope: false) { _ in throw CancellationError() }
+            XCTFail("Expected cancelled read")
+        } catch is CancellationError {}
+        XCTAssertEqual(try Data(contentsOf: url).count, 0)
+        try await part.stage(url, frames: part.frames, includingEnvelope: false) { _ in }
+        let all = try XCTUnwrap(AudioRegion(track: updated, clip: source, projectRate: 48000, from: 0, to: source.end))
+        let full = try all.read(0, frames: all.frames).0
+        let expected = full[part.offset..<(part.offset + part.frames)].withUnsafeBytes { Data($0) }
+        XCTAssertEqual(try Data(contentsOf: url), expected + expected)
     }
 
     @MainActor
@@ -198,7 +225,7 @@ extension EditorTests {
         XCTAssertEqual(render.report.stemNames, ["Left channel", "Right channel"])
         XCTAssertEqual(render.report.stemChannels, [1, 1])
         let comparison = AudioComparison()
-        try comparison.prepare(target, includingEnvelope: true)
+        try await comparison.prepare(target, includingEnvelope: true)
         try comparison.compare(render)
         comparison.seek(0.4)
         try comparison.compare(render, part: 1)
@@ -254,6 +281,10 @@ extension EditorTests {
             store.activeSheet = .audioTools(target)
             try await saveAudioScreen(AudioToolsSheet(store: store, target: target), "mac-" + mode.rawValue, directory)
         }
-        if modes.count > 1 { try await saveAudioScreen(AudioModelManager {}, "mac-models", directory) }
+        if modes.count > 1 {
+            try await saveAudioScreen(AudioModelManager {}, "mac-models", directory)
+            store.activeSheet = .exportAudio
+            try await saveAudioScreen(ExportStudioSheetView(store: store), "mac-export", directory)
+        }
     }
 }

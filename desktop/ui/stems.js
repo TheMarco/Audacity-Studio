@@ -19,10 +19,11 @@ export async function separateClip(track,clip,{mode,device,mute},signal,progress
     throw Error('Choose a complete audio clip.');
   const {parts,backend}=await runLocal({
     stems:true,settings:{mode,device,frames},inputs:[[left,right]],signal,progress,invoke,
-    outputs:names[mode].map(name=>({name,channels:2}))
+    outputs:names[mode].map(name=>({name,channels:track.channels.length}))
   });
   const stems=parts.map((channels,i)=>{
     const stem=makeTrack(names[mode][i],channels,clip.at);
+    if(track.audacityMix)stem.audacityMix=true;
     if(clip.curve)stem.clips[0].curve=clip.curve;
     Object.assign(stem,{gain:track.gain,pan:track.pan,mute:!mute,solo:mute&&track.solo});
     return stem;
@@ -76,7 +77,7 @@ export async function splitStems(track,clip){
     field('status').textContent=stage;
     if(fraction>0)meter.value=fraction;
     else meter.removeAttribute('value');
-    field('percent').textContent=fraction>0?Math.round(fraction*100)+'%':'';
+    field('percent').textContent=fraction>0?Math.floor(fraction*100)+'%':'';
   }
   function running(active){
     field('controls').disabled=active;

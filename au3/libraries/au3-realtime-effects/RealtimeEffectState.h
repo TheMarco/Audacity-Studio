@@ -86,6 +86,9 @@ public:
     //! Worker thread begins a batch of samples
     /*! @param running means no pause or deactivation of containing list */
     bool ProcessStart(bool running);
+    //! The first output from a lookahead processor after seeking still
+    //! belongs to the old position. Discard its delay again on the worker.
+    void ResetLatency() { mLatency.reset(); }
     //! Worker thread processes part of a batch of samples
     /*!
      @return how many leading samples are discardable for latency

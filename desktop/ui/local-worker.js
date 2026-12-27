@@ -9,6 +9,15 @@ export async function runLocal({settings,stems=false,inputs=[],outputs=[],signal
   const {frames}=settings;
   const id=await invoke(stems?'stem_begin':'audio_begin',stems?settings:{settings});
   let backend='',report;
+  // The input transfer, model and result transfers each report 0..1.
+  // Keep a single meter for the entire edit, including a GPU-to-CPU retry.
+  const inputEnd=.02,processingStart=.06,processingEnd=.94;
+  let completed=0;
+  function advance(stage,value){
+    check();
+    completed=Math.max(completed,value);
+    progress(stage,completed);
+  }
   try{
     for(const [index,channels] of inputs.entries()){
       const [left,right=left]=channels;
@@ -23,7 +32,7 @@ export async function runLocal({settings,stems=false,inputs=[],outputs=[],signal
           samples[i*2]=left[offset+i];samples[i*2+1]=right[offset+i];
         }
         await invoke('stem_write',packet);
-        progress('Reading clip audio',(index+(offset+size)/frames)/inputs.length);
+        advance('Reading clip audio',inputEnd*(index+(offset+size)/frames)/inputs.length);
       }
     }
     check();
@@ -32,7 +41,14 @@ export async function runLocal({settings,stems=false,inputs=[],outputs=[],signal
       check();
       const {done,progress:p,result}=await invoke('stem_poll',{id});
       backend=p.backend||backend;
-      progress([p.stage,backend].filter(Boolean).join(' · '),p.fraction);
+      const stage=[p.stage,backend].filter(Boolean).join(' · ');
+      const fraction=Number.isFinite(p.fraction)?Math.max(0,Math.min(1,p.fraction)):0;
+      if(!inputs.length)progress(stage,fraction); // Model Manager has no audio transfers.
+      else if(done)advance(stage,processingEnd);
+      else if(p.stage.startsWith('Downloading ')){
+        advance(stage+' · '+Math.floor(fraction*100)+'% of file',inputEnd+(processingStart-inputEnd)*fraction);
+      }else if(!fraction&&!p.backend)advance(stage,inputEnd);
+      else advance(stage,processingStart+(processingEnd-processingStart)*fraction);
       if(done){report=result;break}
       await sleep(140);
     }
@@ -50,10 +66,13 @@ export async function runLocal({settings,stems=false,inputs=[],outputs=[],signal
         for(let i=0;i<size;i++){
           const l=stereo[2*i],r=stereo[2*i+1];
           if(!Number.isFinite(l)||!Number.isFinite(r))throw Error('Invalid audio for '+name);
-          audio[0][offset+i]=l;
+          // Demucs always takes and returns stereo. A mono source needs
+          // mono stems to keep the mixer's mono pan law and output level.
+          audio[0][offset+i]=stems&&channels===1?(l+r)*.5:l;
           if(channels===2)audio[1][offset+i]=r;
         }
-        progress('Reading '+name,(part+(offset+size)/frames)/layout.length);
+        const read=(part+(offset+size)/frames)/layout.length;
+        advance('Reading '+name,processingEnd+(1-processingEnd)*read);
       }
       parts.push(audio);
     }

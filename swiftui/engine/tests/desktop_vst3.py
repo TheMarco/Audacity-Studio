@@ -1,5 +1,6 @@
 """Verify that a controller edit reaches the VST3 processor in a separate worker."""
 import json
+import platform
 import shutil
 import struct
 import subprocess
@@ -24,7 +25,8 @@ with tempfile.TemporaryDirectory(prefix="Studio VST3 ") as tmp:
         for name in ("Return A", "Return B"):
             (external / name).symlink_to(plugins, target_is_directory=True)
     if sys.platform.startswith("linux"):
-        library = external / "ADelay.vst3" / "Contents" / "x86_64-linux"
+        # The Linux VST3 loader uses uname's machine name for this directory.
+        library = external / "ADelay.vst3" / "Contents" / (platform.machine() + "-linux")
         library.mkdir(parents=True)
         shutil.copy2(fixture / "ADelay.so", library)
     elif sys.platform == "darwin":

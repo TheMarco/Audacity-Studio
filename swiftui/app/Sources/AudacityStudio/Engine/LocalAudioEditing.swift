@@ -163,20 +163,34 @@ struct AudioRegion: Identifiable {
         return (left, right)
     }
 
+    /// A pitch shifter needs the preceding samples as well. Warm it up in
+    /// cancellable steps without writing the prefix into the user's selection.
+    @MainActor func readBlocks(frames: Int, includingEnvelope: Bool,
+                               progress: (Double) throws -> Void = { _ in },
+                               consume: (Int, [Float], [Float]) throws -> Void) async throws {
+        let prefix = source.needsStretching ? offset : 0
+        var first = -prefix
+        while first < frames {
+            try Task.checkCancellation()
+            let count = min(source.readBlockSize, first < 0 ? -first : frames-first)
+            let (left, right) = try read(first, frames: count, includingEnvelope: first >= 0 && includingEnvelope)
+            if first >= 0 { try consume(first, left, right) }
+            first += count
+            try progress(Double(prefix + first) / Double(prefix + frames))
+            await Task.yield()
+        }
+        try Task.checkCancellation()
+    }
+
     @MainActor func stage(_ file: URL, frames: Int, includingEnvelope: Bool, progress: (Double) throws -> Void) async throws {
         try Data().write(to: file)
         let output = try FileHandle(forWritingTo: file)
         defer { try? output.close() }
-        for first in stride(from: 0, to: frames, by: 131072) {
-            try Task.checkCancellation()
-            let count = min(131072, frames-first)
-            let (left, right) = try read(first, frames: count, includingEnvelope: includingEnvelope)
+        try await readBlocks(frames: frames, includingEnvelope: includingEnvelope, progress: progress) { first, left, right in
             try output.seek(toOffset: UInt64(first * 4))
             try left.withUnsafeBytes { try output.write(contentsOf: $0) }
             try output.seek(toOffset: UInt64((frames + first) * 4))
             try right.withUnsafeBytes { try output.write(contentsOf: $0) }
-            try progress(Double(first + count) / Double(frames))
-            await Task.yield()
         }
         try output.synchronize()
     }

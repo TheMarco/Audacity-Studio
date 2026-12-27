@@ -19,6 +19,7 @@ struct AudioToolsSheet: View {
     @State private var issue: String?
     @State private var preview: AudioRender?
     @State private var comparison = AudioComparison()
+    @State private var preparing = true
     @State private var showModels = false
     @State private var workflowName = ""
     @State private var workflowIssue: String?
@@ -71,7 +72,7 @@ struct AudioToolsSheet: View {
         })
     }
     private var blocked: Bool {
-        if requestSettings == nil { return true }
+        if preparing || requestSettings == nil { return true }
         if tool == .workflow { return !trusted || settings.workflow == nil || settings.amount == 0 }
         if tool == .clarity && target.focus.rate < 22050 || tool == .isolate && target.focus.rate < 32000 { return true }
         if tool == .timing {
@@ -114,7 +115,7 @@ struct AudioToolsSheet: View {
                                             .font(StudioTheme.controlFont)
                                             .foregroundStyle(report.exceedsFullScale ? StudioTheme.muteOrange : StudioTheme.timecodeGreen)
                                     }
-                                    if settings.outputCount == 1 && (target.focus.source.clip.centShift != 0 || target.focus.source.clip.stretchRatio != 1) {
+                                    if settings.outputCount == 1 && target.focus.source.needsStretching {
                                         Text("Applying also renders this clip’s pitch and speed settings.")
                                             .font(StudioTheme.captionFont).foregroundStyle(.secondary)
                                     }
@@ -139,8 +140,11 @@ struct AudioToolsSheet: View {
         .onChange(of: linked) { _, _ in clearPreview() }
         .onChange(of: reference) { _, _ in clearPreview() }
         .task(id: settings.outputCount > 1) {
-            do { try comparison.prepare(target, includingEnvelope: settings.outputCount > 1) }
+            preparing = true
+            do { try await comparison.prepare(target, includingEnvelope: settings.outputCount > 1) }
+            catch is CancellationError { return }
             catch { issue = error.localizedDescription }
+            if !Task.isCancelled { preparing = false }
         }
         .onDisappear { task?.cancel(); comparison.pause() }
     }
@@ -395,7 +399,7 @@ struct AudioToolsSheet: View {
                 Button("Cancel Processing") { cancelling = true; task?.cancel() }.disabled(cancelling)
                     .keyboardShortcut(.cancelAction)
             } else {
-                Text(target.focus.frames > target.previewFrames ? "Preview the first 12 s" : "Preview the full range")
+                Text(preparing ? "Reading audio…" : target.focus.frames > target.previewFrames ? "Preview the first 12 s" : "Preview the full range")
                     .font(StudioTheme.captionFont).foregroundStyle(.secondary)
                 Spacer()
                 Button("Cancel") { comparison.pause(); dismiss() }.keyboardShortcut(.cancelAction)

@@ -186,6 +186,11 @@ public:
 
     AudioCallbackInfoQueue& GetAudioCallbackInfoQueue() { return mAudioCallbackInfoQueue; }
 
+    // The playback clock can advance during an overdub even if input stops.
+    unsigned CaptureBlockCount() const { return mCaptureBlocks.load(std::memory_order_relaxed); }
+    //! End capture on the next callback, keeping the final buffer exchange.
+    void RequestCaptureStop() { mCaptureStopRequested.store(true, std::memory_order_relaxed); }
+
     // Part of the callback
     int CallbackDoSeek(double target);
 
@@ -193,12 +198,11 @@ public:
     void CallbackCheckCompletion(
         int& callbackReturn, unsigned long len);
 
-    int mbHasSoloSequences;
     int mCallbackReturn;
     // Helpers to determine if sequences have already been faded out.
     unsigned  CountSoloingSequences();
 
-    bool SequenceShouldBeSilent(const PlayableSequence& ps);
+    bool SequenceShouldBeSilent(const PlayableSequence& ps, bool hasSolo);
 
     void CheckSoundActivatedRecordingLevel(
         float* inputSamples, unsigned long framesPerBuffer);
@@ -209,6 +213,8 @@ public:
         constSamplePtr inputBuffer, float gain, size_t numSamples, samplePtr scratch);
     unsigned long DrainInputBuffers(
         constSamplePtr inputBuffer, unsigned long framesPerBuffer, const PaStreamCallbackFlags statusFlags, float* tempFloats);
+    unsigned long CaptureInput(
+        constSamplePtr input, unsigned long frames, PaStreamCallbackFlags flags, float* scratch, bool paused);
     void UpdateTimePosition(
         unsigned long framesPerBuffer);
     void DoPlaythrough(
@@ -305,6 +311,10 @@ public:
     double mCaptureRate{};
     unsigned long long mLostSamples{ 0 };
     unsigned long long mCapturedFrames{ 0 };
+    // Missing input before the recording starts has already been discarded.
+    std::atomic<size_t> mLostLeadInFrames{ 0 };
+    std::atomic<unsigned> mCaptureBlocks{ 0 };
+    std::atomic<bool> mCaptureStopRequested{ false };
     std::atomic<bool> mAudioThreadShouldCallSequenceBufferExchangeOnce;
     std::atomic<bool> mAudioThreadSequenceBufferExchangeLoopRunning;
     std::atomic<bool> mAudioThreadSequenceBufferExchangeLoopActive;
@@ -426,6 +436,12 @@ protected:
     //! above for recording-only streams; mirrors the leading frames that
     //! DrainInputBuffers discards for latency compensation.
     unsigned long long mCaptureClockDiscardFrames = 0;
+
+    // Playback pause decisions travel with the corresponding input frames.
+    // Preallocated for overdubbing and accessed by the audio callback only.
+    std::vector<unsigned char> mCapturePauseDelay;
+    size_t mCapturePauseIndex = 0;
+    size_t mDelayedPauseFrames = 0;
 
 private:
     /*!

@@ -1116,29 +1116,33 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
     auto& list = TrackList::Get(*st.project);
     double rate = ProjectRate::Get(*st.project).GetRate();
 
-    // P0.7 FIX: When targetTrackId >= 0, isolate track selection ONLY to that track.
-    // Save by TrackId (NEVER raw Track*!) because AU3 DoEffect replaces Track objects in TrackList!
+    // DoEffect may replace tracks. Restore explicit targets by ID, and keep
+    // an automatic selection only if the operation succeeds.
     struct TrackSelectionGuard {
         EngineState& state;
         std::vector<std::pair<int64_t, bool>> saved;
-        bool active = false;
+        bool fallback = false;
         explicit TrackSelectionGuard(EngineState& s) : state(s) {}
         void isolate(TrackList& tl, const std::vector<int64_t>& ids) {
-            active = true;
             for (Track* t : tl) {
                 int64_t id = static_cast<int64_t>(t->GetId());
                 saved.emplace_back(id, t->GetSelected());
                 t->SetSelected(std::find(ids.begin(), ids.end(), id) != ids.end());
             }
         }
+        void selectFallback(WaveTrack& track) {
+            fallback = true;
+            saved.emplace_back(static_cast<int64_t>(track.GetId()), track.GetSelected());
+            track.SetSelected(true);
+        }
         ~TrackSelectionGuard() { restore(); }
-        void restore() {
-            if (active) {
-                active = false;
+        void restore(bool success = false) {
+            if (!success || !fallback) {
                 for (auto& [id, wasSel] : saved) {
                     if (Track* t = state.findTrack(id)) t->SetSelected(wasSel);
                 }
             }
+            saved.clear();
         }
     };
     TrackSelectionGuard selGuard(st);
@@ -1176,7 +1180,7 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
                 list.Add(wt);
                 created = wt;
             } else {
-                (*list.Any<WaveTrack>().begin())->SetSelected(true);
+                selGuard.selectFallback(**list.Any<WaveTrack>().begin());
             }
         }
         if (t1 <= t0) {
@@ -1189,7 +1193,7 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
     } else {
         // For Process / Analyze: ensure selection & selected tracks exist
         if (list.Selected<WaveTrack>().empty()) {
-            for (WaveTrack* wt : list.Any<WaveTrack>()) wt->SetSelected(true);
+            for (WaveTrack* wt : list.Any<WaveTrack>()) selGuard.selectFallback(*wt);
         }
         if (t1 <= t0) {
             if (targetTrackId >= 0) {
@@ -1218,7 +1222,7 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
     auto finder = EffectBase::DefaultInstanceFinder(*plugin);
     bool ok = plugin->DoEffect(settings, finder, rate, &list, &factory, region,
                                EffectManager::kConfigured, nullptr);
-    selGuard.restore();
+    selGuard.restore(ok);
     if (!ok && repair) {
         const auto error = repair->GetLastError();
         st.setError(error.empty() ? "Repair could not rebuild this selection. Leave some undamaged audio beside it." : error);
@@ -1711,10 +1715,11 @@ char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
         struct BatchProjectRestoreGuard {
             EngineState& s;
             std::shared_ptr<AudacityProject> savedProject;
+            std::unique_ptr<QLockFile> savedLock;
             std::string savedPath;
             int savedNextColor;
             bool savedLoop;
-            double savedLoopStart, savedLoopEnd, savedSpeed, savedClipboardDuration;
+            double savedLoopStart, savedLoopEnd, savedSpeed;
             std::vector<Track::Holder> savedClipboard;
             double savedT0, savedT1, savedF0, savedF1, savedPlayhead;
             explicit BatchProjectRestoreGuard(EngineState& stRef)
@@ -1725,23 +1730,25 @@ char* au_macro_run_json(const char* macro_json, const char* batch_files_json) {
                 , savedLoop(stRef.loopEnabled)
                 , savedLoopStart(stRef.loopStart), savedLoopEnd(stRef.loopEnd)
                 , savedSpeed(stRef.playbackSpeed)
-                , savedClipboardDuration(stRef.clipboardDuration)
                 , savedClipboard(std::move(stRef.clipboardTracks))
                 , savedT0(stRef.selT0), savedT1(stRef.selT1)
                 , savedF0(stRef.selF0), savedF1(stRef.selF1)
                 , savedPlayhead(stRef.playheadFallback) {
+                // Closing a temporary batch project must not release the
+                // reservation for the user's open document.
+                savedLock = std::move(s.projectLock);
                 s.project.reset();
             }
             ~BatchProjectRestoreGuard() {
                 closeProject(s);
                 s.project = std::move(savedProject);
+                s.projectLock = std::move(savedLock);
                 s.currentProjectPath = std::move(savedPath);
                 s.nextColorIndex = savedNextColor;
                 s.loopEnabled = savedLoop;
                 s.loopStart = savedLoopStart;
                 s.loopEnd = savedLoopEnd;
                 s.playbackSpeed = savedSpeed;
-                s.clipboardDuration = savedClipboardDuration;
                 s.clipboardTracks = std::move(savedClipboard);
                 s.syncMasterGain();
                 s.selT0 = savedT0; s.selT1 = savedT1;

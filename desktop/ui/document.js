@@ -4,7 +4,7 @@ export async function saveParts(kind,parts,size=null,progress=()=>{},invoke=glob
   const pieces=[];
   if(invoke&&!await invoke('document_begin',{kind,size}))return false;
   try {
-    let count=0;
+    let count=0,lastYield=performance.now();
     for await(const part of parts){
       if(!(part instanceof Uint8Array))throw Error('Expected document bytes');
       if(invoke){
@@ -17,6 +17,11 @@ export async function saveParts(kind,parts,size=null,progress=()=>{},invoke=glob
       }else{
         pieces.push(new Blob([part]));count+=part.length;
         progress(count,size);
+        // Browser downloads have no native write to yield to the editor.
+        if(performance.now()-lastYield>=16){
+          await new Promise(resolve=>setTimeout(resolve,0));
+          lastYield=performance.now();
+        }
       }
     }
     if(!count||size!==null&&count!==size)throw Error('Incomplete file');

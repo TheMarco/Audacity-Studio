@@ -11,7 +11,7 @@ import {songActions} from './suno.js';
 //   servers: [{ id, name }]
 //   list(id) -> [{ name, title?, description?, inputSchema? }]
 //   call(id, toolName, args) -> { content?: [...], structuredContent?: any }
-//   preview(url|null) -> plays/stops one https audio; null stops.
+//   preview(url|null, ended) -> plays one clip and reports natural completion. Null stops.
 //   importAudio([{ name, url }, ...]) -> imports aligned stems via host.
 
 const AUDIO_EXT = /\.(mp3|wav|ogg|oga|m4a|flac|aac|opus|aif|aiff|wma)(\?|#|$)/i;
@@ -186,7 +186,7 @@ function nameFrom(obj, fallback) {
 
 // Collect {name,url} audio links from an MCP tools/call result, including
 // nested Suno-style stems. Pure: no DOM, no network.
-export function extractAudio(result) {
+export function extractAudio(result, serverId) {
   const out = [];
   const seen = new Set();
   const push = (url, name, viaKey) => {
@@ -230,10 +230,26 @@ export function extractAudio(result) {
   if (!result || typeof result !== "object") return out;
   for (const item of result.content || []) {
     if (!item || typeof item !== "object") continue;
-    if (item.type === "audio" && /^audio\/[a-zA-Z0-9.+-]+$/.test(item.mimeType) && item.data) {
-      out.push({name: nameFrom(item, "Audio " + (out.length+1)), url: "data:"+item.mimeType+";base64,"+item.data});
+    // A tool can return audio directly, embed it as a resource, or link an
+    // extensionless file. Prefer supplied bytes over fetching a second copy.
+    const resource = item.resource ?? item;
+    const mime = String(resource.mimeType ?? resource.mime_type ?? "").split(";")[0].trim().toLowerCase();
+    const audio = /^audio\/[a-z0-9.+-]+$/.test(mime);
+    const data = resource.blob ?? resource.data;
+    const name = nameFrom(resource, nameFrom(item));
+    if (audio && typeof data === "string" && data) {
+      const url = "data:"+mime+";base64,"+data;
+      // ElevenLabs returns aliases for a take. Elsewhere, independent
+      // (especially silent) stems can legitimately have identical samples.
+      if (serverId === "elevenlabs") {
+        if (seen.has(url)) continue;
+        seen.add(url);
+      }
+      out.push({name: name || "Audio " + (out.length+1), url});
       continue;
     }
+    if (typeof resource.uri === "string" && (audio || !mime))
+      push(resource.uri.trim(), name, audio);
     if (typeof item.text === "string") {
       try { walk(JSON.parse(item.text),undefined); } catch { fromText(item.text,undefined); }
     }
@@ -551,7 +567,6 @@ export async function openProviders({ servers = [], list, call, preview, importA
     toolName: null,
     args: {},
     running: false,
-    previewUrl: null,
     lastResult: null,
     lastAudio: [],
     query: "",
@@ -564,16 +579,37 @@ export async function openProviders({ servers = [], list, call, preview, importA
     status.classList.toggle("pv-busy", kind === "busy");
   };
 
+  // One player for all result types, including Suno song cards. A late
+  // download or ended event belongs only to the request that started it.
+  let activePreview;
   const stopPreview = () => {
-    if (canPreview) {
-      try { preview(null)?.catch?.(() => {}); } catch { /* host preview stop is best-effort */ }
+    if (!activePreview) return;
+    activePreview.finish();
+    try { preview(null)?.catch?.(() => {}); } catch { /* host preview stop is best-effort */ }
+  };
+  const togglePreview = async (url, update) => {
+    const same = activePreview?.url === url;
+    stopPreview();
+    if (same) return;
+    const entry = {url, finish() {
+      if (activePreview !== entry) return;
+      activePreview = null;
+      update("idle");
+    }};
+    activePreview = entry;
+    update("loading");
+    try {
+      await preview(url, entry.finish);
+      if (activePreview === entry) update("playing");
+    } catch (error) {
+      if (activePreview !== entry) return;
+      entry.finish();
+      throw error;
     }
-    state.previewUrl = null;
-    dialog.querySelectorAll(".pv-track[data-playing='1']").forEach((b) => {
-      b.dataset.playing = "";
-      const btn = b.querySelector("button");
-      if (btn) btn.textContent = "Preview";
-    });
+  };
+  const importFiles = files => {
+    stopPreview();
+    return importAudio(files);
   };
 
   function history(){
@@ -592,7 +628,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
     state.query=search.value="";
     state.toolName=entry.name;
     state.lastResult=entry.result;
-    state.lastAudio=extractAudio(entry.result);
+    state.lastAudio=extractAudio(entry.result,state.serverId);
     state.args={};
     await renderTools();
     renderDetail();
@@ -805,7 +841,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
           showRecent();
         }
         state.lastResult = result;
-        state.lastAudio = extractAudio(result);
+        state.lastAudio = extractAudio(result,state.serverId);
         if (!result.isError) retry = null;
         state.args = userArgs;
         say(state.lastAudio.length ? `Done — ${state.lastAudio.length} audio file${state.lastAudio.length === 1 ? "" : "s"} found.` : "Done.");
@@ -846,18 +882,10 @@ export async function openProviders({ servers = [], list, call, preview, importA
           p.type = "button";
           p.onclick = async () => {
             try {
-              if (state.previewUrl === url) {
-                await preview(null);
-                state.previewUrl = null;
-                t.dataset.playing = "";
-                p.textContent = "Preview";
-              } else {
-                stopPreview();
-                await preview(url);
-                state.previewUrl = url;
-                t.dataset.playing = "1";
-                p.textContent = "Stop";
-              }
+              await togglePreview(url, phase => {
+                t.dataset.playing = phase === "idle" ? "" : "1";
+                p.textContent = phase === "idle" ? "Preview" : "Stop";
+              });
             } catch (e) { say(`Preview failed: ${e?.message || e}`, "error"); }
           };
           btns.append(p);
@@ -868,7 +896,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
           im.onclick = async () => {
             im.disabled = true;
             try {
-              await importAudio([{ name: name || `Audio ${i + 1}`, url }]);
+              await importFiles([{ name: name || `Audio ${i + 1}`, url }]);
               say(`Imported “${name || url}”.`);
             } catch (e) { say(`Import failed: ${e?.message || e}`, "error"); }
             finally { im.disabled = false; }
@@ -885,8 +913,9 @@ export async function openProviders({ servers = [], list, call, preview, importA
         all.onclick = async () => {
           all.disabled = true;
           try {
-            await importAudio(state.lastAudio.map(({ name, url }, i) => ({ name: name || `Audio ${i + 1}`, url })));
-            say(`Imported ${state.lastAudio.length} stems.`);
+            const files=state.lastAudio.map(({ name, url }, i) => ({ name: name || `Audio ${i + 1}`, url }));
+            await importFiles(files);
+            say(`Imported ${files.length} stems.`);
           } catch (e) { say(`Import failed: ${e?.message || e}`, "error"); }
           finally { all.disabled = false; }
         };
@@ -895,7 +924,7 @@ export async function openProviders({ servers = [], list, call, preview, importA
     }
 
     if (state.serverId==="suno" && !result.isError && /^(audio-(create|covers-create|extensions-create|edit|full-song|mashups-create|retrieve|wait)|library.*|songs.*)$/.test(tool.name)) {
-      songActions(out,{result,tools:currentTools(),preview,importAudio,approve,
+      songActions(out,{result,tools:currentTools(),togglePreview:canPreview?togglePreview:null,importAudio:canImport?importFiles:null,approve,
         call:(name,args)=>call("suno",name,args)});
     }
     const next = suggestNext(currentTools(), result);

@@ -82,7 +82,7 @@ function button(parent,label,action){
   const btn=document.createElement('button');btn.type='button';btn.textContent=label;
   btn.onclick=action;parent.append(btn);return btn;
 }
-export function songActions(out,{result,tools,call,preview,importAudio,approve}){
+export function songActions(out,{result,tools,call,togglePreview,importAudio,approve}){
   const names=new Set(tools.map(t=>t.name));
   for(const [index,item] of songs(result).entries()){
     const box=document.createElement('div');box.className='song';
@@ -106,12 +106,23 @@ export function songActions(out,{result,tools,call,preview,importAudio,approve})
       }catch(e){progress(e.message||String(e))}
       finally{box.inert=false}
     };
-    let playing=false;
-    button(actions,'Listen',run(async()=>{
-      const url='https://api.suno.com/v0/audio/'+item.id+'/stream';
-      await preview(playing?null:url); playing=!playing;
-      progress(playing?'Playing · click Listen to stop':'Stopped');
-    },true));
+    if(togglePreview){
+      const listen=button(actions,'Listen',run(()=>{
+        const url='https://api.suno.com/v0/audio/'+item.id+'/stream';
+        progress('');
+        // Release the action lock as soon as the player has the request.
+        // Stop must also work while a long stream is still downloading.
+        void togglePreview(url,phase=>{
+          listen.textContent=phase==='idle'?'Listen':'Stop';
+          if(phase==='loading'){
+            progress('Loading audio…');
+          }else if(['Playing','Loading audio…'].includes(message.textContent)){
+            progress(phase==='playing'?'Playing':'');
+          }
+        }).catch(e=>progress(e.message||String(e)));
+      },true));
+    }
+    if(!importAudio)continue;
     const format=document.createElement('select');
     format.setAttribute('aria-label','Download format');
     format.add(new Option('MP3','mp3'));format.add(new Option('WAV','wav'));

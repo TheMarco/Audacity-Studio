@@ -19,6 +19,8 @@ struct StemSource: Identifiable {
     }
 
     var title: String { clip.name.isEmpty ? trackName : clip.name }
+    var needsStretching: Bool { clip.centShift != 0 || clip.stretchRatio != 1 }
+    var readBlockSize: Int { needsStretching ? 32768 : 131072 }
 
     func matches(_ project: ProjectSnapshot) -> Bool {
         guard let track = project.tracks.first(where: { $0.id == trackID }) else { return false }
@@ -49,7 +51,7 @@ extension StudioStore {
         let left = try job.writer(0)
         let right = try job.writer(1)
         defer { try? left.close(); try? right.close() }
-        let block = min(job.frames, 131072)
+        let block = min(job.frames, source.readBlockSize)
         var l = [Float](repeating: 0, count: block)
         var r = l
         for offset in stride(from: 0, to: job.frames, by: block) {
@@ -69,7 +71,8 @@ extension StudioStore {
         return job
     }
 
-    func addSeparatedParts(_ job: StemJob, to source: StemSource, muteSource: Bool, prefix: String = "") throws {
+    func addSeparatedParts(_ job: StemJob, to source: StemSource, muteSource: Bool,
+                           previouslySoloed: Bool = false, prefix: String = "") throws {
         try Task.checkCancellation()
         let names = job.mode.names.map { (prefix + $0) as NSString }
         guard !telemetry.hasRecordingTake, source.matches(snapshot), Double(job.rate) == source.rate,
@@ -85,8 +88,8 @@ extension StudioStore {
         func insert(_ pointers: [UnsafePointer<Float>?]) -> Bool {
             if pointers.count == planes.count {
                 return withExtendedLifetime(names) {
-                    au_clip_add_stems(source.trackID, source.clip.id, names.map(\.utf8String),
-                                      pointers, Int32(names.count), frames, muteSource)
+                    au_clip_add_queued_stems(source.trackID, source.clip.id, names.map(\.utf8String),
+                                             pointers, Int32(names.count), frames, muteSource, previouslySoloed)
                 }
             }
             return planes[pointers.count].withUnsafeBytes { bytes in

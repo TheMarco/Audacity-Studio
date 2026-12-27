@@ -108,11 +108,14 @@ void RealtimeEffectManager::Finalize() noexcept
 //
 // This will be called in a different thread than the main GUI thread.
 //
-void RealtimeEffectManager::ProcessStart(bool suspended)
+void RealtimeEffectManager::ProcessStart(bool suspended, bool afterSeek)
 {
     // Can be suspended because of the audio stream being paused or because
     // effects have been suspended.
-    VisitAll([suspended](RealtimeEffectState& state, bool listIsActive){
+    VisitAll([suspended, afterSeek](RealtimeEffectState& state, bool listIsActive){
+        if (afterSeek) {
+            state.ResetLatency();
+        }
         state.ProcessStart(!suspended && listIsActive);
     });
 }
@@ -169,8 +172,11 @@ size_t RealtimeEffectManager::Process(bool suspended,
     // the caller's buffers.  This happens when the number of effects processed
     // is odd.
     if (called & 1) {
+        // The input cursor already skipped the effect latency. Preserve
+        // that offset in the destination too, since the mixer advances by
+        // totalDiscardable for both odd and even chains.
         for (unsigned int i = 0; i < nBuffers; i++) {
-            memcpy(buffers[i], ibuf[i], numSamples * sizeof(float));
+            memcpy(buffers[i] + totalDiscardable, ibuf[i], numSamples * sizeof(float));
         }
     }
 

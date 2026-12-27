@@ -65,6 +65,9 @@ dialog{background:#24262b;color:white;border:1px solid #43464e;border-radius:13p
 dialog::backdrop{background:#0008}h2{font-size:21px;letter-spacing:-.6px;margin:0}
 dialog label{display:flex;align-items:center;justify-content:space-between}
 #unsaved-detail strong{color:#f5f6fa;overflow-wrap:anywhere}
+#master-import{width:min(460px,95vw)}
+#master-effect-names{color:#83cfc8;overflow-wrap:anywhere}
+#master-import .right{flex-wrap:wrap;margin-top:20px}
 #discard{color:#ff9d9a}
 #updates[hidden],#updates-dialog [hidden]{display:none}
 #updates{padding:3px 6px}

@@ -703,11 +703,11 @@ struct SidebarPanelsView: View {
             sectionBar(title: "HISTORY") {
                 HStack(spacing: 4) {
                     ProIconButton(systemName: "arrow.uturn.backward", size: 22, iconSize: 10.5, helpText: "Undo") { store.undo() }
-                        .disabled(!store.snapshot.canUndo)
-                        .opacity(store.snapshot.canUndo ? 1 : 0.32)
+                        .disabled(!store.canUndoAudio)
+                        .opacity(store.canUndoAudio ? 1 : 0.32)
                     ProIconButton(systemName: "arrow.uturn.forward", size: 22, iconSize: 10.5, helpText: "Redo") { store.redo() }
-                        .disabled(!store.snapshot.canRedo)
-                        .opacity(store.snapshot.canRedo ? 1 : 0.32)
+                        .disabled(!store.canRedoAudio)
+                        .opacity(store.canRedoAudio ? 1 : 0.32)
                 }
             }
 
@@ -735,6 +735,7 @@ struct SidebarPanelsView: View {
                         )
                         .contentShape(Rectangle())
                         .onTapGesture { store.jumpToHistory(item.index) }
+                        .disabled(store.telemetry.hasRecordingTake)
                     }
                 }
                 .padding(10)

@@ -1,6 +1,7 @@
 import {frozenHint} from './source-fx.js';
-import {RATE,clamp,makeTrack} from './session.js';
-import {decodeWav,encodeWav} from './wav.js';
+import {spliceCurve} from './envelope.js';
+import {RATE,clamp,makeTrack,audacityLevels} from './session.js';
+import {decodeWav,encodeWav,finiteSamples} from './wav.js';
 
 // Header (little-endian length + JSON), followed by raw media buffers. Tauri
 // sends this as one binary message instead of millions of JSON sample values.
@@ -38,15 +39,37 @@ export async function job(request,files){
 }
 function pcm(file){
   const {channels,sampleRate}=decodeWav(file);
-  if(sampleRate!==RATE||channels.some(ch=>!ch.length||!ch.every(Number.isFinite)))
+  if(sampleRate!==RATE||channels.some(ch=>!ch.length||!finiteSamples(ch)))
     throw Error('The engine returned unusable audio');
   return channels;
 }
 export const floatWave=channels=>encodeWav(channels,RATE,'float');
-export async function importNative(data,extension){
-  const {files}=await job({op:'convert',extension,float32:true},[data]);
-  return pcm(files[0]);
+export async function importNative(data,extension,preview=false){
+  const {state,files}=await job({op:preview?'convert':'import',extension,float32:true},[data]);
+  if(!files.length||(!preview&&files.length!==state.tracks?.length))
+    throw Error('Missing audio tracks in engine response');
+  return files.map(pcm);
 }
+// Translate a desktop pan to an editable Audacity balance. Only call this
+// on the fresh offline render, never on the track's source samples. When
+// reopening and re-exporting an Audacity track the conversion is already done.
+export function projectPan(channels,pan,audacityMix){
+  if(audacityMix)return pan;
+  if(channels.length===1){
+    // Keep mono. Render the louder side's level and balance down the other.
+    const angle=(1-Math.abs(pan))*Math.PI/4,level=Math.cos(angle);
+    const mono=channels[0];
+    for(let i=0;i<mono.length;i++)mono[i]*=level;
+    return Math.sign(pan)*(1-Math.sin(angle)/level);
+  }
+  if(!pan)return 0;
+  // Web Audio also mixes part of the opposite channel into the louder side.
+  const angle=Math.abs(pan)*Math.PI/2,fold=Math.sin(angle);
+  const louder=channels[pan<0?0:1],other=channels[pan<0?1:0];
+  for(let i=0;i<louder.length;i++)louder[i]+=fold*other[i];
+  return Math.sign(pan)*(1-Math.cos(angle));
+}
+
 // The underlying track is rendered once, from timeline zero. Retain clip
 // boundaries only where doing so cannot throw away audible tails or double
 // an overlap. Otherwise return an empty layout for a single complete stem.
@@ -61,8 +84,14 @@ export function renderedLayout(channels,clips){
   }
   return hasAudio(last,channels[0].length)?[]:ordered;
 }
-export async function importProject(data,extension){
-  const {files,state}=await job({op:'project',extension,float32:true,separate:true},[data]);
+export async function importProject(data,extension,chooseMaster){
+  const load=masterMode=>job({op:'project',extension,float32:true,separate:true,masterMode},[data]);
+  let {files,state}=await load('ask');
+  if(state.masterEffects?.length){
+    const mode=await chooseMaster(state.masterEffects);
+    if(mode!=='mix'&&mode!=='tracks')return null;
+    ({files,state}=await load(mode));
+  }
   if(!files.length||files.length!==state.tracks?.length)throw Error('Project has no readable tracks');
   const tracks=files.map((file,i)=>{
     const track=state.tracks[i];
@@ -72,7 +101,7 @@ export async function importProject(data,extension){
       return {at,frames:Math.round(c.end*RATE)-at};
     }));
     if(clips.length)t.clips=clips.map(c=>({...c,start:c.at}));
-    return {...t,gain:clamp(track.gainDb,-60,12),pan:track.pan,mute:track.mute,solo:track.solo};
+    return {...t,gain:clamp(track.gainDb,...audacityLevels),pan:track.pan,audacityMix:true,mute:track.mute,solo:track.solo};
   });
   const markers=(state.markers||[]).map(({title,t0,t1})=>({
     title:String(title).slice(0,4096),t0:clamp(t0,0,86400),t1:clamp(Math.max(t0,t1),0,86400)
@@ -82,41 +111,50 @@ export async function importProject(data,extension){
 export function clipAudio(track,c){
   return track.channels.map(ch=>ch.subarray(c.start,c.start+c.frames));
 }
-// A split clip can share its original samples with any number of other clips.
-// Process a private copy and rebuild the track's sample ranges on commit.
+// Slip edits still need the source outside visible clips. Splice in source
+// order, detaching just the edited clip if another clip uses its samples.
 export function replaceClip(track,index,processed){
   if(track.sourceFX)throw Error(frozenHint);
   if(!track.clips[index]||processed.length!==track.channels.length||!processed[0]?.length||
-    processed.some(ch=>ch.length!==processed[0].length||!ch.every(Number.isFinite)))
+    processed.some(ch=>ch.length!==processed[0].length||!finiteSamples(ch)))
     throw Error('The effect did not return compatible audio');
-  const frames=processed[0].length;
-  if(track.clips[index].at+frames>86400*RATE)throw Error('The result exceeds the timeline length');
-  let size=0;
-  const clips=track.clips.map((clip,i)=>{
-    const c={...clip,start:size,frames:i===index?frames:clip.frames};size+=c.frames;return c;
-  });
+  const target=track.clips[index],frames=processed[0].length;
+  if(target.at+frames>86400*RATE)throw Error('The result exceeds the timeline length');
+  const shared=track.clips.some((c,i)=>i!==index&&c.start<target.start+target.frames&&target.start<c.start+c.frames);
+  const start=shared?track.channels[0].length:target.start;
+  const end=shared?start:start+target.frames;
+  const delta=frames-(end-start);
+  const clips=track.clips.map((c,i)=>i===index?{...c,start,frames}:
+    {...c,start:c.start>=end?c.start+delta:c.start});
   const channels=track.channels.map((ch,k)=>{
-    const next=new Float32Array(size);
-    track.clips.forEach((c,i)=>next.set(i===index?processed[k]:ch.subarray(c.start,c.start+c.frames),clips[i].start));
+    const next=new Float32Array(ch.length+delta);
+    next.set(ch.subarray(0,start));
+    next.set(processed[k],start);
+    next.set(ch.subarray(end),start+frames);
     return next;
   });
   return {...track,clips,channels};
 }
 // Ranges are clip-relative, end-exclusive frames. Rejoin the untouched head
 // and tail before committing a single undo step, even for length-changing FX.
-export function replaceRange(track,index,range,changed){
+export function replaceRange(track,index,range,changed,pasted){
   if(!range)return replaceClip(track,index,changed);
   const {start,end}=range;
   const clip=track.clips[index];
-  if(!(0<=start && start<=end && end<=clip.frames) || changed.length!==track.channels.length)
+  if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||
+    !(0<=start && start<=end && end<=clip.frames) || changed.length!==track.channels.length)
     throw Error('Invalid clip selection');
-  return replaceClip(track,index,clipAudio(track,clip).map((source,i)=>{
+  const curve=spliceCurve(clip,start,end,changed[0].length,pasted);
+  const result=replaceClip(track,index,clipAudio(track,clip).map((source,i)=>{
     const out=new Float32Array(source.length-(end-start)+changed[i].length);
     out.set(source.subarray(0,start));
     out.set(changed[i],start);
     out.set(source.subarray(end),start+changed[i].length);
     return out;
   }));
+  if(curve)result.clips[index].curve=curve;
+  else delete result.clips[index].curve;
+  return result;
 }
 export function processing(track,clip,parent=clip){
   const channels=clipAudio(track,clip);

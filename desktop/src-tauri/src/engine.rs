@@ -162,7 +162,7 @@ fn execute(binary: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
         Ok(())
     };
     match op {
-        "project" => {
+        "project" | "import" => {
             let result: Value =
                 serde_json::from_slice(&report).map_err(|_| "Invalid project data")?;
             let tracks = result["tracks"].as_array().ok_or("Missing tracks")?;

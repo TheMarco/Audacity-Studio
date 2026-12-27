@@ -85,6 +85,11 @@ bool au_apply_clip_edits(const AUClipEdit* edits, int count, const char* title);
 /// clip position and mute either the source track or the new parts in one edit.
 bool au_clip_add_stems(int64_t track_id, int64_t clip_id, const char* const* names,
                        const float* const* planes, int count, int frames, bool mute_source);
+/// Keep the source's Solo routing when a previous clip in the same queue
+/// has already muted the source and transferred Solo to its own stems.
+bool au_clip_add_queued_stems(int64_t track_id, int64_t clip_id, const char* const* names,
+                             const float* const* planes, int count, int frames, bool mute_source,
+                             bool previously_soloed);
 /// Add 2–12 mono or stereo workflow outputs at a visible clip offset in samples.
 /// Two pointers per output, as above. A partial range never mutes the source.
 bool au_clip_add_stems_in_range(int64_t track_id, int64_t clip_id, int64_t version, int offset,
@@ -95,6 +100,8 @@ bool  au_import_labels(const char* path);
 
 /// Export formats catalog & export operations
 char* au_export_formats_json(void);
+/// options_json accepts {"bitDepth":16} or 24 for WAV, AIFF and FLAC.
+/// For WAV and AIFF, 32 means floating point. Null uses the format default.
 bool  au_export_audio(const char* path, const char* format_id, double sample_rate, int channels,
                       bool selection_only, double t0, double t1, const char* options_json);
 bool  au_export_audio_ex(const char* path, const char* format_id, double sample_rate, int channels,
@@ -233,6 +240,8 @@ typedef struct AUTransportSnapshot {
     bool     monitoring;
     bool     loop_enabled;
     bool     recording_pending; // Capture stopped. A write failed and the take is still held for retry.
+    bool     recovery_failed;   // The current project recovery data could not be updated.
+    bool     recording_interrupted; // Input ended without Stop. Check recording_pending before retrying.
 } AUTransportSnapshot;
 
 typedef struct AUChannelMeterData {
@@ -270,6 +279,9 @@ bool  au_transport_record_targeted(double start_time, bool overdub, bool new_tra
 bool  au_transport_start_monitoring(void);
 bool  au_transport_stop_monitoring(void);
 bool  au_transport_poll_fast(AUTransportSnapshot* out_snapshot);
+// Project time in seconds of the first dropout in the just-finished take.
+// Returns -1 when none was reported or the take still needs a save retry.
+double au_transport_first_dropout(void);
 char* au_transport_state_json(void);
 
 /// Lock-free live master, input & per-track peak/RMS dB polling (zero allocation!)

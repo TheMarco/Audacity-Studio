@@ -243,13 +243,21 @@ export function stemName(index, trackName, extension) {
   const prefix = `${num} - `;
   let budget = MAX_STEM_TOTAL - prefix.length - suffix.length;
   if (budget < 1) budget = 1;
-  if (base.length > budget) {
-    base = base.slice(0, budget).trimEnd().replace(/[. ]+$/, "");
-    if (!base) base = "Stem";
+  // Respect both the display budget and the filesystem byte limit.
+  // Slicing UTF-16 first could leave half an emoji in the archive name.
+  const encoder = new TextEncoder();
+  if (base.length > budget || encoder.encode(base).length > 220) {
+    const parts = typeof Intl.Segmenter === "function"
+      ? new Intl.Segmenter(undefined, {granularity: "grapheme"}).segment(base)
+      : base;
+    let bytes = 0, end = 0;
+    for (const part of parts) {
+      const text = part.segment ?? part;
+      bytes += encoder.encode(text).length;
+      if (end + text.length > budget || bytes > 220) break;
+      end += text.length;
+    }
+    base = base.slice(0, end).trimEnd().replace(/[. ]+$/, "") || "Stem";
   }
-  const encoder=new TextEncoder();
-  // Most file systems cap a filename at 255 bytes, not characters.
-  const chars=Array.from(base);
-  while(encoder.encode(chars.join("")).length>220)chars.pop();
-  return `${prefix}${chars.join("")}${suffix}`;
+  return `${prefix}${base}${suffix}`;
 }

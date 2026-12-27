@@ -16,7 +16,20 @@ final class StemWorkerTests: XCTestCase {
         XCTAssertThrowsError(try limits.observe(elapsed: 21, signal: 3, footprint: 100, pressure: .critical))
         try limits.observe(elapsed: 22, signal: 4, footprint: 100, pressure: .warning)
         XCTAssertThrowsError(try limits.observe(elapsed: 24, signal: 5, footprint: 100, pressure: .warning))
-        XCTAssertGreaterThan(StemProcess.footprint(getpid()), 0)
+        XCTAssertGreaterThan(StemProcess.usage(getpid()).footprint, 0)
+    }
+
+    func testSlowSegmentCanKeepComputingButCannotRunForever() throws {
+        var limits = StemLimits()
+        try limits.observe(elapsed: 0, signal: 0, footprint: 0, pressure: .normal)
+        try limits.observe(elapsed: 121, signal: 0, footprint: 0, pressure: .normal, cpuTime: 83)
+        var blocked = limits
+        XCTAssertThrowsError(try blocked.observe(elapsed: 127, signal: 0, footprint: 0, pressure: .normal, cpuTime: 83))
+        var spinning = limits
+        XCTAssertThrowsError(try spinning.observe(elapsed: 361, signal: 0, footprint: 0, pressure: .normal, cpuTime: 340))
+        limits.timeout = 140
+        try limits.observe(elapsed: 132, signal: 1, footprint: 0, pressure: .normal, cpuTime: 90)
+        XCTAssertThrowsError(try limits.observe(elapsed: 141, signal: 2, footprint: 0, pressure: .normal, cpuTime: 93))
     }
 
     func testWindowsAndBlend() {
@@ -75,6 +88,18 @@ final class StemWorkerTests: XCTestCase {
         run.cancel()
         do { try await run.value; XCTFail("Cancelled download finished") } catch is CancellationError {}
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: cache.path), [other.lastPathComponent])
+    }
+
+    func testAudioToolFailurePreservesWorkerMessage() async throws {
+        let job = try fixture()
+        do {
+            try await StemProcess.launch(URL(fileURLWithPath: "/bin/sh"),
+                                         arguments: ["-c", "printf 'Check the workflow port.' > failure; exit 1"],
+                                         directory: job.directory, audioCache: job.directory) { _, _ in }
+            XCTFail("The failed worker reported success")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Check the workflow port.")
+        }
     }
 
     func testCancellationAndStallKillUnresponsiveChild() async throws {
@@ -165,6 +190,16 @@ final class StemWorkerTests: XCTestCase {
             return job
         }
         let all = try await render(fineTuned ? .fineFour : .four)
+        // The fixture starts and ends mid-signal. A zero-ended overlap window
+        // silently dropped both of those frames in every multi-segment split.
+        for ch in 0..<2 {
+            let drums = try all.mapped(ch, part: 1)
+            drums.withUnsafeBytes { bytes in
+                let samples = bytes.bindMemory(to: Float.self)
+                XCTAssertNotEqual(samples[0], 0)
+                XCTAssertNotEqual(samples[all.frames - 1], 0)
+            }
+        }
         let modes: [StemMode] = fineTuned ? [.fineVocals] : [.vocals, .drums, .harmonies]
         for mode in modes {
             let single = try await render(mode)

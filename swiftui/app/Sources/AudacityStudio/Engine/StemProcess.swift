@@ -12,9 +12,11 @@ struct StemLimits {
     private(set) var lastChange: TimeInterval = 0
     private var lastSignal: UInt64?
     private var pressureSince: TimeInterval?
+    private var cpuCheckpoint: TimeInterval = 0
+    private var lastCompute: TimeInterval?
 
     mutating func observe(elapsed: TimeInterval, signal: UInt64, footprint: UInt64,
-                          pressure: DispatchSource.MemoryPressureEvent) throws {
+                          pressure: DispatchSource.MemoryPressureEvent, cpuTime: TimeInterval = 0) throws {
         if signal != lastSignal {
             lastSignal = signal
             lastChange = elapsed
@@ -27,7 +29,16 @@ struct StemLimits {
         if footprint > bytes || pressure.contains(.critical) || elapsed - (pressureSince ?? elapsed) >= 2 {
             throw StemFailure("Processing stopped to free memory. Close other apps or try a shorter clip.")
         }
-        if elapsed - lastChange >= stall || elapsed >= timeout {
+        // The original Demucs engine reports only at segment boundaries.
+        // On a busy Mac one segment can outlast the normal stall timeout.
+        // Give an actively computing worker a bounded grace period, while
+        // still catching a blocked worker or one spinning indefinitely.
+        if cpuTime - cpuCheckpoint >= 0.5 {
+            lastCompute = elapsed
+            cpuCheckpoint = cpuTime
+        }
+        let computing = lastCompute.map { elapsed - $0 < min(stall, 5) } ?? false
+        if elapsed - lastChange >= (computing ? 3 * stall : stall) || elapsed >= timeout {
             throw StemFailure(audioTool ? "Processing stopped responding. Try a shorter selection." :
                                 "The separator stopped responding. Try a shorter clip or a different model.")
         }
@@ -63,16 +74,23 @@ enum StemProcess {
         return executable
     }
 
+    private static let secondsPerTick: Double = {
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        return Double(timebase.numer) / Double(timebase.denom) / 1e9
+    }()
+
     // Physical footprint includes charged compressed memory. It is a better
     // signal than the virtual size of memory-mapped audio and GPU resources.
-    static func footprint(_ pid: pid_t) -> UInt64 {
+    static func usage(_ pid: pid_t) -> (footprint: UInt64, cpuTime: TimeInterval) {
         var info = rusage_info_v2()
         let status = withUnsafeMutablePointer(to: &info) { buffer in
             buffer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
                 proc_pid_rusage(pid, RUSAGE_INFO_V2, $0)
             }
         }
-        return status == 0 ? info.ri_phys_footprint : 0
+        guard status == 0 else { return (0, 0) }
+        return (info.ri_phys_footprint, Double(info.ri_user_time) * secondsPerTick)
     }
 
     static func run(_ executable: URL, arguments: [String], job: StemJob, externalModel: URL? = nil,
@@ -132,7 +150,7 @@ enum StemProcess {
         defer {
             // The CLI writes model.<pid>.partial and renames it on success.
             // A forced stop prevents Python's normal cleanup from running.
-            if let externalModel, child.terminationStatus != 0 {
+            if let externalModel, child.isRunning || child.terminationStatus != 0 {
                 let partial = externalModel.appendingPathExtension("\(pid).partial")
                 try? FileManager.default.removeItem(at: partial)
             }
@@ -162,14 +180,27 @@ enum StemProcess {
                     await progress("", fraction)
                 }
                 let signal = external ? (try handle.offset()) : (audioCache == nil ? fraction.bitPattern : sequence)
+                let resources = usage(pid)
                 try guardrails.observe(elapsed: ProcessInfo.processInfo.systemUptime - start,
-                                        signal: signal, footprint: footprint(pid), pressure: pressure.current)
+                                        signal: signal, footprint: resources.footprint, pressure: pressure.current,
+                                        cpuTime: !external && audioCache == nil ? resources.cpuTime : 0)
                 try await Task.sleep(for: .milliseconds(200))
             }
         } catch {
-            // Do not wait on a GPU kernel or a full pipe when the user cancels.
-            if child.isRunning { kill(pid, SIGKILL) }
-            child.waitUntilExit()
+            if child.isRunning {
+                kill(pid, SIGKILL)
+                // waitUntilExit pumps this thread's run loop and can hang if
+                // the async task resumed on a different thread after launch.
+                // Let Foundation reap the helper before cleaning up its files.
+                // The cancelling task cannot sleep, so give cleanup its own
+                // short, bounded wait even if a GPU command gets stuck.
+                await Task.detached(priority: .utility) {
+                    let deadline = ContinuousClock.now + .seconds(2)
+                    while child.isRunning && ContinuousClock.now < deadline {
+                        try? await Task.sleep(for: .milliseconds(20))
+                    }
+                }.value
+            }
             throw error
         }
         try Task.checkCancellation()

@@ -178,6 +178,7 @@ struct AudioIoCallback::TransportState {
     }
 
     std::optional<RealtimeEffects::InitializationScope> mpRealtimeInitialization;
+    std::atomic<bool> reprimeAfterSeek{ false };
 };
 
 // static
@@ -484,6 +485,12 @@ bool AudioIO::StartPortAudioStream(const AudioIOStartStreamOptions& options,
 {
     auto sampleRate = options.rate;
     mNumPauseFrames = 0;
+    // A failed take can request callback termination while draining the
+    // previous stream. Monitoring opens a new stream without StartStream.
+    mCapturedFrames = 0;
+    mLostLeadInFrames.store(0, std::memory_order_relaxed);
+    mCaptureBlocks.store(0, std::memory_order_relaxed);
+    mCaptureStopRequested.store(false, std::memory_order_relaxed);
     SetOwningProject(options.pProject);
     bool success = false;
     auto cleanup = finally([&]{
@@ -952,7 +959,6 @@ int AudioIO::StartStream(const TransportSequences& sequences,
     t1 = std::min(t1, mixerLimit);
 
     mLostSamples = 0;
-    mCapturedFrames = 0;
     mLostCaptureIntervals.clear();
     mDetectDropouts
         =gPrefs->Read(WarningDialogKey(wxT("DropoutDetected")), true) != 0;
@@ -1496,6 +1502,10 @@ bool AudioIO::AllocateBuffers(
 
                 mCaptureBuffers.resize(0);
                 mCaptureBuffers.resize(mNumCaptureChannels);
+                const auto delay = mPlaybackSequences.empty() ? 0.0
+                    : std::max(0.0, -mRecordingSchedule.mLatencyCompensation) * mRate;
+                mCapturePauseDelay.assign(static_cast<size_t>(delay), 0);
+                mCapturePauseIndex = mDelayedPauseFrames = 0;
                 mResample.resize(0);
                 mResample.resize(mNumCaptureChannels);
                 mFactor = sampleRate / mRate;
@@ -1749,9 +1759,21 @@ void AudioIO::StopStream()
                 if (auto pOwningProject = mOwningProject.lock()) {
                     pScope.emplace(*pOwningProject, "Dropouts");
                 }
-                for (auto& interval : mLostCaptureIntervals) {
-                    auto& start = interval.first;
-                    auto duration = interval.second;
+                // The resampler rounds the *total* retained input to whole
+                // output frames. Continue that clock across the gaps. Rounding
+                // every short dropout independently can stretch a long take.
+                const auto leadIn = static_cast<unsigned long long>(
+                    std::max(0.0, -mRecordingSchedule.TotalCorrection()) * mRate);
+                const auto discarded = leadIn - std::min<unsigned long long>(
+                    leadIn, mLostLeadInFrames.load(std::memory_order_relaxed));
+                auto frames = mCapturedFrames - mLostSamples;
+                frames -= std::min(frames, discarded);
+                auto outputFrames = std::llround(frames * mFactor);
+                for (const auto& [start, missingTime] : mLostCaptureIntervals) {
+                    frames += std::llround(missingTime * mRate);
+                    const auto next = std::llround(frames * mFactor);
+                    const double duration = (next - outputFrames) / (mRate * mFactor);
+                    outputFrames = next;
                     for (auto& sequence : mCaptureSequences) {
                         GuardedCall([&] {
                             sequence->InsertSilence(start, duration);
@@ -2025,8 +2047,16 @@ void AudioIO::FillPlayBuffers()
 {
     std::optional<RealtimeEffects::ProcessingScope> pScope;
     if (mpTransportState && mpTransportState->mpRealtimeInitialization) {
+        const bool afterSeek = mpTransportState->reprimeAfterSeek.exchange(false, std::memory_order_relaxed);
+        if (afterSeek) {
+            // Other tracks may have queued samples to match a slower rack.
+            // These belong to the previous position too.
+            for (auto& buffer : mProcessingBuffers) {
+                buffer.clear();
+            }
+        }
         pScope.emplace(
-            *mpTransportState->mpRealtimeInitialization, mOwningProject);
+            *mpTransportState->mpRealtimeInitialization, mOwningProject, afterSeek);
     }
 
     if (mNumPlaybackChannels == 0) {
@@ -2211,6 +2241,9 @@ bool AudioIO::ProcessPlaybackSlices(
     // Do any realtime effect processing for each individual sample source,
     // after all the little slices have been written.
     if (pScope) {
+        // The first blocks are mixed before the device callback starts.
+        // Read solo state here so they cannot inherit the previous session.
+        const bool hasSolo = CountSoloingSequences() > 0;
         const auto pointers = stackAllocate(float*, mNumPlaybackChannels);
 
         int bufferIndex = 0;
@@ -2251,7 +2284,7 @@ bool AudioIO::ProcessPlaybackSlices(
                                                          mScratchPointers[mNumPlaybackChannels],
                                                          mNumPlaybackChannels, len);
                 // Check for asynchronous user changes in mute, solo status
-                const auto silenced = SequenceShouldBeSilent(*seq);
+                const auto silenced = SequenceShouldBeSilent(*seq, hasSolo);
                 for (int i = 0; i < seq->NChannels(); ++i) {
                     auto& buffer = mProcessingBuffers[bufferIndex + i];
                     buffer.erase(buffer.begin() + offset, buffer.begin() + offset + discardable);
@@ -2456,9 +2489,11 @@ void AudioIO::DrainRecordBuffers()
 
         const double deltat = avail / mRate;
 
-        if (mAudioThreadShouldCallSequenceBufferExchangeOnce
-            .load(std::memory_order_relaxed)
-            || deltat >= mMinCaptureSecsToCopy) {
+        const bool once = mAudioThreadShouldCallSequenceBufferExchangeOnce.load(std::memory_order_relaxed);
+        if (once || deltat >= mMinCaptureSecsToCopy) {
+            // The priming exchange also runs with an inactive stream, but
+            // only StopStream's final exchange has a positive token.
+            const bool flushConverter = once && mStreamToken > 0 && !IsStreamActive() && mFactor != 1.0;
             // Append captured samples to the end of the RecordableSequences.
             // (WaveTracks have their own buffering for efficiency.)
             const size_t hardwareChannels = std::min(mNumCaptureChannels, mCaptureBuffers.size());
@@ -2476,6 +2511,7 @@ void AudioIO::DrainRecordBuffers()
             const bool forceFloatCapture = mCaptureNeedsMixdown
                                            || !mRecordingSchedule.mCrossfadeData.empty();
 
+            const auto lostLeadIn = mLostLeadInFrames.load(std::memory_order_relaxed);
             for (size_t i = 0; i < hardwareChannels; ++i) {
                 size_t discarded = 0;
 
@@ -2485,6 +2521,7 @@ void AudioIO::DrainRecordBuffers()
                     // discard some samples from the ring buffers.
                     if (correction < 0) {
                         size_t size = floor(mRecordingSchedule.ToDiscard() * mRate);
+                        size -= std::min(size, lostLeadIn);
                         // The ring buffer might have grown concurrently -- don't discard more
                         // than the "avail" value noted above.
                         discarded = mCaptureBuffers[i]->Discard(std::min(avail, size));
@@ -2497,7 +2534,7 @@ void AudioIO::DrainRecordBuffers()
                     }
                 }
 
-                if (avail <= discarded) {
+                if (avail <= discarded && !flushConverter) {
                     captured[i].size = 0;
                     continue;
                 }
@@ -2519,25 +2556,21 @@ void AudioIO::DrainRecordBuffers()
                         size = floor(remainingSamples);
                     }
                 } else {
-                    size = lrint(toGet * mFactor);
                     format = floatSample;
-                    SampleBuffer temp1(toGet, floatSample);
-                    temp.Allocate(size, format);
-                    const auto got = mCaptureBuffers[i]->Get(temp1.ptr(), floatSample, toGet);
-                    wxUnusedVar(got);
-                    /* we are re-sampling on the fly. The last resampling call
-                     * must flush any samples left in the rate conversion buffer
-                     * so that they get recorded
-                     */
+                    SampleBuffer input;
                     if (toGet > 0) {
+                        input.Allocate(toGet, floatSample);
+                        toGet = mCaptureBuffers[i]->Get(input.ptr(), floatSample, toGet);
                         if (double(toGet) > remainingSamples) {
                             toGet = floor(remainingSamples);
                         }
-                        const auto results = mResample[i]->Process(mFactor,
-                                                                   (float*)temp1.ptr(), toGet,
-                                                                   !IsStreamActive(),
-                                                                   (float*)temp.ptr(), size);
-                        size = results.second;
+                    }
+                    if (toGet || flushConverter) {
+                        const auto capacity = mResample[i]->OutputCapacity(mFactor, toGet);
+                        temp.Allocate(capacity, format);
+                        size = mResample[i]->Process(
+                            mFactor, reinterpret_cast<const float*>(input.ptr()), toGet, flushConverter,
+                            reinterpret_cast<float*>(temp.ptr()), capacity).second;
                     }
                 }
 
@@ -2997,8 +3030,46 @@ constSamplePtr AudioIoCallback::ApplyRecordGain(
     return inputBuffer;
 }
 
-// return true, IFF we have fully handled the callback.
-//
+// During an overdub the input corresponds to playback from one round trip
+// ago. Stopping input immediately on Pause loses the last notes, then inserts
+// audio from the pause on Resume. Delay the gate, not the audio. This also
+// handles a pause shorter than the latency or a partial callback at either end.
+unsigned long AudioIoCallback::CaptureInput(
+    constSamplePtr input, unsigned long frames, PaStreamCallbackFlags flags, float* scratch, bool paused)
+{
+    if (!input || !mNumCaptureChannels || mStreamToken <= 0) {
+        return 0;
+    }
+    const auto delay = mCapturePauseDelay.size();
+    if ((!paused && mDelayedPauseFrames == 0) || (paused && mDelayedPauseFrames == delay)) {
+        return paused ? 0 : DrainInputBuffers(input, frames, flags, scratch);
+    }
+
+    const auto stride = mNumCaptureChannels * SAMPLE_SIZE(mCaptureFormat);
+    unsigned long written = 0;
+    unsigned long first = 0;
+    for (unsigned long frame = 0; frame < frames; ++frame) {
+        auto& previous = mCapturePauseDelay[mCapturePauseIndex];
+        if (previous) {
+            if (frame > first) {
+                written += DrainInputBuffers(input + first * stride, frame - first, flags, scratch);
+            }
+            first = frame + 1;
+            flags = 0; // A driver overflow precedes the first frame only.
+            --mDelayedPauseFrames;
+        }
+        previous = paused;
+        mDelayedPauseFrames += paused;
+        if (++mCapturePauseIndex == delay) {
+            mCapturePauseIndex = 0;
+        }
+    }
+    if (first < frames) {
+        written += DrainInputBuffers(input + first * stride, frames - first, flags, scratch);
+    }
+    return written;
+}
+
 // Copy from PortAudio input buffers to our intermediate recording buffers.
 //
 unsigned long AudioIoCallback::DrainInputBuffers(
@@ -3052,17 +3123,27 @@ unsigned long AudioIoCallback::DrainInputBuffers(
     // the other thread, executing SequenceBufferExchange, isn't consuming fast
     // enough from mCaptureBuffers; maybe it's CPU-bound, or maybe the
     // storage device it writes is too slow
+    const auto missing = framesPerBuffer - len;
+    size_t leadInLoss = 0;
+    const auto leadIn = static_cast<unsigned long long>(
+        std::max(0.0, -mRecordingSchedule.TotalCorrection()) * mRate);
+    if (missing) {
+        if (mCapturedFrames + len < leadIn) {
+            leadInLoss = std::min<unsigned long long>(missing, leadIn - mCapturedFrames - len);
+            mLostLeadInFrames.fetch_add(leadInLoss, std::memory_order_relaxed);
+        }
+    }
     if (mDetectDropouts
         && ((mDetectUpstreamDropouts.load(std::memory_order_relaxed)
-             && inputError)
-            || len < framesPerBuffer)) {
+             && inputError && mCapturedFrames >= leadIn)
+            || missing > leadInLoss)) {
         // Assume that any good partial buffer should be written leftmost
         // and zeroes will be padded after; label the zeroes.
         const auto recordingStart = mPlaybackSchedule.mT0 + mRecordingSchedule.mLeadInTime;
         const auto start = std::max(recordingStart,
-                                    mPlaybackSchedule.mT0 + (mCapturedFrames + len) / mRate
+                                    mPlaybackSchedule.mT0 + (mCapturedFrames + len + leadInLoss) / mRate
                                     + mRecordingSchedule.mLatencyCompensation);
-        const auto duration = (framesPerBuffer - len) / mRate;
+        const auto duration = (missing - leadInLoss) / mRate;
         auto pLast = mLostCaptureIntervals.empty()
                      ? nullptr : &mLostCaptureIntervals.back();
         if (pLast
@@ -3078,7 +3159,6 @@ unsigned long AudioIoCallback::DrainInputBuffers(
 
     if (len < framesPerBuffer) {
         mLostSamples += (framesPerBuffer - len);
-        wxPrintf(wxT("lost %d samples\n"), (int)(framesPerBuffer - len));
     }
 
     if (len <= 0) {
@@ -3342,11 +3422,11 @@ unsigned AudioIoCallback::CountSoloingSequences()
 // true IFF the sequence should be silent.
 // The sequence may not yet be silent, since it may still be
 // fading out.
-bool AudioIoCallback::SequenceShouldBeSilent(const PlayableSequence& ps)
+bool AudioIoCallback::SequenceShouldBeSilent(const PlayableSequence& ps, bool hasSolo)
 {
     return !ps.GetSolo() && (
         // Cut if somebody else is soloing
-        mbHasSoloSequences
+        hasSolo
         ||// Cut if we're muted (and not soloing)
         ps.GetMute()
         );
@@ -3374,7 +3454,7 @@ int AudioIoCallback::AudioCallback(
 {
     // Poll sequences for change of state.
     // (User might click mute and solo buttons.)
-    mbHasSoloSequences = CountSoloingSequences() > 0;
+    const bool hasSolo = CountSoloingSequences() > 0;
     mCallbackReturn = paContinue;
 
     if (IsPaused()
@@ -3392,7 +3472,7 @@ int AudioIoCallback::AudioCallback(
                                 timeInfo,
                                 framesPerBuffer);
         ext.FillOtherBuffers(
-            mRate, mNumPauseFrames, IsPaused(), mbHasSoloSequences);
+            mRate, mNumPauseFrames, IsPaused(), hasSolo);
     }
 
     // ------ MEMORY ALLOCATIONS -----------------------------------------------
@@ -3460,13 +3540,11 @@ int AudioIoCallback::AudioCallback(
 
     // Test for no sequence audio to play (because we are paused and have faded
     // out)
-    if (IsPaused() && ((!mbMicroFades) || mOldPlaybackVolume == 0.0f)) {
-        return mCallbackReturn;
-    }
+    const bool playbackPaused = IsPaused() && ((!mbMicroFades) || mOldPlaybackVolume == 0.0f);
 
     // To add sequence output to output (to play sound on speaker)
     // possible exit, if we were seeking.
-    if (FillOutputBuffers(
+    if (!playbackPaused && FillOutputBuffers(
             outputBuffer,
             framesPerBuffer,
             outputMeterFloats)) {
@@ -3474,11 +3552,22 @@ int AudioIoCallback::AudioCallback(
     }
 
     // To capture input into sequence (sound from microphone)
-    const unsigned long drainedCaptureFrames = DrainInputBuffers(
+    const auto previousInputFrame = mCapturedFrames;
+    const unsigned long drainedCaptureFrames = CaptureInput(
         inputBuffer,
         framesPerBuffer,
         statusFlags,
-        tempFloats);
+        tempFloats,
+        playbackPaused);
+    if (drainedCaptureFrames != 0) {
+        mCaptureBlocks.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (numCaptureChannels && mCallbackReturn == paContinue && mCaptureStopRequested.load(std::memory_order_relaxed)) {
+        mCallbackReturn = paComplete;
+    }
+    if (playbackPaused) {
+        return mCallbackReturn;
+    }
 
     // Recording without playback sequences produces no DAC callback info (with
     // no sequences FillOutputBuffers never queues any, even when input
@@ -3490,7 +3579,9 @@ int AudioIoCallback::AudioCallback(
     // drains frames that get committed, and DrainInputBuffers returns 0 in
     // every no-capture case anyway.
     if (mStreamToken > 0 && numCaptureChannels > 0 && mPlaybackSequences.empty()) {
-        unsigned long keptFrames = drainedCaptureFrames;
+        // Dropout repair restores the missing time when capture finishes.
+        unsigned long keptFrames = mDetectDropouts
+            ? static_cast<unsigned long>(mCapturedFrames - previousInputFrame) : drainedCaptureFrames;
         if (mCaptureClockDiscardFrames > 0) {
             const auto skip = std::min<unsigned long long>(keptFrames, mCaptureClockDiscardFrames);
             mCaptureClockDiscardFrames -= skip;
@@ -3566,6 +3657,9 @@ int AudioIoCallback::CallbackDoSeek(double target)
     }
 
     mPlaybackSchedule.mTimeQueue.Prime(time);
+    if (mpTransportState) {
+        mpTransportState->reprimeAfterSeek.store(true, std::memory_order_relaxed);
+    }
 
     // Reload the ring buffers
     ProcessOnceAndWait();

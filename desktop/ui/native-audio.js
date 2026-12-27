@@ -1,5 +1,6 @@
-import {RATE,duration,schedule} from './session.js';
+import {RATE,mixDuration,schedule} from './session.js';
 import {coefficients} from './rack.js';
+import {wavHeader} from './wav.js';
 // Serialize transport changes, including rapid seeks. Cache immutable channel
 // arrays by identity, so a new play position only sends the new clip schedule.
 const invoke=(name,args)=>window.__TAURI__.core.invoke(name,args);
@@ -18,20 +19,60 @@ async function retain(channels){
 export function clearAudio(){
   if(globalThis.__TAURI__)serialize(()=>retain([]));
 }
-export function readTake(buffer,at){
-  const bytes=new DataView(buffer);
-  const n=bytes.getUint32(0,true), delay=bytes.getUint32(4,true);
-  const length=(buffer.byteLength-12)/(n*4);
-  if(![1,2].includes(n)||!Number.isInteger(length)||length<=0)throw Error('Incomplete input recording');
-  const pcm=Array.from({length:n},()=>new Float32Array(length));
-  for(let i=0,p=12;i<length;i++)for(const ch of pcm){
-    const x=bytes.getFloat32(p,true); p+=4;
-    ch[i]=Number.isFinite(x)?x:0;
-  }
-  return {channels:pcm,at:at+delay,interrupted:!!bytes.getUint32(8,true)};
-}
 // Use a bounded packet even when a single channel spans many minutes.
 const chunk=2**21;
+async function* takeBlocks({channels,frames}){
+  const stride=channels*4,step=chunk/stride;
+  for(let start=0;start<frames;start+=step){
+    const count=Math.min(step,frames-start);
+    const buffer=await invoke('audio_take_read',{start,frames:count});
+    if(!(buffer instanceof ArrayBuffer)||buffer.byteLength!==count*stride)
+      throw Error('Incomplete input recording');
+    yield new Uint8Array(buffer);
+  }
+}
+export async function readTake(info,at,peaks,progress){
+  const {channels:n,frames,delay,flags}=info;
+  if(![1,2].includes(n)||!Number.isSafeInteger(frames)||frames<=0)throw Error('Incomplete input recording');
+  if(frames>86400*RATE)throw Error('The recording is longer than the 24-hour timeline.');
+  const pcm=Array.from({length:n},()=>new Float32Array(frames));
+  let loaded=0;
+  for await(const block of takeBlocks(info)){
+    const bytes=new DataView(block.buffer);
+    for(let ch=0;ch<n;ch++){
+      const out=pcm[ch];
+      for(let i=loaded,p=ch*4;p<bytes.byteLength;i++,p+=4*n){
+        const x=bytes.getFloat32(p,true);
+        out[i]=Number.isFinite(x)?x:0;
+      }
+      peaks?.(out,loaded+bytes.byteLength/(4*n));
+    }
+    loaded+=bytes.byteLength/(4*n);
+    progress?.(loaded,frames);
+  }
+  return {channels:pcm,at:at+delay,interrupted:!!(flags&1),writeFailed:!!(flags&2),
+    unaligned:!!(flags&4),estimated:!!(flags&8),outputInterrupted:!!(flags&16)};
+}
+export function originalTake(info){
+  const header=wavHeader(info.channels,info.frames,RATE,'float',true);
+  async function* parts(){
+    yield new Uint8Array(header.buffer);
+    yield* takeBlocks(info);
+  }
+  return {parts:parts(),size:header.byteLength+info.frames*info.channels*4};
+}
+// Both commands are idempotent. Retry a lost reply without re-recording or
+// adding a second track. Preserve the original error for a failed input.
+async function finishTakeCommand(name){
+  try{return await invoke(name)}
+  catch(error){
+    const retry=await invoke(name);
+    if(name==='audio_stop'&&!retry)throw error;
+    return retry;
+  }
+}
+export const releaseTake=()=>finishTakeCommand('audio_take_release');
+
 async function prepare(tracks,frame,until,master,cancelled=()=>false){
   if(cancelled())return null;
   await retain(tracks.flatMap(t=>t.channels));
@@ -58,7 +99,7 @@ async function prepare(tracks,frame,until,master,cancelled=()=>false){
     ({...t,rack:coefficients(t.rack),channels:t.channels.map(ch=>ids.get(ch))}))};
 }
 
-export function nativeWave(tracks,bits,{rate=RATE,frame=0,until=duration(tracks),master=[]}={}){
+export function nativeWave(tracks,bits,{rate=RATE,frame=0,until=mixDuration(tracks),master=[]}={}){
   if(until<=frame||!schedule(tracks,frame).some(c=>c.delay<until-frame))
     throw Error('Choose an audible track to export');
   const depth=bits==='float'?32:bits;
@@ -107,7 +148,7 @@ export function nativePlay(tracks,frame,until,options,record,cancelled,failed,ma
       stop(){
         if(!stopping){
           clearTimeout(timer);
-          stopping=serialize(()=>invoke('audio_stop'));
+          stopping=serialize(()=>record?finishTakeCommand('audio_stop'):invoke('audio_stop'));
         }
         return stopping;
       },
@@ -127,7 +168,9 @@ export function nativePlay(tracks,frame,until,options,record,cancelled,failed,ma
           stereo[1][i]=values[5+2*i];
         }
         peaks.set(values.subarray(2052));
-        if(view.getUint32(12,true))throw Error('Audio device interrupted');
+        const flags=view.getUint32(12,true);
+        stream.outputInterrupted=!!(flags&2);
+        if(flags&1)throw Error('Audio device interrupted');
         timer=setTimeout(poll,20);
       }catch(e){if(!stopping)failed(e)}
     }

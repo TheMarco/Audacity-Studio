@@ -1,4 +1,5 @@
 #include "engine_internal.h"
+#include <stdexcept>
 #include "au3-project-history/UndoManager.h"
 
 #include "au3-audio-io/AudioIO.h"
@@ -16,6 +17,7 @@
 #include "au3-utility/MemoryX.h"
 #include "au3-wave-track/WaveClip.h"
 #include "au3-wave-track/WaveTrack.h"
+#include "recording_writer.h"
 
 #include "defaultplaybackpolicy.h"
 
@@ -239,13 +241,20 @@ bool EngineState::prepareRecordingTake(double start, bool newTrack, int channels
 void EngineState::finishRecordingTake(bool commit) {
     if (!recordingTake) return;
     auto& take = *recordingTake;
-    if (commit) take.clip->Flush();
+    if (commit) {
+        if (take.writer) take.writer->finish();
+        else take.clip->Flush();
+    }
     if (commit && take.clip->GetVisibleSampleCount() > 0) {
         // Publish history only after the last block is safe. Keep the take
         // alive if the autosave in PushState fails so Stop can retry it.
         ProjectHistory::Get(*project).PushState(
             TranslatableString::untranslatable("Recorded Audio"),
             TranslatableString::untranslatable("Record"));
+        // The last UI poll predates the final buffer exchange. Use the
+        // committed boundary so another take can append to the armed track.
+        playheadFallback = take.clip->GetPlayEndTime();
+        firstRecordingDropout = take.writer ? take.writer->firstDropout() : -1;
         recordingTake.reset();
         resetRecoveryTimer();
         return;
@@ -264,7 +273,22 @@ void EngineState::finishRecordingTake(bool commit) {
     }
 }
 
+void requireStoppedRecording(const EngineState& st) {
+    if (st.recordingTake) {
+        throw std::runtime_error(st.hasPendingRecording()
+            ? "Retry saving or discard the pending take before continuing."
+            : "Recording is still running. Press Stop before continuing.");
+    }
+}
+
+// Editing commands may stop playback. They must never finalize a take as
+// a side effect (Undo would then immediately remove the new recording).
 void stopStreamAndReset(EngineState& st) {
+    requireStoppedRecording(st);
+    finishRecordingAndStop(st);
+}
+
+void finishRecordingAndStop(EngineState& st) {
     auto* aio = AudioIO::Get();
     if (aio) {
         // CRITICAL (P0.2): Unpause BEFORE StopStream so RealtimeEffectManager::SetSuspended(false) runs
@@ -291,6 +315,8 @@ void stopStreamAndReset(EngineState& st) {
 
     // A failed flush is retried explicitly by Stop or Save, never on every UI poll.
     st.activeStreamToken = -1;
+    st.recordingInterrupted = false;
+    st.firstRecordingDropout = -1;
     if (st.project) {
         ProjectAudioIO::Get(*st.project).SetAudioIOToken(0);
     }
@@ -309,7 +335,7 @@ void stopStreamAndReset(EngineState& st) {
 
 static bool tryStopStream(EngineState& st) {
     try {
-        stopStreamAndReset(st);
+        finishRecordingAndStop(st);
         return true;
     } AU_CATCH_ALL_RET(false)
 }
@@ -346,8 +372,13 @@ static bool pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
             ? aio->IsStreamActive(st.activeStreamToken)
             : aio->IsStreamActive();
 
-        // If playback/recording stream naturally finished on its own, tear down cleanly
-        if (!streamActive && st.activeStreamToken > 0 && !aio->IsMonitoring()) {
+        const bool inputStalled = streamActive && st.activeStreamToken > 0 && st.recordingTake
+            && ((st.recordingTake->writer && st.recordingTake->writer->failed())
+                || st.recordingTake->inputStalled(aio->CaptureBlockCount(), aio->IsPaused(), steady_clock::now()));
+        // A device can remain "active" after it stops delivering input. Use
+        // the normal stop path so all buffered audio and failed writes survive.
+        if ((!streamActive || inputStalled) && st.activeStreamToken > 0 && !aio->IsMonitoring()) {
+            const bool interrupted = st.recordingTake.has_value();
             double finalPos = aio->GetStreamTime();
             if (finalPos >= 0.0 && std::isfinite(finalPos)) {
                 st.playheadFallback = finalPos;
@@ -355,6 +386,8 @@ static bool pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
             // A final write error is a valid stopped state. Publish it on
             // this very poll, before the UI can display another capture frame.
             if (!tryStopStream(st) && !st.hasPendingRecording()) return false;
+            st.recordingInterrupted = interrupted;
+            playhead = st.playheadFallback;
         } else if (streamActive && st.playbackClockTarget.has_value() && !aio->IsPaused()) {
             const double timeDiff =
                 duration_cast<microseconds>(steady_clock::now() - st.playbackClockTarget->time).count() / 1e6;
@@ -394,6 +427,8 @@ static bool pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
     out.paused = paused;
     out.recording = recording;
     out.recording_pending = st.hasPendingRecording();
+    out.recording_interrupted = st.recordingInterrupted;
+    out.recovery_failed = st.recoveryWriteFailed();
     out.monitoring = monitoring;
     out.loop_enabled = st.loopEnabled;
     return true;
@@ -530,6 +565,7 @@ bool au_transport_pause(bool paused) {
         aio->SetPaused(paused);
         if (!paused) {
             // Re-sync clock extrapolation after resuming from pause
+            if (st.recordingTake) st.recordingTake->lastInput = std::chrono::steady_clock::now();
             st.playbackClockTarget.reset();
             st.consumedSamplesSoFar = 0;
         }
@@ -667,7 +703,8 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
             st.playbackMeter->prepareTracks(meterTracks);
         }
 
-        seqs.captureSequences.push_back(recTrack);
+        st.recordingTake->writer = std::make_shared<RecordingWriter>(recTrack, st.recordingTake->clip, *aio);
+        seqs.captureSequences.push_back(st.recordingTake->writer);
 
         auto options = ProjectAudioIO::DefaultOptionsFactory(*st.project, false);
         // AudioIO resamples capture to options.rate before appending.
@@ -686,6 +723,9 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
         }
 
         started = true;
+        st.recordingTake->lastInput = std::chrono::steady_clock::now();
+        st.recordingInterrupted = false;
+        st.firstRecordingDropout = -1;
         ProjectAudioIO::Get(*st.project).SetAudioIOToken(token);
         st.activeStreamToken = token;
         st.playbackClockTarget.reset();
@@ -742,6 +782,14 @@ bool au_transport_poll_fast(AUTransportSnapshot* out_snapshot) {
     } AU_CATCH_ALL_RET(false)
 }
 
+double au_transport_first_dropout(void) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        return st.firstRecordingDropout;
+    } AU_CATCH_ALL_RET(-1.0)
+}
+
 char* au_transport_state_json(void) {
     try {
         auto& st = EngineState::get();
@@ -756,6 +804,10 @@ char* au_transport_state_json(void) {
         doc.AddMember("paused", snap.paused, alloc);
         doc.AddMember("recording", snap.recording, alloc);
         doc.AddMember("recordingPending", snap.recording_pending, alloc);
+        doc.AddMember("recordingInterrupted", snap.recording_interrupted, alloc);
+        if (st.firstRecordingDropout >= 0)
+            doc.AddMember("firstDropout", st.firstRecordingDropout, alloc);
+        doc.AddMember("recoveryFailed", snap.recovery_failed, alloc);
         doc.AddMember("monitoring", snap.monitoring, alloc);
         doc.AddMember("playhead", snap.playhead, alloc);
         doc.AddMember("loop", snap.loop_enabled, alloc);

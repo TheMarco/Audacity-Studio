@@ -108,16 +108,50 @@ export function surface(canvas,w,h) {
 // The peak cache is tied to immutable PCM and shared across clip edits and undo.
 const peaks=new WeakMap();
 const block=128;
-function envelope(ch) {
-  if(peaks.has(ch)) return peaks.get(ch);
-  const data=new Float32Array(Math.ceil(ch.length/block)*2);
-  for(let i=0;i<ch.length;i++){
-    const at=Math.floor(i/block)*2;
-    data[at]=Math.min(data[at],ch[i]);
-    data[at+1]=Math.max(data[at+1],ch[i]);
+const overviewBlock=block*32;
+// While opening a session, reduce each incoming window before the next
+// asynchronous read. Never cache samples that haven't been loaded yet.
+export function waveformPeaks(ch,loaded=ch.length) {
+  let cache=peaks.get(ch);
+  if(!cache){
+    cache={data:new Float32Array(Math.ceil(ch.length/block)*2),next:0};
+    peaks.set(ch,cache);
   }
-  peaks.set(ch,data);
-  return data;
+  const limit=loaded>=ch.length?ch.length:loaded-loaded%block;
+  for(let i=cache.next;i<limit;i+=block){
+    const stop=Math.min(i+block,limit);
+    let lo=Infinity,hi=-Infinity;
+    for(let j=i;j<stop;j++){
+      const sample=ch[j];
+      if(sample<lo)lo=sample;
+      if(sample>hi)hi=sample;
+    }
+    const at=i/block*2;
+    cache.data[at]=lo;
+    cache.data[at+1]=hi;
+  }
+  cache.next=Math.max(cache.next,limit);
+  return cache.data;
+}
+
+// A three-hour track has over four million 128-frame bins per channel.
+// Reduce complete groups once for wide views, using the finer bins and
+// original samples at each pixel boundary. Only called after the last read.
+function overviewPeaks(ch){
+  const cache=peaks.get(ch);
+  if(cache.overview)return cache.overview;
+  const data=new Float32Array(Math.floor(ch.length/overviewBlock)*2);
+  const group=2*overviewBlock/block;
+  for(let i=0,j=0;i<data.length;i+=2){
+    let lo=Infinity,hi=-Infinity;
+    const end=j+group;
+    for(;j<end;j+=2){
+      lo=Math.min(lo,cache.data[j]);
+      hi=Math.max(hi,cache.data[j+1]);
+    }
+    data[i]=lo;data[i+1]=hi;
+  }
+  return cache.overview=data;
 }
 
 // Keep channels on the same display scale. Measure only visible bins so that
@@ -134,20 +168,32 @@ export function waveform(canvas,channels,clip,tint,scale,scroll,width,zoom=1,ver
   const step=1/scale;
   let peak=0;
   const bins=channels.map(ch=>{
-    const cache=step>=block*2 ? envelope(ch) : null;
+    const cache=step>=block*2 ? waveformPeaks(ch) : null;
+    const overview=step>=overviewBlock*2 ? overviewPeaks(ch) : null;
     const bins=new Float32Array(w*2);
     for(let x=0;x<w;x++){
       let a=clip.start+Math.floor((x+offset)*step);
       const b=clip.start+Math.min(clip.frames,Math.ceil((x+offset+1)*step));
       let lo=Infinity,hi=-Infinity;
-      while(a<b) {
-        if(cache && a%block===0 && a+block<=b){
-          const j=a/block*2;
-          lo=Math.min(lo,cache[j]);hi=Math.max(hi,cache[j+1]);
-          a+=block;
-        } else {
-          lo=Math.min(lo,ch[a]);hi=Math.max(hi,ch[a++]);
+      if(cache){
+        const next=Math.min(b,Math.ceil(a/block)*block);
+        for(;a<next;a++){
+          lo=Math.min(lo,ch[a]);hi=Math.max(hi,ch[a]);
         }
+        while(a+block<=b){
+          if(overview && a%overviewBlock===0 && a+overviewBlock<=b){
+            const j=a/overviewBlock*2;
+            lo=Math.min(lo,overview[j]);hi=Math.max(hi,overview[j+1]);
+            a+=overviewBlock;
+          }else{
+            const j=a/block*2;
+            lo=Math.min(lo,cache[j]);hi=Math.max(hi,cache[j+1]);
+            a+=block;
+          }
+        }
+      }
+      for(;a<b;a++){
+        lo=Math.min(lo,ch[a]);hi=Math.max(hi,ch[a]);
       }
       if(lo>hi)continue;
       bins[x*2]=lo;bins[x*2+1]=hi;

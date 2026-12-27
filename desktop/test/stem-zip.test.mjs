@@ -260,6 +260,14 @@ test("stemName preserves unicode and bounds total length", () => {
   assert.ok(!/ [.]\.wav$/.test(name) || /[^. ]\.wav$/.test(name), name);
 });
 
+test("stemName keeps complete characters at both filename limits", () => {
+  const prefix = "x".repeat(90);
+  assert.equal(stemName(0, prefix + "🎛️ Studio", "wav"), "01 - " + prefix + ".wav");
+  const name = stemName(0, "歌".repeat(72) + "🎧🎧", "flac");
+  assert.equal(name, "01 - " + "歌".repeat(72) + "🎧.flac");
+  assert.equal(new TextDecoder().decode(new TextEncoder().encode(name)), name);
+});
+
 test("stemName validates index and cleans extensions", () => {
   assert.throws(() => stemName(-1, "A", "wav"), /index/);
   assert.throws(() => stemName(1.5, "A", "wav"), /index/);

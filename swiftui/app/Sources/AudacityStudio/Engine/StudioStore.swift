@@ -18,6 +18,7 @@ final class PlaybackTelemetryStore {
     var paused: Bool = false
     var recording: Bool = false
     var recordingPending = false
+    var recoveryFailed = false
     var hasRecordingTake: Bool { recording || recordingPending }
     var monitoring: Bool = false
     var loopEnabled: Bool = false
@@ -692,7 +693,11 @@ final class StudioStore {
         return state
     }
 
-    func updateRecordingState(_ state: AUTransportSnapshot) {
+    func updateRecordingState(_ state: AUTransportSnapshot, firstDropout: () -> Double = au_transport_first_dropout) {
+        if telemetry.recoveryFailed != state.recovery_failed {
+            telemetry.recoveryFailed = state.recovery_failed
+        }
+        let hadTake = telemetry.hasRecordingTake
         let wasRecording = telemetry.recording
         if wasRecording != state.recording { telemetry.recording = state.recording }
         if telemetry.recordingPending != state.recording_pending {
@@ -704,8 +709,18 @@ final class StudioStore {
                 statusMessage = "Recording stopped"
             }
         }
-        if wasRecording && !state.recording && !state.recording_pending && statusMessage == "Recording…" {
-            statusMessage = "Recording stopped"
+        if !state.recording && !state.recording_pending && (hadTake || statusMessage == "Recording…") {
+            let gap = firstDropout()
+            if gap >= 0 {
+                statusMessage = "Check recording"
+                let end = state.recording_interrupted ? " The input also stopped sending samples. Check the end of the take." : ""
+                errorMessage = "Audio dropped out near \(formatTime(gap)). Listen to that part of the take before continuing.\(end)"
+            } else if state.recording_interrupted {
+                statusMessage = "Recording interrupted"
+                errorMessage = "The audio input stopped sending samples. Check your input device and review the end of the take before recording again."
+            } else if wasRecording && statusMessage == "Recording…" {
+                statusMessage = "Recording stopped"
+            }
         }
     }
 
@@ -811,6 +826,14 @@ final class StudioStore {
         guard let transport = pollTransport() else {
             errorMessage = "Could not check recording status. The current project will stay open."
             return false
+        }
+        if transport.recording {
+            let alert = NSAlert()
+            alert.messageText = "Stop recording before \(actionName)?"
+            alert.informativeText = "Stopping ends this take and adds it to the project."
+            alert.addButton(withTitle: "Keep Recording")
+            alert.addButton(withTitle: "Stop and Continue")
+            guard alert.runModal() == .alertSecondButtonReturn else { return false }
         }
         let hadTake = transport.recording || transport.recording_pending
         if hadTake && !au_transport_stop() {
@@ -1564,6 +1587,10 @@ final class StudioStore {
 
     @discardableResult
     func saveProject(saveAs: Bool = false) -> Bool {
+        guard !telemetry.recording else {
+            statusMessage = "Press Stop before saving the project"
+            return false
+        }
         if !saveAs && !snapshot.path.isEmpty {
             let ok = au_project_save()
             reportLastErrorIf(ok, successMsg: "Saved project")
@@ -2051,19 +2078,25 @@ final class StudioStore {
         refreshSnapshot()
     }
 
+    var canUndoAudio: Bool { !telemetry.hasRecordingTake && snapshot.canUndo }
+    var canRedoAudio: Bool { !telemetry.hasRecordingTake && snapshot.canRedo }
+
     func undo() {
+        guard !telemetry.hasRecordingTake else { return }
         reportLastErrorIf(au_history_undo(), successMsg: "Undo")
         rackParamsGeneration &+= 1
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func redo() {
+        guard !telemetry.hasRecordingTake else { return }
         reportLastErrorIf(au_history_redo(), successMsg: "Redo")
         rackParamsGeneration &+= 1
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func jumpToHistory(_ index: Int) {
+        guard !telemetry.hasRecordingTake else { return }
         reportLastErrorIf(au_history_jump_to(Int32(index)), successMsg: "Jumped to history state")
         rackParamsGeneration &+= 1
         refreshSnapshot(invalidateWaveforms: true)

@@ -62,11 +62,57 @@ struct Options {
 }
 #[derive(Default)]
 struct Timing {
+    waiting_for_input: AtomicBool,
+    estimated: AtomicBool,
     // Both devices may expose unrelated epochs. Measure first sample times
     // relative to the same monotonic clock using each driver's own latency.
     output: AtomicI64,
     input: AtomicI64,
     frames: AtomicU64,
+    // Nonzero only after output stalls while a separate input is still
+    // capturing. Never resume a backing track several seconds out of sync.
+    input_only: AtomicU64,
+}
+impl Timing {
+    fn follow_input(&self, captured: u64) {
+        let played = self.frames.load(Acquire);
+        let offset = if played == 0 {
+            0
+        } else {
+            self.input.load(Acquire) - self.output.load(Acquire)
+        };
+        self.input_only.store(
+            captured.saturating_add_signed(offset).max(played).max(1),
+            Release,
+        );
+    }
+    // On Linux an ALSA/Pulse monitor waking from idle can count time spent
+    // asleep as queued input. Trimming by that delay can remove the first
+    // beat of an overdub. CPAL 0.15 requests a 100 ms ALSA buffer on Auto.
+    fn alsa_input_delay(&self, reported: Duration, block: Duration, buffer: Duration) -> Duration {
+        if reported > block + buffer.max(Duration::from_millis(50)) {
+            self.estimated.store(true, Release);
+            block
+        } else {
+            reported
+        }
+    }
+    fn alsa_output_delay(&self, reported: Duration, block: Duration, buffer: Duration) -> Duration {
+        if self.estimated.load(Acquire) {
+            // The new callback's frames aren't already in the playback queue.
+            reported.min(buffer.saturating_sub(block))
+        } else {
+            reported
+        }
+    }
+}
+fn buffer_duration(c: &StreamConfig) -> Duration {
+    match c.buffer_size {
+        cpal::BufferSize::Default => Duration::from_millis(100),
+        cpal::BufferSize::Fixed(size) => {
+            Duration::from_secs_f64(size as f64 / c.sample_rate.0 as f64)
+        }
+    }
 }
 fn frames(d: Duration) -> i64 {
     (d.as_secs_f64() * RATE as f64).round() as i64
@@ -91,11 +137,13 @@ impl State {
         }
     }
     fn snapshot(&self) -> Response {
-        let end = self.timing.frames.load(Acquire);
+        let input_only = self.timing.input_only.load(Acquire);
+        let end = input_only.max(self.timing.frames.load(Acquire));
         let mut b = Vec::with_capacity((4 + SCOPE * 2 + self.strips.len()) * 4);
         b.extend(end.to_le_bytes());
         b.extend(self.input_peak.take().to_le_bytes());
-        b.extend((self.failed.load(Relaxed) as u32).to_le_bytes());
+        let flags = self.failed.load(Relaxed) as u32 | (u32::from(input_only != 0) << 1);
+        b.extend(flags.to_le_bytes());
         for i in 0..SCOPE {
             let pair = &self.samples[(end as usize + i) % SCOPE];
             for v in pair {
@@ -278,7 +326,18 @@ struct Output {
 impl Output {
     fn callback<T: Sample + FromSample<f32>>(&mut self, out: &mut [T], n: usize, delay: Duration) {
         let state = &self.state;
+        if state.timing.input_only.load(Acquire) != 0 {
+            out.fill(T::EQUILIBRIUM);
+            return;
+        }
         if self.cursor == 0 {
+            // A duplex device can need running output to wake its input. Feed
+            // silence until the first capture buffer, keeping the backing
+            // track, meters and transport at the recording cursor.
+            if state.timing.waiting_for_input.load(Acquire) {
+                out.fill(T::EQUILIBRIUM);
+                return;
+            }
             state
                 .timing
                 .output
@@ -341,16 +400,19 @@ impl Output {
         c: &StreamConfig,
     ) -> Result<Stream> {
         let n = c.channels as usize;
+        let buffer = buffer_duration(c);
         let state = self.state.clone();
         d.build_output_stream(
             c,
             move |out: &mut [T], info| {
                 let ts = info.timestamp();
-                self.callback(
-                    out,
-                    n,
-                    ts.playback.duration_since(&ts.callback).unwrap_or_default(),
-                );
+                let mut delay = ts.playback.duration_since(&ts.callback).unwrap_or_default();
+                if cfg!(target_os = "linux") && self.cursor == 0 {
+                    let block =
+                        Duration::from_secs_f64((out.len() / n) as f64 / self.hardware_rate as f64);
+                    delay = self.state.timing.alsa_output_delay(delay, block, buffer);
+                }
+                self.callback(out, n, delay);
             },
             move |_| state.failed.store(true, Release),
             None,
@@ -368,17 +430,31 @@ struct Input {
     first: bool,
     stereo: bool,
 }
+impl Drop for Input {
+    fn drop(&mut self) {
+        // The stream owns this callback. On Stop or device interruption it
+        // is dropped before Take::finish reads the last queued frames.
+        if let Some(src) = self.converter.take() {
+            src.finish(|frame| {
+                if self.recording.push(frame).is_err() {
+                    self.state.failed.store(true, Release);
+                }
+            });
+        }
+    }
+}
 impl Input {
     fn callback<T: Sample>(&mut self, data: &[T], n: usize, delay: Duration)
     where
         f32: FromSample<T>,
     {
-        if self.first && !data.is_empty() {
+        if self.first && data.len() >= n {
             self.first = false;
             self.state
                 .timing
                 .input
                 .store(frames(self.epoch.elapsed()) - frames(delay), Release);
+            self.state.timing.waiting_for_input.store(false, Release);
         }
         let mut peak: f32 = 0.;
         'input: for s in data.chunks_exact(n) {
@@ -413,16 +489,19 @@ impl Input {
         f32: FromSample<T>,
     {
         let n = c.channels as usize;
+        let rate = c.sample_rate.0;
+        let buffer = buffer_duration(c);
         let state = self.state.clone();
         d.build_input_stream(
             c,
             move |data: &[T], info| {
                 let ts = info.timestamp();
-                self.callback(
-                    data,
-                    n,
-                    ts.callback.duration_since(&ts.capture).unwrap_or_default(),
-                )
+                let mut delay = ts.callback.duration_since(&ts.capture).unwrap_or_default();
+                if cfg!(target_os = "linux") && self.first && data.len() >= n {
+                    let block = Duration::from_secs_f64((data.len() / n) as f64 / rate as f64);
+                    delay = self.state.timing.alsa_input_delay(delay, block, buffer);
+                }
+                self.callback(data, n, delay)
             },
             move |_| state.failed.store(true, Release),
             None,
@@ -450,6 +529,7 @@ struct Take {
     file: BufWriter<std::fs::File>,
     channels: usize,
     frame_count: usize,
+    write_failed: bool,
 }
 impl Take {
     fn new(stereo: bool) -> Result<(Self, Producer<Pair>)> {
@@ -460,38 +540,113 @@ impl Take {
                 file: BufWriter::with_capacity(65536, tempfile::tempfile().map_err(err)?),
                 channels: if stereo { 2 } else { 1 },
                 frame_count: 0,
+                write_failed: false,
             },
             tx,
         ))
     }
-    fn drain(&mut self) -> Result<()> {
-        while let Ok(pair) = self.rx.pop() {
-            for x in &pair[..self.channels] {
-                self.file.write_all(&x.to_le_bytes()).map_err(err)?
+    fn drain(&mut self, state: &State) {
+        // Keep the next frame in the ring until the buffered writer has room
+        // for both channels. A failed flush may have written only part of a frame.
+        while let Ok(pair) = self.rx.peek() {
+            let frame = pair.map(f32::to_le_bytes);
+            if self
+                .file
+                .write_all(&frame.as_flattened()[..4 * self.channels])
+                .is_err()
+            {
+                self.write_failed = true;
+                state.failed.store(true, Release);
+                break;
             }
+            let _ = self.rx.pop();
             self.frame_count += 1;
         }
-        Ok(())
     }
-    fn finish(mut self, state: &State, correction: i32) -> Result<Vec<u8>> {
-        self.drain()?;
-        let t = &state.timing;
-        let offset = t.input.load(Acquire) - t.output.load(Acquire) - i64::from(correction) * 48;
-        if self.frame_count == 0 || t.frames.load(Acquire) == 0 {
+    fn finish(mut self, state: &State, correction: i32) -> Result<Recording> {
+        // Leave the prefix in its temporary file. Only the unflushed bytes
+        // and final callbacks need RAM, even when the disk has filled up.
+        let queued = self.rx.slots();
+        let frames = self.frame_count + queued;
+        if frames == 0 {
             return Err("No input received. Check the microphone and audio device.".into());
         }
+        let t = &state.timing;
+        let offset = t.input.load(Acquire) - t.output.load(Acquire) - i64::from(correction) * 48;
+        // An interrupted output clock or a correction longer than the take
+        // must not discard every input sample.
+        let unaligned = t.frames.load(Acquire) == 0 || (-offset).max(0) as usize >= frames;
+        let offset = if unaligned { 0 } else { offset };
         let skip = (-offset).max(0) as usize;
-        if skip >= self.frame_count {
-            return Err("Recording shorter than the input latency. Try a longer take.".into());
+        let stride = self.channels * 4;
+        let (file, tail) = self.file.into_parts();
+        let mut tail = tail.map_err(err)?;
+        let disk = self.frame_count * stride - tail.len();
+        let flags = state.failed.load(Acquire) as u32
+            | ((self.write_failed as u32) << 1)
+            | ((unaligned as u32) << 2)
+            | ((t.estimated.load(Acquire) as u32) << 3)
+            | (u32::from(t.input_only.load(Acquire) != 0) << 4);
+        tail.reserve(queued * stride);
+        for _ in 0..queued {
+            let pair = self.rx.pop().map_err(err)?;
+            tail.extend_from_slice(&pair.map(f32::to_le_bytes).as_flattened()[..stride]);
         }
-        let mut f = self.file.into_inner().map_err(err)?;
-        f.seek(std::io::SeekFrom::Start((skip * self.channels * 4) as u64))
-            .map_err(err)?;
-        let mut data = Vec::new();
-        data.extend((self.channels as u32).to_le_bytes());
-        data.extend((offset.max(0) as u32).to_le_bytes());
-        data.extend((state.failed.load(Acquire) as u32).to_le_bytes());
-        f.read_to_end(&mut data).map_err(err)?;
+        Ok(Recording {
+            info: RecordingInfo {
+                channels: self.channels,
+                delay: offset.max(0) as u32,
+                frames: frames - skip,
+                flags,
+            },
+            file,
+            disk,
+            tail,
+            skip,
+        })
+    }
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
+pub struct RecordingInfo {
+    channels: usize,
+    delay: u32,
+    frames: usize,
+    flags: u32,
+}
+
+struct Recording {
+    info: RecordingInfo,
+    file: std::fs::File,
+    disk: usize,
+    tail: Vec<u8>,
+    skip: usize,
+}
+impl Recording {
+    // Reads are repeatable. A partial write can put the disk/tail boundary
+    // inside a sample, so split the requested frame range in bytes.
+    fn read(&mut self, start: usize, frames: usize) -> Result<Vec<u8>> {
+        let stride = self.info.channels * 4;
+        if frames == 0
+            || frames > (1 << 21) / stride
+            || start.saturating_add(frames) > self.info.frames
+        {
+            return Err("Invalid recording range".into());
+        }
+        let offset = (self.skip + start) * stride;
+        let count = frames * stride;
+        let prefix = self.disk.saturating_sub(offset).min(count);
+        let mut data = vec![0; count];
+        if prefix > 0 {
+            self.file
+                .seek(std::io::SeekFrom::Start(offset as u64))
+                .map_err(err)?;
+            self.file.read_exact(&mut data[..prefix]).map_err(err)?;
+        }
+        if prefix < count {
+            let from = offset.saturating_sub(self.disk);
+            data[prefix..].copy_from_slice(&self.tail[from..from + count - prefix]);
+        }
         Ok(data)
     }
 }
@@ -500,7 +655,7 @@ fn stream(
     mixer: Mixer,
     state: Arc<State>,
     ready: mpsc::Sender<[u32; 2]>,
-) -> Result<Vec<u8>> {
+) -> Result<Option<Recording>> {
     let epoch = Instant::now();
     let (mut tx, rx) = if plan.record && plan.options.monitor {
         let (tx, rx) = RingBuffer::new(4096);
@@ -527,6 +682,8 @@ fn stream(
         monitoring: rx,
         cursor: 0,
     };
+    // Some backends begin callbacks as soon as the stream is constructed.
+    state.timing.waiting_for_input.store(plan.record, Release);
     let out = open_stream!(output, output_spec);
     let mut capture = None;
     if plan.record {
@@ -549,7 +706,24 @@ fn stream(
     }
     out.play().map_err(err)?;
     ready.send([hardware_rate, input_rate]).map_err(err)?;
+    let mut last_capture = Instant::now();
+    let mut last_output = last_capture;
+    let mut played = 0;
     while !state.stop.load(Acquire) && !state.failed.load(Acquire) {
+        let now_playing = state.timing.frames.load(Acquire);
+        if played != now_playing || state.timing.waiting_for_input.load(Acquire) {
+            played = now_playing;
+            last_output = Instant::now();
+        } else if last_output.elapsed() >= Duration::from_secs(if played == 0 { 10 } else { 3 }) {
+            // Some drivers stop calling back without delivering an error.
+            // Preserve a working input even if the output device is gone.
+            if let Some((_, take)) = &capture {
+                state.timing.follow_input(take.frame_count as u64);
+            } else {
+                state.failed.store(true, Release);
+                break;
+            }
+        }
         if let Some(a) = &mut ahead {
             if a.fill().is_err() {
                 state.failed.store(true, Release);
@@ -557,7 +731,22 @@ fn stream(
             }
         }
         if let Some((_, take)) = &mut capture {
-            take.drain()?
+            let before = take.frame_count;
+            take.drain(&state);
+            if take.write_failed {
+                break;
+            }
+            // The output clock can keep ticking after an input driver stops
+            // calling us without reporting an error. Count delivered frames,
+            // including silence. Allow extra time for the first callback.
+            if take.frame_count != before {
+                last_capture = Instant::now();
+            } else if last_capture.elapsed()
+                >= Duration::from_secs(if before == 0 { 10 } else { 3 })
+            {
+                state.failed.store(true, Release);
+                break;
+            }
         }
         thread::park_timeout(Duration::from_millis(if ahead.is_some() {
             4
@@ -570,17 +759,17 @@ fn stream(
     drop(out);
     if let Some((source, take)) = capture {
         drop(source);
-        take.finish(&state, plan.options.correction)
+        take.finish(&state, plan.options.correction).map(Some)
     } else {
-        Ok(vec![])
+        Ok(None)
     }
 }
 struct Active {
     state: Arc<State>,
-    worker: thread::JoinHandle<Result<Vec<u8>>>,
+    worker: thread::JoinHandle<Result<Option<Recording>>>,
 }
 impl Active {
-    fn finish(self) -> Result<Vec<u8>> {
+    fn finish(self) -> Result<Option<Recording>> {
         self.state.stop.store(true, Release);
         self.worker.thread().unpark();
         self.worker
@@ -594,6 +783,7 @@ struct Backend {
     upload: Option<Upload>,
     bounce: Option<Bounce>,
     active: Option<Active>,
+    recording: Option<Recording>,
 }
 impl Drop for Backend {
     fn drop(&mut self) {
@@ -694,6 +884,9 @@ pub async fn audio_start(audio: tauri::State<'_, Audio>, mut plan: Plan) -> Resu
     if b.active.is_some() {
         return Err("Audio already running".into());
     }
+    if b.recording.is_some() {
+        return Err("Finish opening the last recording first".into());
+    }
     let mixer = Mixer::new(&mut plan, &b.sources)?;
     let state = Arc::new(State::new(mixer.controls.clone()));
     let shared = state.clone();
@@ -739,13 +932,31 @@ pub fn audio_adjust(
     Ok(())
 }
 #[tauri::command]
-pub async fn audio_stop(audio: tauri::State<'_, Audio>) -> Result<Response> {
-    let active = audio.0.lock().map_err(err)?.active.take();
-    if let Some(a) = active {
-        a.finish().map(Response::new)
-    } else {
-        Ok(Response::new(vec![]))
+pub async fn audio_stop(audio: tauri::State<'_, Audio>) -> Result<Option<RecordingInfo>> {
+    let mut backend = audio.0.lock().map_err(err)?;
+    if let Some(active) = backend.active.take() {
+        backend.recording = active.finish()?;
     }
+    Ok(backend.recording.as_ref().map(|r| r.info))
+}
+#[tauri::command]
+pub async fn audio_take_read(
+    audio: tauri::State<'_, Audio>,
+    start: usize,
+    frames: usize,
+) -> Result<Response> {
+    let mut backend = audio.0.lock().map_err(err)?;
+    backend
+        .recording
+        .as_mut()
+        .ok_or("No pending recording")?
+        .read(start, frames)
+        .map(Response::new)
+}
+#[tauri::command]
+pub async fn audio_take_release(audio: tauri::State<'_, Audio>) -> Result<()> {
+    audio.0.lock().map_err(err)?.recording = None;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -781,6 +992,41 @@ mod tests {
         assert_eq!(m.controls[1].peak.take(), 0.);
     }
     #[test]
+    fn audacity_balance_preserves_mono_level_and_stereo_separation() {
+        for pan in [-1_f32, -0.33, 0., 0.6, 1.] {
+            for ids in [&[1][..], &[1, 2][..]] {
+                let mut a = track(ids);
+                a["pan"] = json!(pan);
+                a["audacityMix"] = json!(true);
+                let (_, mut m) = setup(json!([a]), 0, 8, vec![0.4; 8]);
+                m.begin();
+                let right = if ids.len() == 1 { 0.4 } else { -0.2 };
+                for _ in 0..8 {
+                    let [l, r] = m.next();
+                    assert!((l - 0.4 * (1. - pan.max(0.))).abs() < 1e-6);
+                    assert!((r - right * (1. + pan.min(0.))).abs() < 1e-6);
+                }
+            }
+        }
+    }
+    #[test]
+    fn audacity_extended_faders_silence_and_boost_without_changing_source() {
+        for gain in [-120_f32, 24.] {
+            let mut t = track(&[1]);
+            t["audacityMix"] = json!(true);
+            t["gain"] = json!(gain);
+            let (_, mut m) = setup(json!([t]), 0, 8, vec![0.01; 8]);
+            m.begin();
+            let [l, r] = m.next();
+            assert_eq!(l, r);
+            if gain < 0. {
+                assert_eq!(l, 0.);
+            } else {
+                assert!((l - 0.15848932).abs() < 1e-6);
+            }
+        }
+    }
+    #[test]
     fn mono_pan_gap_eq_and_live_fader() {
         let mut a = track(&[1]);
         a["clips"] = json!([{"at":5,"start":0,"frames":8192}]);
@@ -803,6 +1049,21 @@ mod tests {
         }
         let [l, r] = m.next();
         assert!((l - 0.25).abs() < 0.001 && r.abs() < 0.001);
+    }
+    #[test]
+    fn stale_alsa_queue_does_not_cut_a_cold_overdub() {
+        let t = Timing::default();
+        let ms = Duration::from_millis;
+        // With a plausible driver timestamp, leave both directions alone.
+        assert_eq!(t.alsa_input_delay(ms(61), ms(50), ms(100)), ms(61));
+        assert_eq!(t.alsa_output_delay(ms(75), ms(50), ms(100)), ms(75));
+        // A suspended Pulse monitor reported ~670 ms of input, but its
+        // first block contained 50 ms and its ALSA buffer held only 100.
+        assert_eq!(t.alsa_input_delay(ms(670), ms(50), ms(100)), ms(50));
+        assert_eq!(t.alsa_output_delay(ms(75), ms(50), ms(100)), ms(50));
+        assert_eq!(t.alsa_output_delay(ms(4), ms(8), ms(10)), ms(2));
+        assert_eq!(t.alsa_output_delay(ms(2), ms(11), ms(10)), ms(0));
+        assert!(t.estimated.load(Acquire));
     }
     #[test]
     fn timed_stereo_capture_and_monitor_are_independent_of_playback() {
@@ -832,17 +1093,136 @@ mod tests {
             monitoring: Some(rx),
             cursor: 0,
         };
+        state.timing.waiting_for_input.store(true, Release);
+        input.callback(&[] as &[i16], 2, Duration::ZERO);
+        let mut waiting = [0u16; 512];
+        out.callback(&mut waiting, 2, Duration::ZERO);
+        assert!(waiting.iter().all(|s| *s == u16::EQUILIBRIUM));
+        assert_eq!(out.cursor, 0);
+        assert_eq!(state.timing.frames.load(Acquire), 0);
         input.callback(&[0i16, 0, 8192, -8192, 16384, -16384], 2, Duration::ZERO);
         let mut buf = [0f32; 6];
         out.callback(&mut buf, 2, Duration::ZERO);
         assert!((buf[2] - 0.65).abs() < 1e-5 && (buf[3] + 0.45).abs() < 1e-5);
         state.timing.input.store(500, Release);
         state.timing.output.store(501, Release);
-        let bytes = take.finish(&state, 0).unwrap();
-        assert_eq!(bytes.len(), 12 + 16);
-        assert_eq!(bytes[12..16], 0.25f32.to_le_bytes());
-        assert_eq!(bytes[16..20], (-0.25f32).to_le_bytes());
+        let mut recording = take.finish(&state, 0).unwrap();
+        let bytes = recording.read(0, recording.info.frames).unwrap();
+        assert_eq!(bytes.len(), 16);
+        assert_eq!(bytes[..4], 0.25f32.to_le_bytes());
+        assert_eq!(bytes[4..8], (-0.25f32).to_le_bytes());
         assert_eq!(state.input_peak.get(), 0.5);
+    }
+    #[test]
+    fn lost_output_follows_capture_and_never_restarts_stale_audio() {
+        let (_, mixer) = setup(json!([track(&[1])]), 0, 8, vec![0.4; 8]);
+        let state = Arc::new(State::new(mixer.controls.clone()));
+        let mut out = Output {
+            converter: None,
+            offset: 0,
+            hardware_rate: RATE,
+            hardware_frames: 0,
+            state: state.clone(),
+            epoch: Instant::now(),
+            feed: Feed::Live(mixer),
+            monitoring: None,
+            cursor: 0,
+        };
+        let mut buf = [0f32; 4];
+        out.callback(&mut buf, 2, Duration::ZERO);
+        assert_ne!(buf[0], 0.);
+        let timing = &state.timing;
+        timing.input.store(150, Release);
+        timing.output.store(152, Release);
+        timing.follow_input(200);
+        assert_eq!(timing.input_only.load(Acquire), 198);
+        out.callback(&mut buf, 2, Duration::ZERO);
+        assert_eq!(buf, [0.; 4]);
+        assert_eq!(out.cursor, 2);
+        let (take, mut tx) = Take::new(false).unwrap();
+        for _ in 0..200 {
+            tx.push([0.3, 0.3]).unwrap();
+        }
+        let recording = take.finish(&state, 0).unwrap();
+        assert_eq!(recording.info.frames, 198);
+        assert_eq!(recording.info.flags, 16);
+    }
+    #[test]
+    fn recording_keeps_disk_buffer_and_queued_frames_on_write_failure() {
+        let state = State::new(vec![]);
+        state.timing.frames.store(12, Release);
+        let (mut take, mut tx) = Take::new(true).unwrap();
+        // A read-only file simulates a failed flush without filling the real disk.
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(&0.125f32.to_le_bytes()).unwrap();
+        file.write_all(&(-0.125f32).to_le_bytes()).unwrap();
+        take.frame_count = 1;
+        take.file = BufWriter::with_capacity(16, std::fs::File::open(file.path()).unwrap());
+        for i in 2..=6 {
+            tx.push([i as f32 / 8., -(i as f32) / 8.]).unwrap();
+        }
+        drop(tx);
+        take.drain(&state);
+        assert!(state.failed.load(Acquire));
+        let mut recording = take.finish(&state, 0).unwrap();
+        assert_eq!(recording.info.flags, 3);
+        let bytes = recording.read(0, recording.info.frames).unwrap();
+        assert_eq!(bytes.len(), 6 * 8);
+        for (i, pair) in bytes.chunks_exact(8).enumerate() {
+            let sample = (i + 1) as f32 / 8.;
+            assert_eq!(pair[..4], sample.to_le_bytes());
+            assert_eq!(pair[4..], (-sample).to_le_bytes());
+        }
+    }
+    #[test]
+    fn latency_trim_spans_file_buffer_and_last_input_callback() {
+        for stereo in [false, true] {
+            for skip in [0usize, 1, 8, 9, 10, 11, 12, 13] {
+                let state = State::new(vec![]);
+                state.timing.frames.store(13, Release);
+                state.timing.output.store(skip as i64, Release);
+                let (mut take, mut tx) = Take::new(stereo).unwrap();
+                let channels = take.channels;
+                take.file =
+                    BufWriter::with_capacity(channels * 4 * 4, tempfile::tempfile().unwrap());
+                let mut pcm = vec![];
+                for i in 0..13 {
+                    let pair = [i as f32 / 16., -(i as f32) / 16.];
+                    tx.push(pair).unwrap();
+                    for sample in &pair[..channels] {
+                        pcm.extend(sample.to_le_bytes());
+                    }
+                    if i == 9 {
+                        take.drain(&state);
+                    }
+                }
+                drop(tx);
+                let mut recording = take.finish(&state, 0).unwrap();
+                let unaligned = skip == 13;
+                assert_eq!(recording.info.flags, if unaligned { 4 } else { 0 });
+                let offset = if unaligned { 0 } else { skip * channels * 4 };
+                let frames = recording.info.frames;
+                assert!(recording.read(frames, 1).is_err());
+                for start in (0..frames).rev() {
+                    assert_eq!(
+                        recording.read(start, frames - start).unwrap(),
+                        pcm[offset + start * channels * 4..]
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn input_without_output_clock_is_recovered_at_the_cursor() {
+        let state = State::new(vec![]);
+        let (take, mut tx) = Take::new(false).unwrap();
+        tx.push([0.375, 0.]).unwrap();
+        let mut recording = take.finish(&state, 7).unwrap();
+        assert_eq!(recording.info.delay, 0);
+        assert_eq!(recording.info.flags, 4);
+        assert_eq!(recording.read(0, 1).unwrap(), 0.375f32.to_le_bytes());
+        let (empty, _) = Take::new(false).unwrap();
+        assert!(empty.finish(&state, 0).is_err());
     }
     #[test]
     fn late_mono_input_and_manual_correction() {
@@ -852,9 +1232,9 @@ mod tests {
         state.timing.frames.store(100, Release);
         state.timing.input.store(120, Release);
         state.timing.output.store(10, Release);
-        let bytes = take.finish(&state, 2).unwrap();
-        assert_eq!(bytes[4..8], 14u32.to_le_bytes());
-        assert_eq!(bytes.len(), 16);
+        let recording = take.finish(&state, 2).unwrap();
+        assert_eq!(recording.info.delay, 14);
+        assert_eq!(recording.info.frames, 1);
     }
     #[test]
     fn device_selection_prefers_default_and_honors_routing() {
@@ -928,8 +1308,9 @@ mod tests {
         }
         state.timing.input.store(0, Release);
         state.timing.output.store(0, Release);
-        let buf = take.finish(&state, 0).unwrap();
-        assert!((4700..=4800).contains(&((buf.len() - 12) / 4)));
+        drop(input); // Closing the device must drain the resampler before the take.
+        let recording = take.finish(&state, 0).unwrap();
+        assert_eq!(recording.info.frames, 4800);
     }
     fn disk_mixer(n: usize) -> Mixer {
         let mut t = track(&[1, 1]);
@@ -1011,8 +1392,15 @@ mod tests {
         );
         let mut t = track(&[1]);
         t["clips"][0]["frames"] = json!(RATE * 4);
+        let lead = RATE / 5;
         let pcm = (0..RATE * 4)
-            .map(|i| 0.4 * (i as f32 * 440. * std::f32::consts::TAU / RATE as f32).sin())
+            .map(|i| {
+                if i < lead {
+                    0.
+                } else {
+                    0.4 * (i as f32 * 440. * std::f32::consts::TAU / RATE as f32).sin()
+                }
+            })
             .collect();
         let (mut plan, mixer) = setup(json!([t]), 0, (RATE * 4).into(), pcm);
         plan.record = true;
@@ -1025,19 +1413,33 @@ mod tests {
         let handle = thread::spawn(move || stream(plan, mixer, shared, tx));
         if let Ok(rates) = rx.recv() {
             assert_eq!(rates, [44100, 44100]);
-            thread::sleep(Duration::from_secs(3));
+            let started = Instant::now();
+            while state.timing.frames.load(Acquire) < u64::from(RATE) * 2
+                && !state.failed.load(Acquire)
+                && started.elapsed() < Duration::from_secs(12)
+            {
+                thread::sleep(Duration::from_millis(20));
+            }
         }
-        let bytes = Active {
+        let mut recording = Active {
             worker: handle,
             state,
         }
         .finish()
-        .unwrap();
-        let take = bytes[12..]
+        .unwrap()
+        .expect("Missing virtual input recording");
+        let bytes = recording.read(0, recording.info.frames).unwrap();
+        let take = bytes
             .chunks_exact(4)
             .map(|s| f32::from_le_bytes(s.try_into().unwrap()))
             .collect::<Vec<_>>();
         let crossings = take.windows(2).filter(|w| w[0] <= 0. && w[1] > 0.).count();
+        let onset = take.iter().position(|s| s.abs() > 0.03).expect("No tone");
+        assert!(
+            (onset + recording.info.delay as usize).abs_diff(lead as usize) < RATE as usize / 10,
+            "Expected 200 ms of lead-in, got {onset} frames plus {} frames of delay",
+            recording.info.delay
+        );
         assert!(
             take.len() > 24000 && crossings > 160,
             "Loopback has {} samples, {} crossings",

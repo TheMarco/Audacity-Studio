@@ -11,7 +11,7 @@ LENGTH = 343980
 FINE = ("f7e0c4bc", "d12395a8", "92cfc3b6", "04573f0d")
 
 
-def parameters(path, prefix):
+def parameters(path, prefix, *, mapped=False):
     # Called only after the whole safetensors file matches its pinned digest.
     with path.open("rb") as file:
         header = json.loads(file.read(int.from_bytes(file.read(8), "little")))
@@ -22,7 +22,7 @@ def parameters(path, prefix):
             weight = data[start // 2:end // 2].reshape(info["shape"])
             if weight.ndim == 3:
                 weight = weight[:, :, None, :]
-            yield name.split(".", 1)[1], weight.astype(np.float32)
+            yield name.split(".", 1)[1], weight if mapped else weight.astype(np.float32)
 
 
 def value(name, shape):
@@ -30,10 +30,11 @@ def value(name, shape):
 
 
 class Graph:
-    def __init__(self, weights, six):
+    def __init__(self, weights, six, *, cpu=False):
         self.nodes = []
         self.constants = []
         self.weights = weights
+        self.cpu = cpu
         self.width = 384 if six else 512
         self.sources = 6 if six else 4
 
@@ -120,6 +121,23 @@ class Graph:
     def dense(self, x, key):
         return self.linear(x, key + ".weight", key + ".bias")
 
+    def scaled_attention(self, q, k, v):
+        op = self.op
+        keys = op("Transpose", k, perm=[0, 1, 3, 2])
+        scale = (self.width // 8) ** -.5
+
+        def attend(rows):
+            scores = op("MatMul", op("Mul", rows, scale), keys)
+            return op("MatMul", op("Softmax", scores, axis=-1), v)
+
+        if not self.cpu:
+            return attend(q)
+        # A full 8 x 2688 x 2688 score tensor alone takes 220 MiB.
+        # Each query row still attends to every key. Only the independent
+        # rows are batched, for both 2688 and 1344 position inputs.
+        blocks = op("Split", q, axis=2, outputs=4)
+        return op("Concat", *(attend(block) for block in blocks), axis=2)
+
     def attention(self, x, context, key):
         op = self.op
         size = self.width // 8
@@ -134,8 +152,7 @@ class Graph:
             return op("Transpose", self.reshape(projection, 1, -1, 8, size), perm=[0, 2, 1, 3])
 
         q, k, v = project(query, 0), project(other, 1), project(other, 2)
-        scores = op("MatMul", op("Mul", q, size ** -.5), op("Transpose", k, perm=[0, 1, 3, 2]))
-        attended = op("MatMul", op("Softmax", scores, axis=-1), v)
+        attended = self.scaled_attention(q, k, v)
         flat = self.reshape(op("Transpose", attended, perm=[0, 2, 1, 3]), 1, -1, self.width)
         x = op("Add", x, op("Mul", self.dense(flat, name + "out_proj"), key + ".gamma_1.scale"))
         y = self.norm(x, key + (".norm2" if context is None else ".norm3"))

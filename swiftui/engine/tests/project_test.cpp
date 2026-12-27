@@ -3,7 +3,9 @@
 
 #include <rapidjson/document.h>
 #include <sqlite3.h>
+#include <QDataStream>
 #include <QProcess>
+#include <QStandardPaths>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -147,6 +149,19 @@ static int checkFlacPolarity(const fs::path& dir) {
     return 0;
 }
 
+// Check the serialized bit depth, independently of Studio's own importer.
+static int pcmDepth(const fs::path& path) {
+    std::ifstream input(path, std::ios::binary);
+    std::string header(4096, '\0');
+    input.read(header.data(), header.size());
+    header.resize(input.gcount());
+    const bool aiff = header.compare(0, 4, "FORM") == 0;
+    const auto chunk = header.find(aiff ? "COMM" : "fmt ");
+    if (chunk == std::string::npos || header.size() < chunk + (aiff ? 16 : 24)) return -1;
+    // COMM sampleSize is big endian, WAVE bitsPerSample little endian.
+    return static_cast<unsigned char>(header[chunk + (aiff ? 15 : 22)]);
+}
+
 static int checkMarkers(const fs::path& dir) {
     CHECK(au_project_new(48000));
     auto wave = au_track_add_wave("Tone", 1, 48000);
@@ -168,12 +183,33 @@ static int checkMarkers(const fs::path& dir) {
     CHECK(au_effect_apply_targeted("builtin:Tone", muted, 0, 1, -1, -1, "{}"));
     CHECK(au_track_set_mute(muted, true));
     CHECK(au_track_set_selected(muted, true) && au_track_set_selected(wave, false));
-    CHECK(au_export_multiple_by_tracks(dir.c_str(), "WAV", 48000, nullptr));
+    CHECK(au_export_multiple_by_tracks(dir.c_str(), "WAV", 48000, R"({"bitDepth":24})"));
     CHECK(fs::exists(dir / "Tone.wav") && !fs::exists(dir / "Muted.wav"));
+    CHECK(pcmDepth(dir / "Tone.wav") == 24);
+    CHECK(!au_export_audio((dir / "Tone.wav").c_str(), "WAV", 48000, 1, false, 0, 0, R"({"bitDepth":20})"));
+    CHECK(pcmDepth(dir / "Tone.wav") == 24);
+#ifdef __APPLE__
+    const auto aiff = dir / "Default.aiff";
+    CHECK(au_export_audio(aiff.c_str(), "AIFF", 48000, 2, false, 0, 0, nullptr));
+    CHECK(pcmDepth(aiff) == 16);
+    CHECK(au_export_audio(aiff.c_str(), "AIFF", 48000, 2, true, .25, .75, R"({"bitDepth":24})"));
+    CHECK(pcmDepth(aiff) == 24);
+#endif
     CHECK(!snapshot()["tracks"][0]["selected"].GetBool());
     CHECK(snapshot()["tracks"][2]["selected"].GetBool());
-    CHECK(au_export_multiple_by_labels_ex(dir.c_str(), "WAV", 48000, 1, nullptr));
+    CHECK(au_export_multiple_by_labels_ex(dir.c_str(), "WAV", 48000, 1, R"({"bitDepth":32})"));
+    const auto chapterDir = dir / "Chapters";
+    CHECK(fs::create_directory(chapterDir));
+    const std::string longTitle = std::string(244, 'x') + "🎛️ ending";
+    CHECK(au_label_add(id, .01, .04, ".Intro") >= 0);
+    CHECK(au_label_add(id, .04, .07, longTitle.c_str()) >= 0);
+    CHECK(au_label_add(id, .07, .10, longTitle.c_str()) >= 0);
+    CHECK(au_export_multiple_by_labels(chapterDir.c_str(), "WAV", 48000, nullptr));
+    CHECK(fs::exists(chapterDir / "Intro.wav"));
+    CHECK(fs::exists(chapterDir / (std::string(244, 'x') + "🎛️.wav")));
+    CHECK(fs::exists(chapterDir / (std::string(244, 'x') + "_2.wav")));
     for (const auto* name : {"A.wav", "B.wav", "C.wav", "D.wav"}) {
+        CHECK(pcmDepth(dir / name) == 32);
         CHECK(au_project_new(48000));
         CHECK(au_import_file((dir / name).c_str(), -1, 0));
         auto mix = snapshot();
@@ -225,6 +261,31 @@ static int captureSession(const fs::path& original, const fs::path& interrupted)
     CHECK(sqlite3_backup_finish(backup) == SQLITE_OK);
     CHECK(sqlite3_close(src) == SQLITE_OK);
     CHECK(sqlite3_close(dst) == SQLITE_OK);
+    return 0;
+}
+
+static int checkExternalReplacement(const fs::path& dir) {
+    const auto active = dir / "Interview.aup3";
+    const auto saved = dir / "Recovered edits.aup3";
+    const auto incoming = dir / "Sync.aup3";
+    CHECK(au_project_new(44100));
+    const auto id = au_track_add_wave("Mic", 1, 44100);
+    CHECK(au_effect_apply_targeted("builtin:Tone", id, 0, 1, -1, -1, R"({"Frequency":440,"Amplitude":0.5})"));
+    CHECK(au_project_save_as(active.c_str()));
+    CHECK(captureSession(active, incoming) == 0);
+    CHECK(au_effect_apply_targeted("builtin:Amplify", id, 0, 1, -1, -1, R"({"Ratio":0.4,"AllowClipping":true})"));
+    fs::rename(active, dir / "Moved.aup3");
+    fs::copy_file(incoming, active);
+    CHECK(!au_project_save() && snapshot()["dirty"].GetBool() && checkAudio(0.2));
+    CHECK(au_project_save_as(saved.c_str()));
+    CHECK(au_project_new(48000));
+    const auto contents = [](const fs::path& path) {
+        std::ifstream stream(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    CHECK(contents(incoming) == contents(active));
+    CHECK(au_project_open(active.c_str()) && checkAudio(0.5));
+    CHECK(au_project_open(saved.c_str()) && checkAudio(0.2));
     return 0;
 }
 
@@ -323,12 +384,21 @@ static int checkBatchSettings(const fs::path& dir) {
     CHECK(au_effect_apply_targeted("builtin:Tone", id, 0, 0.1, -1, -1, R"({"Frequency":1000,"Amplitude":0.5})"));
     const auto input = dir / "Batch.wav";
     CHECK(au_export_audio(input.c_str(), "WAV", 48000, 1, false, 0, 0, nullptr));
+    CHECK(au_project_save_as((dir / "Session.aup3").c_str()));
+    const auto reservation = dir / ".Session.aup3.studio-lock";
+    CHECK(fs::exists(reservation));
+    CHECK(au_track_rename(id, "Unsaved changes"));
     CHECK(au_effect_set_params_json("builtin:Amplify", R"({"Ratio":0.8,"AllowClipping":true})"));
     const auto files = "[\"" + input.string() + "\",\"" + input.string() + "\"]";
     const auto steps = R"([{"command":"builtin:Amplify"},
                            {"command":"builtin:Amplify","params":{"Ratio":0.2}},
                            {"command":"ExportWAV"}])";
     CHECK(parse(au_macro_run_json(steps, files.c_str()))["ok"].GetBool());
+    CHECK(fs::exists(reservation) && snapshot()["dirty"].GetBool());
+    CHECK(!parse(au_macro_run_json(steps, R"(["missing-source.wav"])"))["ok"].GetBool());
+    CHECK(fs::exists(reservation) && snapshot()["dirty"].GetBool());
+    CHECK(au_history_undo() && !snapshot()["dirty"].GetBool());
+    CHECK(au_project_new(48000) && !fs::exists(reservation));
     CHECK(std::abs(parse(au_effect_get_params_json("builtin:Amplify"))["params"][0]["value"].GetDouble() - 0.8) < 1e-6);
     for (const auto* name : {"Batch_processed.wav", "Batch_processed_2.wav"}) {
         CHECK(au_project_new(48000) && au_import_file((dir / name).c_str(), -1, 0));
@@ -481,6 +551,172 @@ static int checkEffectSplits() {
         CHECK(std::any_of(clips.Begin(), clips.End(), [i](const auto& clip) {
             return clip["start"].GetDouble() == i && clip["end"].GetDouble() == i + 1;
         }));
+    return 0;
+}
+
+static bool continuousFrames(int expected) {
+    auto state = snapshot();
+    if (state["tracks"].Size() != 1) return false;
+    const auto& track = state["tracks"][0];
+    const auto rate = track["sampleRate"].GetDouble();
+    std::vector<std::pair<int, int>> spans;
+    for (const auto& clip : track["clips"].GetArray()) {
+        spans.emplace_back(std::lround(clip["start"].GetDouble() * rate),
+                           std::lround(clip["end"].GetDouble() * rate));
+    }
+    std::sort(spans.begin(), spans.end());
+    int cursor = 0;
+    for (auto [start, end] : spans) {
+        if (cursor != start || end <= start) return false;
+        cursor = end;
+    }
+    return cursor == expected;
+}
+
+static int checkMixedRatePaste(const fs::path& dir) {
+    CHECK(au_project_new(44100));
+    const auto src = au_track_add_wave("Interview", 1, 44100);
+    CHECK(au_effect_apply_targeted("builtin:Tone", src, 0, 2, -1, -1, "{}"));
+    CHECK(au_clip_split_at(src, .55) && au_track_set_selected(src, true));
+    CHECK(au_edit_copy(5405. / 44100, 52971. / 44100));
+    // Copy across projects, including a cursor off the source sample grid.
+    CHECK(au_project_new(48000));
+    const auto dst = au_track_add_wave("Program", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", dst, 0, 4, -1, -1, "{}"));
+    CHECK(au_clip_split_at(dst, 2) && au_track_set_selected(dst, true));
+    CHECK(au_edit_paste(45204. / 48000) && continuousFrames(243773));
+    CHECK(au_history_undo() && continuousFrames(192000));
+    CHECK(au_history_redo() && continuousFrames(243773));
+    const auto path = dir / "Mixed rate paste.aup3";
+    CHECK(au_project_save_as(path.c_str()) && au_project_new(48000));
+    CHECK(au_project_open(path.c_str()) && continuousFrames(243773));
+    // Paste in a loop without moving the playhead. A fractional cursor
+    // would put a later paste inside the preceding clip and split its tail.
+    CHECK(au_project_new(48000));
+    AUTransportSnapshot transport{};
+    for (int i = 1; i <= 4; ++i) {
+        CHECK(au_edit_paste(transport.playhead));
+        CHECK(au_transport_poll_fast(&transport));
+        CHECK(std::abs(transport.playhead * 48000 - i * 51773) < 1e-6);
+        CHECK(continuousFrames(i * 51773));
+        CHECK(snapshot()["tracks"][0]["clips"].Size() == 2u * i);
+    }
+
+    CHECK(au_project_new(44100));
+    const auto shortClip = au_track_add_wave("Short", 1, 44100);
+    CHECK(au_effect_apply_targeted("builtin:Tone", shortClip, 0, 4411. / 44100, -1, -1, "{}"));
+    const auto id = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_set_stretch_ratio(shortClip, id, 1.15));
+    CHECK(au_track_set_selected(shortClip, true) && au_edit_copy(0, 5073. / 44100));
+    CHECK(au_project_new(48000) && au_edit_paste(0) && continuousFrames(5522));
+
+    // One 48 kHz frame cannot be pasted into a 16 kHz track. Replacing
+    // a selection must not delete it or leave an empty undo step.
+    const auto pasted = snapshot()["tracks"][0]["id"].GetInt64();
+    CHECK(au_track_set_selected(pasted, true) && au_edit_copy(0, 1. / 48000));
+    CHECK(au_project_new(16000));
+    const auto voice = au_track_add_wave("Voice", 1, 16000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", voice, 0, 1, -1, -1, "{}"));
+    CHECK(au_track_set_selected(voice, true));
+    const auto index = snapshot()["historyIndex"].GetInt();
+    CHECK(!au_edit_paste_replacing(.25, .75));
+    CHECK(snapshot()["historyIndex"] == index && continuousFrames(16000));
+    return 0;
+}
+
+static int checkStretchedRipple(const fs::path& dir) {
+    constexpr double rate = 48000;
+    CHECK(au_project_new(rate));
+    const auto track = au_track_add_wave("Timing", 1, rate);
+    CHECK(au_effect_apply_targeted("builtin:Tone", track, 0, 2, -1, -1, "{}"));
+    const auto id = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_set_stretch_ratio(track, id, 1.5));
+    CHECK(au_clip_split_at(track, 1));
+    // Ten output frames at 1.5x cannot be expressed as a whole number of
+    // source frames. Neither the cut nor the clipboard may round it again.
+    for (int length : {10, 1}) {
+        CHECK(au_track_set_selected(track, true));
+        CHECK(au_edit_cut(100 / rate, (100 + length) / rate, false));
+        CHECK(continuousFrames(144000 - length));
+        CHECK(au_edit_paste(100 / rate) && continuousFrames(144000));
+        CHECK(au_history_undo() && continuousFrames(144000 - length));
+        CHECK(au_history_undo() && continuousFrames(144000));
+    }
+    CHECK(au_track_set_selected(track, true));
+    CHECK(au_edit_copy(100 / rate, 110 / rate) && au_edit_paste(0.5) && continuousFrames(144010));
+    CHECK(au_history_undo() && continuousFrames(144000));
+    CHECK(au_track_set_selected(track, true));
+    CHECK(au_edit_delete(100 / rate, 110 / rate, true) && continuousFrames(143990));
+    const auto path = dir / "Stretched cut.aup3";
+    CHECK(au_project_save_as(path.c_str()) && au_project_new(rate));
+    CHECK(au_project_open(path.c_str()) && continuousFrames(143990));
+    return 0;
+}
+
+static int checkStretchedPause(const fs::path& dir) {
+    constexpr double rate = 48000;
+    constexpr int start = 21315, frames = 11999;
+    for (const bool insert : {false, true}) {
+        CHECK(au_project_new(rate));
+        const auto track = au_track_add_wave("Voice", 1, rate);
+        CHECK(au_effect_apply_targeted("builtin:Tone", track, 0, 2, -1, -1, "{}"));
+        const auto id = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+        CHECK(au_clip_set_stretch_ratio(track, id, 2.01) && au_track_set_selected(track, true));
+        CHECK(insert ? au_edit_insert_silence(start / rate, frames / rate)
+                     : au_edit_silence(start / rate, (start + frames) / rate));
+        const auto count = 192960 + (insert ? frames : 0);
+        CHECK(continuousFrames(count));
+
+        // A perfectly silent clip can still play one sample early or late
+        // if the preceding stretched clip renders to the wrong length.
+        const auto file = dir / (insert ? "Pause.wav" : "Silence.wav");
+        CHECK(au_export_audio(file.c_str(), "WAV", rate, 1, false, 0, 0, R"({"bitDepth":32})"));
+        CHECK(au_history_undo() && continuousFrames(192960));
+        CHECK(au_project_new(rate) && au_import_file(file.c_str(), -1, 0));
+        CHECK(continuousFrames(count));
+        const auto state = snapshot();
+        const auto& rendered = state["tracks"][0];
+        std::vector<float> left(frames), right(frames);
+        CHECK(au_clip_stem_range(rendered["id"].GetInt64(), rendered["clips"][0]["id"].GetInt64(),
+                                 start, left.data(), right.data(), frames) == frames);
+        CHECK(std::all_of(left.begin(), left.end(), [](float s) { return s == 0; }));
+    }
+    return 0;
+}
+
+static int checkStretchedReads() {
+    CHECK(au_project_new(48000));
+    const auto track = au_track_add_wave("Voice", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", track, 0, 4, -1, -1, R"({"Frequency":397,"Amplitude":0.45})"));
+    const auto id = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_trim_left(track, id, .1375));
+    CHECK(au_clip_move(track, id, 0, track));
+    CHECK(au_clip_set_stretch_ratio(track, id, 1.25));
+    CHECK(au_clip_set_pitch_cents(track, id, 300));
+    CHECK(au_clip_apply_fade_in(track, id, 1.4, 0));
+    const auto version = snapshot()["tracks"][0]["clips"][0]["version"].GetInt64();
+    const int count = au_clip_stem_audio(track, id, nullptr, nullptr, 0);
+    constexpr int boundary = 131072; // one staging block in the Mac editor
+    CHECK(count > boundary);
+    std::vector<float> full(count), left(count), right(count);
+    CHECK(au_clip_stem_audio(track, id, full.data(), right.data(), count) == count);
+    CHECK(au_clip_stem_range(track, id, 0, left.data(), right.data(), boundary) == boundary);
+    CHECK(au_clip_stem_range(track, id, boundary, left.data()+boundary, right.data()+boundary,
+                             count-boundary) == count-boundary);
+    CHECK(left == full && right == full);
+    // A range preview can start in the middle. Its pitch shifter needs the
+    // same history as playback from the start, even on the first request.
+    constexpr int first = 49615;
+    CHECK(au_clip_stem_range(track, id, first, left.data(), right.data(), 333) == 333);
+    CHECK(std::equal(left.begin(), left.begin()+333, full.begin()+first));
+    const float zero = 0;
+    const AUClipEdit edit{track, id, version, first, 1, &zero, nullptr};
+    CHECK(au_apply_clip_edits(&edit, 1, "Repair"));
+    const auto next = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_stem_audio(track, next, left.data(), right.data(), count) == count);
+    full[first] = 0;
+    for (int i = 0; i < count; ++i) CHECK(std::abs(left[i] - full[i]) < 1e-6f);
+    CHECK(au_history_undo());
     return 0;
 }
 
@@ -828,6 +1064,22 @@ static int checkClipEdges(const fs::path& dir) {
     CHECK(snapshot()["historyIndex"] == index && snapshot()["tracks"][0]["sampleRate"] == rate);
     CHECK(snapshot()["tracks"][0]["clips"].Size() == 2);
 
+    // Loading should keep both automation points within the last half
+    // sample. The last one sets the peak for later clip gain changes.
+    CHECK(au_history_undo());
+    CHECK(au_envelope_set_point(t, id, 50 / rate, 0.24));
+    CHECK(au_envelope_set_point(t, id, 99.75 / rate, 0.36));
+    CHECK(au_envelope_set_point(t, id, 100 / rate, 0.78));
+    CHECK(au_project_save() && au_project_new(rate));
+    CHECK(au_project_open((dir / "Edges.aup3").c_str()));
+    const auto loaded = snapshot();
+    const auto& take = loaded["tracks"][0];
+    CHECK(take["clips"][0]["envelope"].Size() == 3);
+    CHECK(au_clip_set_gain_db(take["id"].GetInt64(), take["clips"][0]["id"].GetInt64(), 0));
+    const auto scaled = snapshot();
+    CHECK(std::abs(scaled["tracks"][0]["clips"][0]["envelope"][0]["val"].GetDouble()
+                   - 0.24 / 0.78) < 1e-6);
+
     // A split can produce a one-frame gap or overlap if each side is
     // resampled and rounded independently.
     struct Case { double source, dest, begin, cut, end, boundary; };
@@ -901,6 +1153,36 @@ static int checkRenderedClip(const fs::path& dir) {
     CHECK(after["tracks"][0]["clips"].Size() == 1);
     CHECK(after["tracks"][0]["clips"][0]["start"] == clip["start"]);
     CHECK(after["tracks"][0]["clips"][0]["end"] == clip["end"]);
+
+    // Trimming and moving to zero puts the hidden source before the
+    // timeline. A partial render must keep its automation inside the clip.
+    CHECK(au_project_new(rate));
+    const auto lead = au_track_add_wave("Trimmed", 1, rate);
+    CHECK(au_effect_apply_targeted("builtin:Tone", lead, 0, 2, -1, -1, "{}"));
+    const auto take = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_set_stretch_ratio(lead, take, 1.25));
+    CHECK(au_clip_trim_left(lead, take, 0.9) && au_clip_move(lead, take, 0, -1));
+    CHECK(au_clip_set_gain_db(lead, take, -5));
+    CHECK(au_envelope_set_point(lead, take, 0.45, 0.3));
+    CHECK(au_envelope_set_point(lead, take, 0.50, 0.7));
+    CHECK(au_effect_apply_targeted("builtin:Invert", lead, 0.4, 0.55, -1, -1, nullptr));
+    const auto aligned = [] {
+        auto state = snapshot();
+        for (const auto& c : state["tracks"][0]["clips"].GetArray()) {
+            if (std::abs(c["start"].GetDouble() - 0.4) > 1e-7) continue;
+            int matches = 0;
+            for (const auto& point : c["envelope"].GetArray()) {
+                const auto time = point["t"].GetDouble(), value = point["val"].GetDouble();
+                if (std::abs(time - 0.45) < 1e-7 && std::abs(value - 0.3) < 1e-6) ++matches;
+                if (std::abs(time - 0.5) < 1e-7 && std::abs(value - 0.7) < 1e-6) ++matches;
+            }
+            return matches == 2;
+        }
+        return false;
+    };
+    const auto processed = dir / "Trimmed automation.aup3";
+    CHECK(aligned() && au_project_save_as(processed.c_str()));
+    CHECK(au_project_new(rate) && au_project_open(processed.c_str()) && aligned());
     return 0;
 }
 
@@ -980,9 +1262,15 @@ static int checkRangeTargets(const fs::path& dir) {
     CHECK(after["tracks"] == before["tracks"] && after["selection"] == before["selection"]);
     CHECK(after["historyIndex"] == before["historyIndex"]);
     CHECK(au_track_set_selected(a, true) && au_edit_copy(0.25, 0.75));
+    // Both ends snap to the same frame. Keep the take, history and clipboard.
+    CHECK(!au_edit_trim_to_selection(.5, .500001));
+    CHECK(!au_edit_cut(.5, .500001, true));
+    CHECK(!au_edit_copy(.5, .500001));
+    CHECK(snapshot()["historyIndex"] == before["historyIndex"]);
     CHECK(au_track_set_selected(a, false) && au_edit_paste_replacing(0.25, 0.75));
     auto pasted = snapshot();
     CHECK(pasted["tracks"].Size() == 3 && pasted["tracks"][2]["clips"][0]["start"] == 0.25);
+    CHECK(pasted["tracks"][2]["clips"][0]["end"] == 0.75);
     CHECK(au_history_undo());
     for (auto id : {a, b}) {
         float peaks[3]{};
@@ -1143,6 +1431,33 @@ static int checkMacImports(const fs::path& wav) {
         CHECK(snapshot()["tracks"].Size() == 2 && snapshot()["historyIndex"].GetInt() == history);
     }
     CHECK(au_history_undo() && snapshot()["tracks"].Empty());
+    // Where an encoder is installed, make two camera audio streams. The
+    // second starts 250 ms late. Preserve both streams and the empty edit.
+    const auto ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+    if (!ffmpeg.isEmpty()) {
+        const auto movie = dir / "Dialog.mp4";
+        const auto source = QString::fromStdString(wav.string());
+        CHECK(QProcess::execute(ffmpeg, {"-nostdin", "-v", "error", "-i", source, "-itsoffset", "0.25",
+            "-i", source, "-map", "0:a", "-map", "1:a", "-c:a", "aac", QString::fromStdString(movie.string())}) == 0);
+        CHECK(au_import_file(movie.c_str(), -1, 0));
+        auto state = snapshot();
+        const auto& streams = state["tracks"];
+        CHECK(streams.Size() == 2);
+        CHECK(streams[0]["name"] != streams[1]["name"]);
+        const auto id = streams[1]["id"].GetInt64();
+        float peak[3]{};
+        CHECK(au_waveform_get_track_peaks(id, 0, 0.03, 0.16, 1, peak) && peak[1] < 0.001);
+        CHECK(au_waveform_get_track_peaks(id, 0, 0.3, 0.44, 1, peak) && peak[1] > 0.2);
+        CHECK(au_history_undo() && snapshot()["tracks"].Empty());
+        // A fragmented AAC stream lacking a gapless edit list can include
+        // padding, but must retain the full quarter-second source.
+        const auto fragmented = dir / "Fragmented.m4a";
+        CHECK(QProcess::execute(ffmpeg, {"-nostdin", "-v", "error", "-i", source, "-c:a", "aac",
+            "-movflags", "+frag_keyframe+empty_moov", QString::fromStdString(fragmented.string())}) == 0);
+        CHECK(au_import_file(fragmented.c_str(), -1, 0));
+        CHECK(snapshot()["tracks"][0]["clips"][0]["duration"].GetDouble() >= 0.25);
+        CHECK(au_history_undo() && snapshot()["tracks"].Empty());
+    }
     return 0;
 }
 
@@ -1159,6 +1474,14 @@ static int checkStemsImport(const fs::path& dir) {
     CHECK(au_effect_apply_targeted("builtin:Tone", src2, 0, 0.25, -1, -1, R"({"Frequency":660,"Amplitude":0.5})"));
     const auto second = dir / "StemTwo.wav";
     CHECK(au_export_audio(second.c_str(), "WAV", 48000, 1, false, 0, 0, nullptr));
+    // Decoders can return success after reading just the prefix of a file.
+    // A bad second stem must not add either track or replace the redo branch.
+    std::vector<fs::path> partials;
+    for (const auto& format : {"WAV", "AIFF", "FLAC", "OGG"}) {
+        auto part = dir / (std::string("Partial.") + format);
+        CHECK(au_export_audio(part.c_str(), format, 48000, 1, false, 0, 0, nullptr));
+        partials.push_back(part);
+    }
 
     CHECK(au_project_new(48000));
     const auto history = snapshot()["historyIndex"].GetInt();
@@ -1198,6 +1521,17 @@ static int checkStemsImport(const fs::path& dir) {
     CHECK(!au_import_stems(corruptPaths, stemNames, 2, 0.0));
     CHECK(snapshot()["tracks"].Empty());
     CHECK(snapshot()["historyIndex"].GetInt() == history);
+    for (const auto& part : partials) {
+        const auto path = part.string();
+        CHECK(au_import_file(path.c_str(), -1, 0) && au_history_undo());
+        fs::resize_file(part, fs::file_size(part) * 2 / 3);
+        const char* incomplete[] = {a.c_str(), path.c_str()};
+        CHECK(!au_import_file(path.c_str(), -1, 0));
+        CHECK(!au_import_stems(incomplete, stemNames, 2, 0));
+        CHECK(snapshot()["tracks"].Empty());
+        CHECK(snapshot()["historyIndex"].GetInt() == history);
+        CHECK(snapshot()["canRedo"].GetBool());
+    }
     CHECK(checkMacImports(first) == 0);
     return 0;
 }
@@ -1228,14 +1562,41 @@ int main(int argc, char** argv) {
         for (const auto& format : formats.GetArray()) CHECK(format["formatId"] != "FFMPEG");
         return checkStemsImport(dir);
     }
+    if (argc == 4 && std::string(argv[2]) == "--second-editor") {
+        CHECK(au_project_new(44100));
+        CHECK(au_track_add_wave("Unrelated unsaved take", 2, 44100) >= 0);
+        CHECK(!au_project_open(argv[3]));
+        CHECK(!au_project_save_as(argv[3]));
+        CHECK(snapshot()["dirty"].GetBool() && snapshot()["tracks"][0]["name"] == "Unrelated unsaved take");
+        return 0;
+    }
 
     CHECK(au_project_new(44100));
     const auto track = au_track_add_wave("Voice", 1, 44100);
     CHECK(track >= 0);
     CHECK(au_effect_apply_targeted("builtin:Tone", track, 0, 1, -1, -1, R"({"Frequency":440,"Amplitude":0.5})"));
     CHECK(checkAudio(0.5));
+    // Reusing a name after a partial sync must not attach another project's
+    // recovery data to a new take or delete the remaining recovery files.
+    const auto orphan = dir / "Partial sync.aup3";
+    for (const auto* suffix : {"-wal", "-shm", "-journal"}) {
+        const auto sidecar = orphan.string() + suffix;
+        std::ofstream(sidecar, std::ios::binary) << "preserve";
+        CHECK(!au_project_save_as(orphan.c_str()));
+        CHECK(std::string(au_engine_last_error()).find("recovery files") != std::string::npos);
+        CHECK(!fs::exists(orphan) && !fs::exists(dir / ".Partial sync.aup3.studio-lock"));
+        CHECK(snapshot()["dirty"].GetBool() && checkAudio(0.5));
+        std::string content;
+        std::ifstream(sidecar, std::ios::binary) >> content;
+        CHECK(content == "preserve" && fs::remove(sidecar));
+    }
     CHECK(au_project_save_as(original.c_str()));
     CHECK(!snapshot()["dirty"].GetBool());
+    // The first editor may be idle between SQLite writes. Another editor
+    // must still refuse to adopt or replace its live project.
+    CHECK(QProcess::execute(QString::fromUtf8(argv[0]), {AU4_DEFAULT_SHARE_DIR, "--second-editor",
+                            QString::fromUtf8(original.c_str())}) == 0);
+    CHECK(checkAudio(0.5));
     CHECK(au_history_undo());
     CHECK(snapshot()["dirty"].GetBool());
     CHECK(au_history_redo());
@@ -1257,13 +1618,38 @@ int main(int argc, char** argv) {
     CHECK(au_track_set_mute(loaded, true) && snapshot()["dirty"].GetBool());
     CHECK(au_history_undo() && !snapshot()["dirty"].GetBool());
     CHECK(au_track_delete(loaded));
+    // Force compaction by discarding more audio than is in the saved
+    // project. The files from an earlier, interrupted compaction must
+    // survive even if only a journal remains at the next available name.
+    const auto unused = au_track_add_wave("Discarded take", 1, 44100);
+    CHECK(unused >= 0 && au_effect_apply_targeted("builtin:Tone", unused, 0, 4, -1, -1, "{}"));
+    const std::vector<fs::path> leftovers{
+        original.string() + "_compact_temp", original.string() + "_compact_back",
+        original.string() + "_compact_temp.2-wal", original.string() + "_compact_back.3-journal"
+    };
+    for (const auto& path : leftovers) {
+        std::ofstream(path, std::ios::binary) << "preserve";
+    }
     CHECK(au_project_new(48000));
+    for (const auto& path : leftovers) {
+        std::string content;
+        std::ifstream(path, std::ios::binary) >> content;
+        CHECK(content == "preserve" && fs::file_size(path) == 8);
+    }
     CHECK(au_project_open(original.c_str()));
     CHECK(checkAudio(0.5));
     const auto reopened = snapshot()["tracks"][0]["id"].GetInt64();
     CHECK(au_effect_apply_targeted("builtin:Amplify", reopened, 0, 1, -1, -1, R"({"Ratio":0.4,"AllowClipping":true})"));
     CHECK(checkAudio(0.2));
     CHECK(au_project_save_as(copy.c_str()));
+    // A recording with a long descriptive name still fits the file system
+    // along with its SQLite journal. The editor lock must fit as well.
+    const auto longName = dir / (std::string(241, 'x') + ".aup3");
+    CHECK(au_project_save_as(longName.c_str()));
+    CHECK(au_project_new(44100));
+    CHECK(au_project_open(longName.c_str()));
+    CHECK(checkAudio(0.2));
+    CHECK(au_project_save());
     CHECK(au_project_open(original.c_str()));
     // The new attached database must use Audacity's 64 KiB project pages.
     sqlite3* saved = nullptr;
@@ -1277,6 +1663,35 @@ int main(int argc, char** argv) {
     CHECK(au_project_open(copy.c_str()));
     CHECK(checkAudio(0.2));
     CHECK(!au_project_open((dir / "." / "Copy.aup3").c_str()));
+    CHECK(checkAudio(0.2));
+    // Incomplete transfers must not replace the live session, turn a short
+    // channel into a separate track or prune blocks from the damaged copy.
+    int partialIndex = 0;
+    for (const auto* damage : {
+        "UPDATE sampleblocks SET samples=substr(samples,1,length(samples)-8)",
+        "UPDATE sampleblocks SET samples=NULL WHERE blockid=(SELECT min(blockid) FROM sampleblocks)",
+        "UPDATE project SET doc=substr(doc,1,length(doc)-3)",
+        "UPDATE project SET doc=substr(doc,1,length(doc)-1)"}) {
+        const auto partial = dir / ("Interrupted transfer " + std::to_string(++partialIndex) + ".aup3");
+        CHECK(captureSession(copy, partial) == 0);
+        sqlite3* db = nullptr;
+        CHECK(sqlite3_open(partial.c_str(), &db) == SQLITE_OK);
+        CHECK(sqlite3_exec(db, damage, nullptr, nullptr, nullptr) == SQLITE_OK && sqlite3_changes(db) > 0);
+        CHECK(sqlite3_close(db) == SQLITE_OK);
+        const auto contents = [&] {
+            std::ifstream stream(partial, std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(stream), {});
+        };
+        const auto before = contents();
+        CHECK(!au_project_open(partial.c_str()));
+        CHECK(checkAudio(0.2) && !before.empty() && contents() == before);
+    }
+    // This upstream layout fixture has valid clip lengths but missing SQLite
+    // overflow pages in sampleblocks. Opening used to fail only at playback.
+    const auto brokenAudio = dir / "Incomplete audio pages.aup4";
+    fs::copy_file(fs::path(AU4_DEFAULT_SHARE_DIR).parent_path() / "src/project/tests/data/test.aup4", brokenAudio);
+    CHECK(!au_project_open(brokenAudio.c_str()));
+    CHECK(std::string(au_engine_last_error()).find("audio data") != std::string::npos);
     CHECK(checkAudio(0.2));
     const auto invalid = dir / "Empty.aup3";
     std::ofstream(invalid).close();
@@ -1384,6 +1799,28 @@ int main(int argc, char** argv) {
     CHECK(au_project_new(48000));
     CHECK(au_import_file(shortWav.c_str(), -1, 0));
     CHECK(std::abs(snapshot()["duration"].GetDouble() * 48000 - 31) < 0.01);
+    // Use the desktop recorder's RF64 layout with a small PCM payload.
+    // A decoder can succeed at EOF even though the last frames are missing.
+    QByteArray rf;
+    QDataStream out(&rf, QIODevice::WriteOnly);
+    out.setByteOrder(QDataStream::LittleEndian);
+    out.writeRawData("RF64", 4);
+    out << quint32(0xffffffff);
+    out.writeRawData("WAVEds64", 8);
+    out << quint32(28) << quint64(72 + 9600) << quint64(9600) << quint64(4800) << quint32(0);
+    out.writeRawData("fmt ", 4);
+    out << quint32(16) << quint16(1) << quint16(1) << quint32(48000) << quint32(96000)
+        << quint16(2) << quint16(16);
+    out.writeRawData("data", 4);
+    out << quint32(0xffffffff);
+    for (int i = 0; i < 4800; ++i) out << qint16(i);
+    const auto rfPath = dir / "Recovered take.wav";
+    std::ofstream(rfPath, std::ios::binary).write(rf.constData(), rf.size());
+    CHECK(au_project_new(48000) && au_import_file(rfPath.c_str(), -1, 0));
+    CHECK(std::abs(snapshot()["duration"].GetDouble() - .1) < 1e-6);
+    fs::resize_file(rfPath, rf.size() - 2048);
+    CHECK(!au_import_file(rfPath.c_str(), -1, 0));
+    CHECK(snapshot()["tracks"].Size() == 1);
     CHECK(au_project_new(48000));
     const auto opusSource = au_track_add_wave("Opus source", 1, 48000);
     CHECK(au_effect_apply_targeted("builtin:Tone", opusSource, 0, 0.4, -1, -1, "{}"));
@@ -1400,6 +1837,10 @@ int main(int argc, char** argv) {
     CHECK(checkMixdown(dir) == 0);
     CHECK(checkClipEdges(dir) == 0);
     CHECK(checkEffectSplits() == 0);
+    CHECK(checkStretchedRipple(dir) == 0);
+    CHECK(checkMixedRatePaste(dir) == 0);
+    CHECK(checkStretchedPause(dir) == 0);
+    CHECK(checkStretchedReads() == 0);
     CHECK(checkLinkedEdits(dir) == 0);
     CHECK(checkSamples(dir) == 0);
     CHECK(checkClipping(dir) == 0);
@@ -1412,6 +1853,7 @@ int main(int argc, char** argv) {
     CHECK(checkFlacPolarity(dir) == 0);
     CHECK(checkMarkers(dir) == 0);
     CHECK(checkStemsImport(dir) == 0);
+    CHECK(checkExternalReplacement(dir) == 0);
     CHECK(checkRecovery(dir) == 0);
     CHECK(checkPreferences(dir) == 0);
     std::cout << "[PASS] Project persistence, export, edits, history and loudness" << std::endl;

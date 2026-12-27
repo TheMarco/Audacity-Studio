@@ -47,6 +47,13 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
     flac, _ = job("convert", src, format="FLAC")
     decoded, _ = job("convert", flac / "output.flac")
     assert all(abs(x-6000) < 5 for x in tones(decoded))
+    high, _ = job("convert", src, format="FLAC", bitDepth=24)
+    for folder, depth in [(flac, 16), (high, 24)]:
+        # FLAC STREAMINFO stores (bits per sample - 1) immediately before
+        # the 36-bit sample count. Verify the actual file sent to Save.
+        head = (folder / "output.flac").read_bytes()[:26]
+        assert head[:4] == b"fLaC" and head[4] & 0x7f == 0
+        assert ((int.from_bytes(head[18:26], "big") >> 36) & 31) + 1 == depth
     # A point marker after the last sample belongs to the timeline only.
     project, _ = job("save", src, markers=[dict(t0=10, t1=10, title="Post-roll")])
     reopened, state = job("project", project / "output.aup3")
@@ -65,12 +72,13 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
     print("Spectral repair 440/2200 Hz:", keep, remove)
     assert abs(keep-6000)<100 and abs(remove)<600
     multi, _ = job("save", [src, inv / "output.wav"], tracks=[
-        dict(name="Original", gain=-6, pan=-.2, mute=True),
-        dict(name="Inverted", gain=3, pan=.4, solo=True)])
+        dict(name="Original", gain=-120, pan=-.2, mute=True),
+        dict(name="Inverted", gain=24, pan=.4, solo=True)])
     folder, reopened = job("project", multi / "output.aup3", separate=True, float32=True)
     left, right = reopened["tracks"]
-    assert left["name"] == "Original" and left["mute"] and abs(left["gainDb"]+6)<.001
+    assert left["name"] == "Original" and left["mute"] and left["gainDb"] == -120
     assert right["name"] == "Inverted" and right["solo"] and abs(right["pan"]-.4)<.001
+    assert abs(right["gainDb"]-24)<.001
     for i, sign in enumerate((1,-1)):
         wav = (folder / f'track-{i}.wav').read_bytes()
         assert struct.unpack_from("<H",wav,20)[0] == 3, "Intermediate render must be float"

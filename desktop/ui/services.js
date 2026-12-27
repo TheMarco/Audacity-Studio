@@ -2,7 +2,7 @@ import {catalog as toolCatalog,groupFor,readItem} from './library.js';
 import {openProviders} from './providers.js';
 import {clearSplits} from './suno.js';
 import {audio} from './audio.js';
-import {makeTrack,RATE} from './session.js';
+import {importedTracks,RATE} from './session.js';
 
 const catalog=[
   ['suno','Suno','Create a song, audition takes and import stems'],
@@ -76,11 +76,20 @@ export async function services({openAudio,append,approve}){
   const id=await chooser();
   if(!id)return;
   let source,epoch=0,closed=false;
-  const get=async url=>{
-    const bytes=url.startsWith('data:audio/')?Uint8Array.from(atob(url.split(',')[1]),c=>c.charCodeAt(0)).buffer:await invoke('provider_audio',{url});
+  const get=async (url,preview=false)=>{
+    if(url.startsWith('data:audio/')){
+      const mime=url.slice(11,url.indexOf(';')),data=url.slice(url.indexOf(',')+1);
+      const ext=({mpeg:'mp3','x-aiff':'aiff','x-flac':'flac',mp4:'m4a'})[mime]||mime;
+      // Avoid materializing a temporary JS array of numbers for long takes.
+      if(Uint8Array.fromBase64)return openAudio(Uint8Array.fromBase64(data).buffer,'take.'+ext,preview);
+      const raw=atob(data),bytes=new Uint8Array(raw.length);
+      for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+      return openAudio(bytes.buffer,'take.'+ext,preview);
+    }
+    const bytes=await invoke('provider_audio',{url});
     const path=new URL(url).pathname;
     const name=path.endsWith('/stream')?'stream.mp3':path.slice(-80);
-    return openAudio(bytes,name);
+    return openAudio(bytes,name,preview);
   };
   const stop=()=>{epoch++;source?.stop();source?.disconnect();source=null};
   try{
@@ -94,20 +103,28 @@ export async function services({openAudio,append,approve}){
         return entry&&groupFor(entry)?readItem(entry,args,(method,params)=>request(id,method,params)):
           request(id,'tools/call',{name,arguments:args});
       },
-      async preview(url){
+      async preview(url,ended){
         stop();if(!url)return;
-        const token=epoch,ctx=await audio(),channels=await get(url);
+        const token=epoch,ctx=await audio();
+        if(token!==epoch||closed)return;
+        const [channels]=await get(url,true);
         if(token!==epoch||closed)return;
         const buffer=ctx.createBuffer(channels.length,channels[0].length,RATE);
         channels.forEach((c,i)=>buffer.copyToChannel(c,i));
-        source=ctx.createBufferSource();source.buffer=buffer;source.connect(ctx.destination);source.start();
+        source=ctx.createBufferSource();source.buffer=buffer;source.connect(ctx.destination);
+        source.onended=()=>{
+          if(token!==epoch)return;
+          source.disconnect();source=null;
+          ended?.();
+        };
+        source.start();
       },
       async importAudio(files){
         stop();
         const tracks=[];
         for(const file of files){
           if(closed)return;
-          tracks.push(makeTrack(file.name.slice(0,512),await get(file.url)));
+          tracks.push(...importedTracks(file.name,await get(file.url)));
         }
         if(!closed&&tracks.length)append(tracks);
       }

@@ -26,8 +26,10 @@ struct StudioStemWorker {
             if job.engine != .original, let weights = DemucsEngine.downloadedFileURL(for: model),
                let fast = try? DemucsSeparator(weights: weights, rate: job.rate, mode: job.mode) {
                 FileHandle.standardError.write(Data("Demucs \(job.mode.rawValue) · MPSGraph\n".utf8))
-                try await run(job) { audio, progress in
-                    try fast.separate(audio, progress: progress)
+                try await run(job) { audio, start, count, progress in
+                    try autoreleasepool {
+                        try fast.predict(audio, start: start, count: count, progress: progress)
+                    }
                 }
                 return
             }
@@ -35,21 +37,15 @@ struct StudioStemWorker {
             FileHandle.standardError.write(Data("Demucs · original\n".utf8))
             let engine = DemucsEngine()
             _ = try await engine.load(model)
-            try await run(job) { audio, progress in
-                let result = try await engine.separate(left: audio[0], right: audio[1], sampleRate: job.rate) {
+            try await run(job) { audio, start, count, progress in
+                let range = start..<(start + count)
+                let result = try await engine.separate(left: Array(audio[0][range]), right: Array(audio[1][range]),
+                                                       sampleRate: 44100) {
                     progress($0.fraction)
                 }
                 return try job.mode.nativeOrder.flatMap { kind -> [[Float]] in
                     guard let stem = result.first(where: { $0.kind == kind }) else {
                         throw StemFailure("The model returned incomplete audio.")
-                    }
-                    // Conversion to 44.1 kHz and back rounds up twice. Only
-                    // trim that known rounding tail, never pad short stems.
-                    let count = audio[0].count
-                    let modelFrames = (count * 44100 + Int(job.rate) - 1) / Int(job.rate)
-                    let roundTrip = (modelFrames * Int(job.rate) + 44099) / 44100
-                    if roundTrip > count, stem.left.count == roundTrip, stem.right.count == roundTrip {
-                        return [Array(stem.left.prefix(count)), Array(stem.right.prefix(count))]
                     }
                     return [stem.left, stem.right]
                 }
@@ -60,7 +56,7 @@ struct StudioStemWorker {
         }
     }
 
-    static func run(_ job: StemJob, separate: ([[Float]], @escaping @Sendable (Double) -> Void) async throws -> [[Float]]) async throws {
+    static func run(_ job: StemJob, predict: DemucsSegments.Predict) async throws {
         let order = job.mode.nativeOrder
         let parts = order.count == 1 ? [0, job.mode.names.count - 1] : Array(order.indices)
         let input = try [job.mapped(0), job.mapped(1)]
@@ -72,7 +68,8 @@ struct StudioStemWorker {
             let audio = input.map { plane in
                 plane.withUnsafeBytes { Array($0.bindMemory(to: Float.self)[range]) }
             }
-            let result = try await separate(audio) { fraction in
+            let result = try await DemucsSegments.separate(audio, rate: Int(job.rate), channels: order.count * 2,
+                                                           predict: predict) { fraction in
                 let done = windows.progress(in: range, fraction: fraction)
                 try? Data(String(done).utf8).write(to: job.progress, options: .atomic)
             }

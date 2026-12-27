@@ -3,8 +3,41 @@ import assert from 'node:assert/strict';
 import {adjust, duration, makeTrack, pack, projectParts, readProject, schedule, split, unpack, unpackSession} from '../ui/session.js';
 import {fades,fadeTimes,valueAt,gainPoint} from '../ui/envelope.js';
 import {measure,correlation} from '../ui/mixer.js';
+import {waveform,waveformPeaks} from '../ui/graphics.js';
 
 const track=()=>makeTrack('Écho 🎹',[Float32Array.of(0,.25,-.5,.125,1,0)],3);
+
+test('progressive waveforms wait for complete blocks and keep the last partial peak',()=>{
+  const samples=new Float32Array(267);
+  samples.fill(.25,0,130);
+  const peaks=waveformPeaks(samples,130);
+  samples.fill(.5,130,256);
+  samples.fill(-.5,256);
+  samples[266]=-.75;
+  assert.equal(waveformPeaks(samples),peaks);
+  assert.deepEqual([...peaks],[.25,.25,.25,.5,-.75,-.5]);
+  assert.deepEqual(peaks,waveformPeaks(samples.slice()));
+});
+
+test('wide waveform views keep the exact extrema inside each trimmed pixel',()=>{
+  const ch=new Float32Array(16393);
+  ch[0]=1;ch[16392]=-1; // Both handles fall outside the visible clip.
+  ch[1]=.5;ch[4096]=-.75;
+  ch[8193]=-.25;ch[16384]=.625;
+  ch[16385]=-.875;ch[16391]=.125;
+  const draw=(samples,start,frames,step)=>{
+    const rects=[];
+    const context={scale(){},fillRect(...rect){rects.push(rect)}};
+    const canvas={clientHeight:100,style:{},getContext:()=>context};
+    waveform(canvas,[samples],{at:0,start,frames},'blue',1/step,0,3);
+    return rects;
+  };
+  globalThis.window={devicePixelRatio:1};
+  try{
+    const pairs=Float32Array.of(.5,-.75,-.25,.625,-.875,.125);
+    assert.deepEqual(draw(ch,1,16391,8192),draw(pairs,0,6,2));
+  }finally{delete globalThis.window}
+});
 
 test('splitting after a trim keeps absolute times and original samples',()=>{
   const t=track();
@@ -42,6 +75,15 @@ test('a project round trip preserves source PCM, clip references and mixer setti
   assert.throws(()=>pack([a]));
 });
 
+test('imported balance tracks retain silence and high gain without replacing the source',()=>{
+  for(const gain of [-120,24,36]){
+    const t={...track(),gain};
+    assert.throws(()=>pack([t]),/invalid edit/);
+    t.audacityMix=true;
+    assert.deepEqual(unpack(pack([t]))[0],t);
+  }
+});
+
 test('clip fades keep their exact level through splits, trims, seek and project save',()=>{
   const t=track(),c=fades(t.clips[0],4,2);
   assert.deepEqual(fadeTimes(c),[4,2]);
@@ -56,6 +98,16 @@ test('clip fades keep their exact level through splits, trims, seek and project 
   assert.deepEqual(fades(c,0,0),track().clips[0]);
   t.clips=[{...a,curve:[[0,1],[1,2]]}];
   assert.throws(()=>pack([t]));
+});
+
+test('trimming at a fade handle and splitting does not make a session unsavable',()=>{
+  const t=makeTrack('Voice',[new Float32Array(48000)]);
+  const faded=fades(t.clips[0],33600,0);
+  const trimmed=adjust(adjust(faded,'start',480),'end',-14400);
+  t.clips=split(trimmed,5760);
+  assert.deepEqual(unpack(pack([t])),[t]);
+  assert.equal(t.clips[1].curve.at(-1)[1],1);
+  assert.ok(Math.abs(t.clips[1].curve[0][1]-5760/33600)<1e-12);
 });
 
 test('point and region markers round trip and reject backwards ranges',()=>{

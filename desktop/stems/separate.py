@@ -70,8 +70,15 @@ def load(mode, path):
         passes = [(FINE[i], [i]) for i in heads]
     else:
         passes = [("5c90dfd2" if mode == "six" else "955717e8", heads)]
-    weights = [(dict(parameters(path, prefix)), selected) for prefix, selected in passes]
-    return Graph(weights[0][0], mode == "six").build(), weights
+    # Keep the four fine-tuned models mapped in their original precision.
+    # A single-pass model can reuse one float32 copy across every window.
+    weights = [(dict(parameters(path, prefix, mapped=len(passes) > 1)), selected)
+               for prefix, selected in passes]
+
+    def build_graph(*, cpu):
+        return Graph(weights[0][0], mode == "six", cpu=cpu).build()
+
+    return build_graph, weights
 
 
 def separate_window(audio, predict, passes, progress):
@@ -87,18 +94,26 @@ def separate_window(audio, predict, passes, progress):
         segment = data[:, start:start + LENGTH]
         count = segment.shape[1]
         inputs, fs, ts = prepare(segment)
-        weight = 1 if chunks == 1 else np.bartlett(count).astype(np.float32)
+        weight = 1
+        if chunks > 1:
+            # Include the outermost samples, where there is no other window
+            # to cover a zero weight. Match the Metal worker's triangle.
+            ramp = np.arange(1, count + 1, dtype=np.float32)
+            weight = np.minimum(ramp, ramp[::-1]) / ((count + 1) // 2)
         sums[start:start + count] += weight
         index = 0
         for j, (params, heads) in enumerate(passes):
+            if len(passes) > 1:
+                params = {name: np.asarray(a, dtype=np.float32) for name, a in params.items()}
             outputs = predict({**params, **inputs})
+            del params
             for head in heads:
                 part = restore(outputs, head, fs, ts, count)
                 total[index:index + 2, start:start + count] += part * weight
                 index += 2
             del outputs
             progress((i + (j + 1) / len(passes)) / chunks)
-    np.divide(total, sums, where=sums > 0, out=total)
+    total /= sums
     return resample(total, frames, 147, 160)
 
 

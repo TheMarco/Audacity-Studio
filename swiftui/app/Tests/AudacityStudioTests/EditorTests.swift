@@ -6,6 +6,86 @@ import StemKit
 
 final class EditorTests: XCTestCase {
     @MainActor
+    func testRecordingLocksAudioHistoryButLeavesTextUndoAvailable() throws {
+        _ = NSApplication.shared
+        let store = StudioStore()
+        store.snapshot.canUndo = true
+        store.snapshot.canRedo = true
+        let rect = NSRect(x: 0, y: 0, width: 240, height: 60)
+        let window = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        let editor = NSTextView(frame: rect)
+        editor.allowsUndo = true
+        window.contentView = editor
+        XCTAssertTrue(window.makeFirstResponder(editor))
+        var state = AUTransportSnapshot()
+        state.recording = true
+        store.updateRecordingState(state)
+        XCTAssertFalse(store.canUndoAudio || store.canRedoAudio)
+        XCTAssertFalse(store.saveProject(saveAs: true))
+        XCTAssertTrue(isEditingText(in: window))
+        editor.insertText("Cue", replacementRange: NSRange(location: 0, length: 0))
+        let undo = try XCTUnwrap(editor.undoManager)
+        XCTAssertTrue(undo.canUndo)
+        undo.undo()
+        XCTAssertEqual(editor.string, "")
+        undo.redo()
+        XCTAssertEqual(editor.string, "Cue")
+        state.recording = false
+        state.recording_pending = true
+        store.updateRecordingState(state)
+        XCTAssertFalse(store.canUndoAudio || store.canRedoAudio)
+        state.recording_pending = false
+        store.updateRecordingState(state) { -1 }
+        XCTAssertTrue(store.canUndoAudio && store.canRedoAudio)
+    }
+
+    @MainActor
+    func testDropoutWarningIsShownOnceAfterRecoveringAudio() {
+        let store = StudioStore()
+        var state = AUTransportSnapshot()
+        state.recording = true
+        store.updateRecordingState(state)
+        state.recording = false
+        state.recording_pending = true
+        store.updateRecordingState(state) { XCTFail("The take is still pending"); return 0 }
+        XCTAssertNil(store.errorMessage)
+        state.recording_pending = false
+        store.updateRecordingState(state) { 4.25 }
+        XCTAssertTrue(store.errorMessage?.contains(store.formatTime(4.25)) == true)
+        store.errorMessage = nil
+        store.updateRecordingState(state) { 4.25 }
+        XCTAssertNil(store.errorMessage)
+    }
+
+    @MainActor
+    func testUnexpectedEndOfInputWarnsOnceAndPrioritizesUnsavedAudio() {
+        let store = StudioStore()
+        var state = AUTransportSnapshot()
+        state.recording = true
+        store.updateRecordingState(state)
+        state.recording = false
+        state.recording_interrupted = true
+        store.updateRecordingState(state)
+        XCTAssertFalse(store.telemetry.hasRecordingTake)
+        XCTAssertEqual(store.statusMessage, "Recording interrupted")
+        XCTAssertTrue(store.errorMessage?.contains("input") == true)
+        store.errorMessage = nil
+        store.updateRecordingState(state)
+        XCTAssertNil(store.errorMessage)
+
+        state.recording_interrupted = false
+        state.recording = true
+        store.updateRecordingState(state)
+        state.recording = false
+        state.recording_interrupted = true
+        state.recording_pending = true
+        store.updateRecordingState(state)
+        XCTAssertTrue(store.telemetry.recordingPending)
+        XCTAssertTrue(store.statusMessage.contains("not saved"))
+        XCTAssertNil(store.errorMessage)
+    }
+
+    @MainActor
     func testRecordingIndicatorAfterWriteFailure() {
         let store = StudioStore()
         var state = AUTransportSnapshot()
@@ -22,6 +102,13 @@ final class EditorTests: XCTestCase {
         store.updateRecordingState(state)
         XCTAssertFalse(store.telemetry.hasRecordingTake)
         XCTAssertFalse(store.statusMessage.contains("not saved"))
+        state.recovery_failed = true
+        store.updateRecordingState(state)
+        XCTAssertTrue(store.telemetry.recoveryFailed)
+        XCTAssertFalse(store.telemetry.hasRecordingTake)
+        state.recovery_failed = false
+        store.updateRecordingState(state)
+        XCTAssertFalse(store.telemetry.recoveryFailed)
     }
 
     func testLinkedBassTreble() {
@@ -893,8 +980,11 @@ final class EditorTests: XCTestCase {
         }
 
         // Fail on clip 2, then resume. The successful first clip must not
-        // appear twice, and both edits must be independently undoable.
+        // appear twice, and both clips must remain audible under Solo.
+        store.toggleSolo(try XCTUnwrap(store.snapshot.tracks.first?.id))
         let current = try XCTUnwrap(store.snapshot.tracks.first)
+        XCTAssertEqual(current.solo, true)
+        let soloIndex = store.snapshot.historyIndex
         let queue = try XCTUnwrap(current.clips).map { StemSource(track: current, clip: $0, projectRate: 48000) }
         XCTAssertEqual(queue.count, 2)
         store.activeSheet = .splitStems(queue[0])
@@ -911,20 +1001,27 @@ final class EditorTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: runner.path)
         let batch = StemBatch()
         do {
-            try await batch.run(queue, store: store, sheetID: queue[0].id, mode: .roformer, mute: false, separator: runner)
+            try await batch.run(queue, store: store, sheetID: queue[0].id, mode: .roformer, mute: true, separator: runner)
             XCTFail("Second job should have failed")
         } catch is StemFailure {}
         XCTAssertEqual(batch.completed, 1)
+        XCTAssertEqual(batch.fraction, 0.5)
         XCTAssertEqual(store.snapshot.tracks.count, 3)
-        try await batch.run(queue, store: store, sheetID: queue[0].id, mode: .roformer, mute: false, separator: runner)
+        XCTAssertEqual(store.snapshot.tracks.first?.solo, false)
+        try await batch.run(queue, store: store, sheetID: queue[0].id, mode: .roformer, mute: true, separator: runner)
         XCTAssertEqual(batch.completed, 2)
+        XCTAssertEqual(batch.fraction, 1)
         XCTAssertEqual(store.snapshot.tracks.count, 5)
         XCTAssertEqual(store.snapshot.tracks.last?.clips?.first?.start, queue[1].clip.start)
-        XCTAssertEqual(store.snapshot.historyIndex, initialIndex + 2)
+        XCTAssertTrue(store.snapshot.tracks.dropFirst().allSatisfy { $0.solo == true && $0.mute == false })
+        XCTAssertEqual(store.snapshot.historyIndex, soloIndex + 2)
         store.activeSheet = nil
         store.undo()
         XCTAssertEqual(store.snapshot.tracks.count, 3)
+        XCTAssertTrue(store.snapshot.tracks.dropFirst().allSatisfy { $0.solo == true && $0.mute == false })
         store.undo()
         XCTAssertEqual(store.snapshot.tracks.count, 1)
+        XCTAssertEqual(store.snapshot.tracks.first?.solo, true)
+        XCTAssertEqual(store.snapshot.tracks.first?.mute, false)
     }
 }

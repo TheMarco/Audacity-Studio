@@ -33,7 +33,13 @@ def number(settings, key, default, low, high):
 def session(ort, file, key):
     opts = ort.SessionOptions()
     opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    opts.intra_op_num_threads = min(3, max(1, (os.cpu_count() or 2)//2)) if key == "isolate" else 1
+    opts.intra_op_num_threads = 1
+    if key == "isolate":
+        # On larger Apple Silicon Macs five threads speed up the matrix
+        # multiplies without changing the model or increasing the window.
+        cores = os.cpu_count() or 2
+        large_mac = sys.platform == "darwin" and os.uname().machine == "arm64" and cores >= 10
+        opts.intra_op_num_threads = 5 if large_mac else min(3, max(1, cores // 2))
     opts.inter_op_num_threads = 1
     opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
     # Tiny streaming frames are faster on a single CPU core. Keep peak memory

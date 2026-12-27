@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import sys
 import zipfile
 
@@ -55,8 +56,8 @@ def runtime(cache, device):
 
 
 class Inference:
-    def __init__(self, ort, graph, device):
-        self.ort, self.graph = ort, graph
+    def __init__(self, ort, build_graph, device):
+        self.ort, self.build_graph = ort, build_graph
         self.options = ort.SessionOptions()
         self.options.intra_op_num_threads = min(4, max(1, (os.cpu_count() or 2) // 2))
         self.options.inter_op_num_threads = 1
@@ -76,7 +77,15 @@ class Inference:
         self.open(["CPUExecutionProvider"])
 
     def open(self, providers):
-        self.session = self.ort.InferenceSession(self.graph, self.options, providers=providers)
+        cpu = providers[0] == "CPUExecutionProvider"
+        if cpu:
+            # Demucs' largest activations are short-lived. Keeping their
+            # buffers reserved between layers and windows can exhaust RAM.
+            self.options.enable_cpu_mem_arena = False
+            self.options.enable_mem_pattern = False
+            self.options.enable_mem_reuse = False
+        graph = self.build_graph(cpu=cpu)
+        self.session = self.ort.InferenceSession(graph, self.options, providers=providers)
         self.session.disable_fallback()
         self.backend = PROVIDERS[self.session.get_providers()[0]]
         if self.fallback and self.backend == "CPU":
@@ -113,6 +122,16 @@ def smoke_test():
     print("Studio stems ready", ort.get_available_providers())
 
 
+def check_stem_space(mode, frames):
+    # mix.f32 is already on disk. The result planes are always stereo,
+    # including for a mono source and a single stem plus its backing.
+    parts = max(2, len(MODES[mode][1]))
+    missing = parts * frames * 8 + (16 << 20) - shutil.disk_usage(".").free
+    if missing > 0:
+        raise ValueError(f"Free at least {(missing + 999_999) // 1_000_000} MB more on the "
+                         f"temporary drive to split this clip into {parts} stems.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=MODES)
@@ -121,6 +140,7 @@ def main():
     args = parser.parse_args()
     if args.frames < 1 or Path("mix.f32").stat().st_size != args.frames * 8:
         raise ValueError("The source audio is incomplete.")
+    check_stem_space(args.mode, args.frames)
     cache = Path(os.environ["STUDIO_STEM_CACHE"])
     cache.mkdir(parents=True, exist_ok=True)
     key = {"htdemucs": "standard", "htdemucs_6s": "six", "htdemucs_ft": "fine"}[MODES[args.mode][0]]
@@ -128,9 +148,11 @@ def main():
     if args.device == "auto" and sys.platform == "linux" and (cache / "cuda-1.22.0.whl").is_file():
         args.device = "cuda"
     ort = runtime(cache, args.device)
+    # Model and optional runtime downloads may have used the same volume.
+    check_stem_space(args.mode, args.frames)
     report("Loading Demucs")
-    graph, passes = load(args.mode, path)
-    inference = Inference(ort, graph, args.device)
+    build_graph, passes = load(args.mode, path)
+    inference = Inference(ort, build_graph, args.device)
     process(Path.cwd(), args.frames, args.mode,
             lambda audio, progress: separate_window(audio, inference, passes, progress),
             lambda fraction: report("Separating", fraction, inference.backend))

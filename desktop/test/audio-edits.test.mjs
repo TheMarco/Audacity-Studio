@@ -108,9 +108,10 @@ test('clip-relative selection uses project time for linked clips and never rewri
   const next=applyEdit(tracks,render);
   assert.deepEqual(tracks,original);
   assert.equal(next[2],tracks[2]);
-  assert.equal(next[0].channels[0][3],-5/128);
-  assert.equal(next[0].channels[0][2],4/128);
-  assert.equal(next[0].channels[0][18],20/128);
+  const offset=next[0].clips[0].start;
+  assert.equal(next[0].channels[0][offset+3],-5/128);
+  assert.equal(next[0].channels[0][offset+2],4/128);
+  assert.equal(next[0].channels[0][offset+18],20/128);
   assert.equal(next[0].channels[0][next[0].clips[1].start+3],5/128);
   assert.equal(next[1].channels[1][13],-18/128);
   assert.equal(io.calls.at(-1),'stem_end');

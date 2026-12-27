@@ -134,7 +134,37 @@ QJsonDocument run(const QJsonObject& request) {
         return QJsonDocument(snapshot);
     }
     const char* precision = request["float32"].toBool() ? R"({"float32":true})" : nullptr;
-    if (op == "project" && request["separate"].toBool()) {
+    // File imports can contain several synchronized channels or streams.
+    // Reuse the project renderer so they stay editable instead of being
+    // summed by the ordinary "convert" job used for previews and mixdowns.
+    if (op == "import" || (op == "project" && request["separate"].toBool())) {
+        QJsonArray markers;
+        for (const auto& row : snapshot["tracks"].toArray())
+            for (const auto& label : row.toObject()["labels"].toArray()) markers.append(label);
+
+        // A limiter or compressor on the sum cannot be reproduced by
+        // applying it to each isolated track. Offer the intact stereo mix
+        // before changing any controls on this disposable copy.
+        const auto rack = snapshot["masterRack"].toObject();
+        QJsonArray effects;
+        if (rack["active"].toBool()) {
+            for (const auto& entry : rack["slots"].toArray()) {
+                const auto effect = entry.toObject();
+                if (effect["active"].toBool()) effects.append(effect["name"]);
+            }
+        }
+        const auto mode = request["masterMode"].toString();
+        if (!effects.isEmpty() && mode == "ask")
+            return QJsonDocument(QJsonObject{{"tracks", QJsonArray{}}, {"masterEffects", effects}});
+        if (mode == "mix") {
+            check(au_export_audio(file("track-0.wav"), "WAV", 48000, 2, false, 0, 0, precision),
+                  "Cannot render master mix");
+            const QJsonObject mix{{"name", "Master mix"}, {"gainDb", 0}, {"pan", 0},
+                                  {"mute", false}, {"solo", false}};
+            return QJsonDocument(QJsonObject{{"tracks", QJsonArray{mix}}, {"markers", markers}});
+        }
+        if (!effects.isEmpty())
+            check(au_rtfx_set_rack_active(-1, false), "Cannot bypass master effects");
         // Work on the disposable project copy only. Preserve gain, pan and
         // mute/solo as editable controls instead of baking them into the PCM.
         QJsonArray exported;
@@ -155,9 +185,6 @@ QJsonDocument run(const QJsonObject& request) {
             exported.append(entry);
         }
         check(!exported.isEmpty(), "Project contains no audio clips");
-        QJsonArray markers;
-        for (const auto& row : snapshot["tracks"].toArray())
-            for (const auto& label : row.toObject()["labels"].toArray()) markers.append(label);
         return QJsonDocument(QJsonObject{{"tracks",exported}, {"markers",markers}});
     }
     if (op == "loudness") return take(au_analyze_loudness_json(0, snapshot["duration"].toDouble(), false));
@@ -175,8 +202,9 @@ QJsonDocument run(const QJsonObject& request) {
     if (!QStringList{"WAV","FLAC","MP3","AIFF","OGG","OPUS","MP2","WAVPACK"}.contains(format))
         throw std::runtime_error("Unsupported export format");
     const auto out = file("output." + format.toLower());
+    const auto depth = QJsonDocument(QJsonObject{{"bitDepth", request["bitDepth"]}}).toJson(QJsonDocument::Compact);
     check(au_export_audio(out, format.toUtf8(), 48000, tracks.size() > 1 ? 2 : channels,
-                          false, 0, 0, precision), "Audio export failed");
+                          false, 0, 0, request.contains("bitDepth") ? depth.constData() : precision), "Audio export failed");
     return take(au_state_snapshot_json());
 }
 }

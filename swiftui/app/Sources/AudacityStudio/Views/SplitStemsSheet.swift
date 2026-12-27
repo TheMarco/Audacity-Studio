@@ -118,7 +118,9 @@ struct SplitStemsSheet: View {
                     Text(cancelling ? "Stopping…" : batch.stage)
                     Spacer()
                     Text(started, style: .timer).monospacedDigit().foregroundStyle(.secondary).fixedSize()
-                    if let value = batch.fraction { Text(value, format: .percent.precision(.fractionLength(0))).monospacedDigit() }
+                    if let value = batch.fraction {
+                        Text(value, format: .percent.precision(.fractionLength(0)).rounded(rule: .down)).monospacedDigit()
+                    }
                 }
                 ProgressView(value: batch.fraction).progressViewStyle(.linear)
                 if !cancelling && batch.fraction == nil {

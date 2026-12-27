@@ -12,7 +12,7 @@ function tool(name,description,properties={},required=[]){
 const target={track,clip:{type:'integer',minimum:1}};
 const tools=[
   tool('studio_mix_peak','Measure sample peak and clipping risk in the audible stereo mix after master effects. Does not write files.',{rate:{type:'integer',enum:[44100,48000,88200,96000]}}),
-  tool('studio_state','Read the visible project, track list, clips in seconds, levels and playhead.'),
+  tool('studio_state','Read the visible project, tracks, clips in seconds, levels, playhead and recording state (idle, waiting, recording or stopping).'),
   tool('studio_demo','Open the built-in four-track demo in an empty session.'),
   tool('studio_mix','Change one track. Gain and EQ use dB. Pan ranges from -1 left to 1 right.',{track,...fields},['track']),
   tool('studio_transport','Control the transport or seek to a position in seconds.',{
@@ -86,7 +86,7 @@ export async function respond(line,editor,native=false){
     case 'initialize':{
       const protocol=msg.params?.protocolVersion;
       return ok({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(protocol)?protocol:'2025-06-18',
-        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.4.4'}});
+        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.4.5'}});
     }
     case 'ping':return ok({});
     case 'tools/list':return ok({tools:offered});

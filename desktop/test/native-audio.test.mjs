@@ -1,17 +1,94 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {nativePlay,readTake,clearAudio} from '../ui/native-audio.js';
-import {makeTrack} from '../ui/session.js';
+import {nativePlay,nativeWave,readTake,originalTake,releaseTake,clearAudio} from '../ui/native-audio.js';
+import {decodeWav} from '../ui/wav.js';
+import {captureInput} from '../ui/audio.js';
+import {duration,makeTrack} from '../ui/session.js';
 
-test('overdub stays on the original timeline and preserves a late stereo input',()=>{
-  const bytes=new ArrayBuffer(28);
-  new Uint32Array(bytes,0,3).set([2,35,1]);
-  new Float32Array(bytes,12).set([.125,-.25,.5,.75]);
-  const take=readTake(bytes,96000);
-  assert.equal(take.at,96035);
-  assert.deepEqual(take.channels.map(c=>Array.from(c)),[[.125,.5],[-.25,.75]]);
-  assert.equal(take.interrupted,true);
-  assert.throws(()=>readTake(bytes.slice(0,20-4),0));
+test('compatibility recording keeps the final chunk after an input error',async()=>{
+  let recorder,stopped=false,received;
+  const stream={getTracks:()=>[{stop(){stopped=true}}]};
+  globalThis.MediaRecorder=class {
+    start(){recorder=this}
+  };
+  try{
+    captureInput(stream,(blob,interrupted)=>{received={blob,interrupted}});
+    recorder.ondataavailable({data:new Blob(['first'],{type:'audio/webm'})});
+    recorder.onerror();
+    assert.equal(stopped,true);
+    assert.equal(received,undefined);
+    recorder.ondataavailable({data:new Blob(['last'])});
+    recorder.onstop();
+    assert.equal(received.interrupted,true);
+    assert.equal(received.blob.type,'audio/webm');
+    assert.equal(await received.blob.text(),'firstlast');
+  }finally{delete globalThis.MediaRecorder}
+});
+
+test('full mixes stop at audible clips while selections and stems keep their requested length',()=>{
+  const lead=makeTrack('Lead',[new Float32Array(48000)],48000);
+  const guide=makeTrack('Guide',[new Float32Array(48000)],19*48000);
+  const tracks=[lead,guide];
+  const mix=opts=>nativeWave(tracks,'float',opts).frames;
+  assert.equal(mix(),960000);
+  guide.mute=true;
+  assert.equal(mix(),96000);
+  assert.equal(mix({frame:48000,until:240000}),192000);
+  assert.equal(mix({until:duration(tracks)}),960000);
+  guide.mute=false;
+  lead.solo=true;
+  assert.equal(mix({rate:44100}),88200);
+  lead.mute=true;
+  assert.throws(()=>mix(),/audible/);
+});
+
+test('a failed take transfer can restart or save the original without losing its last frame',async()=>{
+  const info={channels:2,delay:35,flags:1,frames:262145};
+  const pcm=new Float32Array(info.frames*2);
+  pcm.set([.125,-.25,.5,.75]);
+  pcm.set([-.75,1.125],pcm.length-2);
+  let fail=true,released=false;
+  globalThis.window={__TAURI__:{core:{invoke:async(name,args)=>{
+    if(name==='audio_take_release'){released=true;return}
+    assert.equal(name,'audio_take_read');
+    assert.ok(args.frames*8<=2**21&&!released);
+    if(args.start&&fail){fail=false;return new ArrayBuffer(4)}
+    return pcm.slice(2*args.start,2*(args.start+args.frames)).buffer;
+  }}}};
+  try{
+    await assert.rejects(readTake(info,96000),/Incomplete/);
+    const take=await readTake(info,96000);
+    assert.equal(take.at,96035);
+    assert.deepEqual(take.channels.map(c=>[c[0],c[1],c.at(-1)]),[[.125,.5,-.75],[-.25,.75,1.125]]);
+    assert.equal(take.interrupted,true);
+    assert.equal(take.writeFailed,false);
+    assert.equal((await readTake({...info,flags:3},96000)).writeFailed,true);
+    assert.equal((await readTake({...info,flags:4},96000)).unaligned,true);
+    assert.equal((await readTake({...info,flags:8},96000)).estimated,true);
+    assert.equal((await readTake({...info,flags:16},96000)).outputInterrupted,true);
+    const {size,parts}=originalTake(info), bytes=new Uint8Array(size);
+    let written=0;
+    for await(const block of parts){bytes.set(block,written);written+=block.length}
+    assert.equal(written,size);
+    assert.deepEqual(decodeWav(bytes.buffer).channels,take.channels);
+    await releaseTake();
+    assert.equal(released,true);
+  }finally{delete globalThis.window}
+});
+
+test('long recording recovery uses a streaming RF64 header without wrapping the file length',async()=>{
+  for(const channels of [1,2]){
+    const frames=2**30/channels+31981;
+    const {parts,size}=originalTake({channels,frames});
+    const {value}=await parts.next(), h=new DataView(value.buffer);
+    assert.equal(new TextDecoder().decode(value.subarray(0,4)),'RF64');
+    assert.equal(h.getUint32(4,true),0xffffffff);
+    assert.equal(h.getBigUint64(20,true),BigInt(size-8));
+    assert.equal(h.getBigUint64(28,true),BigInt(frames*channels*4));
+    assert.equal(h.getBigUint64(36,true),BigInt(frames));
+    assert.equal(h.getUint32(76,true),0xffffffff);
+    await parts.return();
+  }
 });
 
 test('seeks reuse PCM, serialize stop before start, and discard canceled play',async()=>{
@@ -35,7 +112,6 @@ test('seeks reuse PCM, serialize stop before start, and discard canceled play',a
 });
 
 test('large sources use bounded packets, retain sliced offsets and omit alternate samples',async()=>{
-  const {nativeWave}=await import('../ui/native-audio.js');
   globalThis.window=globalThis;
   const source=new Float32Array(1100002);
   source[0]=1;source[1]=.5;source[1100000]=.75;

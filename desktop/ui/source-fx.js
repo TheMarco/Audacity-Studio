@@ -1,3 +1,5 @@
+import {finiteSamples} from './wav.js';
+
 // A rendered chain runs on the source before timeline cuts, automation and
 // mix controls. Both versions stay playable, even with a missing processor.
 // The engine's VST3 identifier contains a machine-specific module path and
@@ -35,7 +37,7 @@ export function flatten(t,restore=false){
 }
 export function checkLength(source,result){
   if(!Array.isArray(result)||result.length!==source.length||
-     result.some(ch=>ch.length!==source[0].length||!ch.every(Number.isFinite)))
+     result.some(ch=>ch.length!==source[0].length||!finiteSamples(ch)))
     throw Error('Source FX must preserve length and channels. Use Effects for edits that change duration.');
   return result;
 }

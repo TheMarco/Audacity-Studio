@@ -13,6 +13,7 @@ export function valueAt(points,x) {
   for(let i=1;i<points.length;i++){
     const [end,b]=points[i];
     if(end<x)continue;
+    if(end===x)return b;
     const [start,a]=points[i-1];
     return a+(b-a)*(x-start)/(end-start);
   }
@@ -20,9 +21,55 @@ export function valueAt(points,x) {
 }
 export function crop(points,from,to) {
   if(!points)return {};
-  return {curve:[[0,valueAt(points,from)],
-    ...points.filter(([x])=>x>from&&x<to).map(([x,v])=>[(x-from)/(to-from),v]),
-    [1,valueAt(points,to)]]};
+  const curve=[[0,valueAt(points,from)]];
+  for(const [x,gain] of points){
+    if(x<=from||x>=to)continue;
+    // A trim followed by a split can round an interior handle onto an
+    // endpoint. Keep the exact boundary value and strictly increasing times.
+    const at=(x-from)/(to-from);
+    if(at>curve.at(-1)[0]&&at<1)curve.push([at,gain]);
+  }
+  curve.push([1,valueAt(points,to)]);
+  return {curve};
+}
+
+// Anchor the untouched audio to its original gain. Only the processed region
+// stretches with a length-changing effect. A paste brings its own envelope.
+export function spliceCurve(clip,start,end,inserted,pasted){
+  if(!pasted && inserted===end-start)return clip.curve;
+  if(!clip.curve && !pasted?.curve)return undefined;
+  const total=clip.frames-(end-start)+inserted;
+  const sections=[];
+  const slice=(from,to)=>crop(clip.curve,from/clip.frames,to/clip.frames).curve;
+  if(start)sections.push([start,slice(0,start)]);
+  if(inserted)sections.push([inserted,pasted?pasted.curve:slice(start,end)]);
+  if(end<clip.frames)sections.push([clip.frames-end,slice(end,clip.frames)]);
+
+  const result=[];
+  function add(frame,gain){
+    const x=frame/total;
+    const a=result.at(-2),b=result.at(-1);
+    if(b && x===b[0]){b[1]=gain;return}
+    // Coalesce straight sections so repeated edits don't accumulate handles.
+    if(a && Math.abs(a[1]+(gain-a[1])*(b[0]-a[0])/(x-a[0])-b[1])<1e-12)result.pop();
+    result.push([x,gain]);
+  }
+  let offset=0;
+  for(const [i,[frames,points]] of sections.entries()){
+    const next=sections[i+1];
+    // At a discontinuity, keep the last sample before the cut at its old
+    // level. The new section starts exactly on the following frame.
+    const jump=next && valueAt(points,1)!==valueAt(next[1],0);
+    const last=jump?frames-1:frames;
+    for(const [x,gain] of points??[[0,1]]){
+      if(x*frames<last)add(offset+x*frames,gain);
+    }
+    if(!next||jump)add(offset+last,valueAt(points,last/frames));
+    offset+=frames;
+  }
+  if(result.every(([,gain])=>gain===1))return undefined;
+  if(!validCurve(result))throw Error('Simplify the volume envelope before editing this range.');
+  return result;
 }
 export function fades(clip,rise,fall) {
   if(![rise,fall].every(n=>Number.isInteger(n)&&n>=0)||rise+fall>clip.frames)

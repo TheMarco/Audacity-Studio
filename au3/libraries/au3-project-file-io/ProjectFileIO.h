@@ -198,6 +198,8 @@ public:
         bool IsOk() { return !mPath.empty(); }
         //! if `!IsOk()` do nothing; else remove backup files
         void Discard();
+        //! Keep the safety file if the failed destination is still in use.
+        FilePath Keep() { mPath.clear(); return mSafety; }
         //! if `!IsOk()` do nothing; else if `Discard()` was not called, undo the renaming
         ~BackupProject();
     private:
@@ -275,7 +277,8 @@ private:
     bool InstallSchema(sqlite3* db, const char* schema = "main");
 
     // Write project or autosave XML (binary) documents
-    bool WriteDoc(const char* table, const ProjectSerializer& autosave, const char* schema = "main");
+    bool WriteDoc(const char* table, const ProjectSerializer& autosave, const char* schema = "main",
+                  bool saveJournal = false);
 
     // Application defined function to verify blockid exists is in set of blockids
     static void InSet(sqlite3_context* context, int argc, sqlite3_value** argv);
@@ -285,7 +288,8 @@ private:
          First track list (or if none, then the project's track list) are tracks to write into document blob;
          That list, plus any others, contain tracks whose sample blocks must be kept
       */,
-                bool keepSavedDoc = false /*!< Copy the stored project doc and keep only the blocks it references */
+                bool keepSavedDoc = false, /*!< Copy the stored project doc and keep only the blocks it references */
+                ProjectSerializer* saveDocument = nullptr /*!< Save As writes the journal and returns the committed document */
                 );
 
     //! Just set stored errors

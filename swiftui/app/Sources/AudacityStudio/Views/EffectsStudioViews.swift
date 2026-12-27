@@ -1234,6 +1234,7 @@ struct ExportStudioSheetView: View {
 
     @State private var selectedFormat: String = "WAV"
     @State private var sampleRate: Double = 48000
+    @State private var bitDepth = 16
     @State private var channels: Int = 2
     @State private var exportMode: Int = 0 // 0=Full Mix, 1=Selection Only, 2=Multiple by Tracks, 3=Multiple by Markers
     @State private var exportError: String? = nil
@@ -1246,6 +1247,16 @@ struct ExportStudioSheetView: View {
     private var outputRate: Double {
         exportRates.min { abs($0 - sampleRate) < abs($1 - sampleRate) } ?? sampleRate
     }
+
+    private var availableDepths: [Int] {
+        switch selectedFormat {
+        case "WAV", "AIFF": [16, 24, 32]
+        case "FLAC": [16, 24]
+        default: []
+        }
+    }
+
+    private var outputDepth: Int { availableDepths.contains(bitDepth) ? bitDepth : 24 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1283,6 +1294,14 @@ struct ExportStudioSheetView: View {
                 Picker("Sample Rate", selection: Binding(get: { outputRate }, set: { sampleRate = $0 })) {
                     ForEach(exportRates, id: \.self) { r in
                         Text("\(Int(r)) Hz").tag(r)
+                    }
+                }
+
+                if !availableDepths.isEmpty {
+                    Picker("Bit Depth", selection: Binding(get: { outputDepth }, set: { bitDepth = $0 })) {
+                        ForEach(availableDepths, id: \.self) { depth in
+                            Text(depth == 32 ? "32-bit float" : "\(depth)-bit PCM").tag(depth)
+                        }
                     }
                 }
 
@@ -1338,6 +1357,7 @@ struct ExportStudioSheetView: View {
     private func performExport() {
         exportError = nil
         let rate = outputRate
+        let options = availableDepths.isEmpty ? nil : "{\"bitDepth\":\(outputDepth)}"
         if exportMode == 2 || exportMode == 3 {
             let panel = NSOpenPanel()
             panel.canChooseDirectories = true
@@ -1347,8 +1367,8 @@ struct ExportStudioSheetView: View {
                 let ok = dir.path.withCString { d in
                     selectedFormat.withCString { f in
                         exportMode == 2
-                            ? au_export_multiple_by_tracks(d, f, rate, nil)
-                            : au_export_multiple_by_labels_ex(d, f, rate, Int32(channels), nil)
+                            ? au_export_multiple_by_tracks(d, f, rate, options)
+                            : au_export_multiple_by_labels_ex(d, f, rate, Int32(channels), options)
                     }
                 }
                 if ok {
@@ -1373,7 +1393,7 @@ struct ExportStudioSheetView: View {
                 }
                 let ok = url.path.withCString { p in
                     selectedFormat.withCString { f in
-                        au_export_audio(p, f, rate, Int32(channels), selOnly, sel.t0, sel.t1, nil)
+                        au_export_audio(p, f, rate, Int32(channels), selOnly, sel.t0, sel.t1, options)
                     }
                 }
                 if ok {

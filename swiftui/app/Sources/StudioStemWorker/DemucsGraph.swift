@@ -52,7 +52,7 @@ final class DemucsGraph {
     let heads: [Int]
     let sourceCount: Int
     var passes: Int { feeds.count }
-    static let length = 343_980   // 7.8 seconds at 44.1 kHz
+    static let length = DemucsSegments.size
     static let frames = 336       // ceil(length / 1024)
     static let bins = 2048        // omit Nyquist
 
@@ -164,8 +164,22 @@ private struct Layers {
     }
 
     private func norm(_ x: Tensor, _ key: String, axes: [NSNumber]) -> Tensor {
-        let mean = graph.mean(of: x, axes: axes, name: nil)
-        let variance = graph.variance(of: x, mean: mean, axes: axes, name: nil)
+        let mean, variance: Tensor
+        if axes.count == 2 && x.shape![axes[0].intValue].intValue > 1024 {
+            // A single Metal reduction over millions of values can return
+            // different statistics for the same audio. Each row has the same
+            // width, so reducing channels first preserves the group average.
+            func average(_ values: Tensor) -> Tensor {
+                let rows = graph.mean(of: values, axes: [axes[1]], name: nil)
+                return graph.mean(of: rows, axes: [axes[0]], name: nil)
+            }
+            mean = average(x)
+            let centered = graph.subtraction(x, mean, name: nil)
+            variance = average(mul(centered, centered))
+        } else {
+            mean = graph.mean(of: x, axes: axes, name: nil)
+            variance = graph.variance(of: x, mean: mean, axes: axes, name: nil)
+        }
         return graph.normalize(x, mean: mean, variance: variance, gamma: weights[key + ".weight"]!,
                                beta: weights[key + ".bias"]!, epsilon: 1e-5, name: nil)
     }

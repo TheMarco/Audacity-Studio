@@ -1,11 +1,17 @@
 #include "engine_internal.h"
 
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
+#include <QTextBoundaryFinder>
+#include <QtEndian>
 #include <sqlite3.h>
 #include <sndfile.h>
 
@@ -48,6 +54,7 @@
 #ifdef __APPLE__
 #include "engine_native_import.h"
 #include "mod-ffmpeg/lib-ffmpeg-support/FFmpegFunctions.h"
+#include <sys/stat.h>
 #endif
 #include "RegisterExportPlugins.h"
 #include "RegisterImportPlugins.h"
@@ -66,6 +73,7 @@
 #include <thread>
 #include <filesystem>
 #include <string_view>
+#include <tuple>
 
 namespace au_studio {
 
@@ -111,16 +119,21 @@ std::shared_ptr<WaveClip> EngineState::findClip(WaveTrack* track, int64_t clipId
 
 void EngineState::pushUndo(const std::string& description, const std::string& shortDesc) {
     if (!project) return;
+    clipReader.reset();
     // A mid-take snapshot would save only the already flushed blocks.
     if (recordingTake) {
         recordingTake->pendingEdits = true;
         return;
     }
+    // Commit the edit to undo history before writing recovery data. Otherwise
+    // a failed autosave leaves modified audio in a supposedly clean project.
     ProjectHistory::Get(*project).PushState(
         TranslatableString::untranslatable(description.c_str()),
-        TranslatableString::untranslatable(shortDesc.c_str())
+        TranslatableString::untranslatable(shortDesc.c_str()),
+        UndoPush::NOAUTOSAVE
     );
-    resetRecoveryTimer();
+    resetRecoveryTimer(true);
+    flushPendingRecovery();
 }
 
 void EngineState::markDirty() {
@@ -548,23 +561,33 @@ static bool sameFile(const std::string& first, const std::string& second) {
 
 std::string uniqueExportPath(std::set<std::string>& usedLowerNames, const std::string& rawStem,
                                     const std::string& dir, const std::string& ext) {
-    std::string safe = rawStem;
-    for (char& ch : safe) {
-        if (ch == '/' || ch == ':' || ch == '\\' || ch == '\0') ch = '_';
-    }
-    if (safe.empty() || safe == "." || safe == "..") safe = "Export";
-    auto toLower = [](std::string s) {
-        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return s;
-    };
-    std::string candidate = safe;
-    int suffix = 2;
-    for (;;) {
-        const auto path = dir + "/" + candidate + "." + ext;
+    auto safe = QString::fromStdString(rawStem).normalized(QString::NormalizationForm_C);
+    safe.replace(QRegularExpression(R"([\\/:<>"|?*\p{Cc}])"), "_");
+    safe.remove(QRegularExpression(R"(^[.\s]+|[.\s]+$)"));
+    // A label may be an entire transcript line. Reserve space for the
+    // extension and collision suffix, and never split a composed character.
+    const auto maxBytes = 255 - static_cast<qsizetype>(ext.size()) - 1;
+    const auto encoded = safe.toUtf8();
+    for (int index = 1;; ++index) {
+        const QString suffix = index == 1 ? QString{} : "_" + QString::number(index);
+        const auto budget = maxBytes - suffix.size();
+        auto stem = safe;
+        if (encoded.size() > budget) {
+            QTextBoundaryFinder boundaries(QTextBoundaryFinder::Grapheme, safe);
+            qsizetype keep = 0;
+            for (auto end = boundaries.toNextBoundary(); end > 0 && end <= budget; end = boundaries.toNextBoundary()) {
+                if (safe.left(end).toUtf8().size() > budget) break;
+                keep = end;
+            }
+            stem.truncate(keep);
+            stem.remove(QRegularExpression(R"([.\s]+$)"));
+        }
+        if (stem.isEmpty()) stem = "Export";
+        const auto candidate = stem + suffix;
+        const auto path = dir + "/" + candidate.toStdString() + "." + ext;
         const QFileInfo info(QString::fromStdString(path));
-        if (!info.exists() && !info.isSymLink() && usedLowerNames.insert(toLower(candidate)).second)
+        if (!info.exists() && !info.isSymLink() && usedLowerNames.insert(candidate.toCaseFolded().toStdString()).second)
             return path;
-        candidate = safe + "_" + std::to_string(suffix++);
     }
 }
 
@@ -580,12 +603,29 @@ static bool validExportDestination(const char* path) {
     return true;
 }
 
+// A render may take minutes. The save panel confirmed replacing the file as
+// it was then, not an edit, replacement or deletion made while rendering.
+static auto exportRevision(const QFileInfo& file) {
+#ifdef __APPLE__
+    struct stat info{};
+    const bool exists = lstat(QFile::encodeName(file.filePath()).constData(), &info) == 0;
+    return std::make_tuple(exists, info.st_dev, info.st_ino, info.st_size,
+                           info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec,
+                           info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec);
+#else
+    return std::make_tuple(file.exists(), file.isSymLink(), file.size(),
+                           file.lastModified(), file.metadataChangeTime(), file.birthTime());
+#endif
+}
+
 // Render beside the destination, preserving the extension used by codecs.
 // Only replace the original after the writer has finished and closed the file.
 template<typename Write>
 static bool writeExport(const char* path, Write write) {
     if (!validExportDestination(path)) return false;
     const QFileInfo destination(QString::fromUtf8(path));
+    const bool replacing = destination.exists();
+    const auto original = exportRevision(destination);
     QTemporaryDir staging(destination.absolutePath() + "/.audacity-export-XXXXXX");
     if (!staging.isValid()) {
         EngineState::get().setError("Cannot create temporary export file: " + staging.errorString().toStdString());
@@ -604,6 +644,17 @@ static bool writeExport(const char* path, Write write) {
         EngineState::get().setError("Not enough disk space to export audio");
         return false;
     }
+    if (exportRevision(QFileInfo(destination.filePath())) != original) {
+        EngineState::get().setError("The destination changed during export. Choose a new name and try again.");
+        return false;
+    }
+    if (!replacing) {
+        // QFile::rename refuses to overwrite a file that just appeared.
+        QFile rendered(QString::fromStdString(staged));
+        if (rendered.rename(destination.filePath())) return true;
+        EngineState::get().setError("Could not install exported file: " + rendered.errorString().toStdString());
+        return false;
+    }
     if (std::rename(staged.c_str(), path) != 0) {
         EngineState::get().setError("Could not install exported file: " + std::string(std::strerror(errno)));
         return false;
@@ -613,7 +664,6 @@ static bool writeExport(const char* path, Write write) {
 
 void EngineState::clearClipboard() {
     clipboardTracks.clear();
-    clipboardDuration = 0;
     if (clipboardProject) {
         ProjectFileIO::Get(*clipboardProject).CloseProject();
         clipboardProject.reset();
@@ -646,6 +696,7 @@ void EngineState::detachClipboard() {
 
 void closeProject(EngineState& state) {
     if (!state.project) return;
+    state.clipReader.reset();
     auto& project = *state.project;
     auto& io = ProjectFileIO::Get(project);
     auto& saved = savedTracks(project);
@@ -663,6 +714,7 @@ void closeProject(EngineState& state) {
     saved.reset();
     io.CloseProject();
     state.project.reset();
+    state.projectLock.reset();
 }
 
 static void activateProject(EngineState& state, std::shared_ptr<AudacityProject>& candidate,
@@ -874,7 +926,7 @@ void au_engine_shutdown(void) {
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.initialized) return;
 
-        stopStreamAndReset(st);
+        finishRecordingAndStop(st);
         st.clearClipboard();
         closeProject(st);
         st.effects.clear();
@@ -1070,6 +1122,7 @@ bool au_project_new(double sample_rate) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        requireStoppedRecording(st);
         if (sample_rate != 0 && !validSampleRate(sample_rate)) {
             st.setError("Invalid project sample rate");
             return false;
@@ -1078,6 +1131,59 @@ bool au_project_new(double sample_rate) {
         au_loudness_reset();
         return true;
     } AU_CATCH_ALL_RET(false)
+}
+
+static constexpr int unreadableAudioStorage = -2;
+
+enum class ProjectAccess { Open, SaveAs };
+
+static std::unique_ptr<QLockFile> reserveProject(EngineState& st, const char* path, ProjectAccess access) {
+    QFileInfo target(QString::fromUtf8(path));
+    if (target.isSymLink() && target.exists()) target.setFile(target.canonicalFilePath());
+    // Leave room for Qt's stale-lock cleanup suffix on long project names.
+    // Keep the same convention in the desktop project exporter.
+    auto base = target.fileName();
+    if (base.toUtf8().size() > 230)
+        base = QString::fromLatin1(QCryptographicHash::hash(base.toUtf8(), QCryptographicHash::Sha256).toHex());
+    const auto name = target.absoluteDir().filePath("." + base + ".studio-lock");
+    auto lock = std::make_unique<QLockFile>(name);
+    // A recording session can legitimately last for hours. Let Qt use the
+    // owner's process identity to recognize a lock left by a crashed editor.
+    lock->setStaleLockTime(0);
+    const auto busy = "This project is open in another editor. Close it there or use a different filename.";
+    if (!lock->tryLock(0)) {
+        st.setError(lock->error() == QLockFile::LockFailedError ? busy :
+                    "Cannot reserve this project for editing. Check the folder permissions and available space.");
+        return {};
+    }
+    if (access == ProjectAccess::SaveAs) {
+        // A sync or move may leave the old project's SQLite files behind.
+        // Moving a new database onto them can replay unrelated sample pages
+        // on its first open, even though Save reports success. Check before
+        // opening any writable connection or moving an existing destination.
+        const auto file = target.absoluteFilePath();
+        const QFileInfo wal(file + "-wal");
+        if (QFileInfo::exists(file + "-journal") || wal.size() > 0
+            || (!target.exists() && (wal.exists() || QFileInfo::exists(file + "-shm")))) {
+            st.setError("This name has project recovery files. Save As with a new name and keep the recovery files intact.");
+            return {};
+        }
+    }
+    // Older editors don't create the Studio lock. Check for an active WAL
+    // client before adopting an existing database or moving it aside. Use a
+    // short-lived connection so the engine's checkpoint thread can still run.
+    if (target.exists() && QFileInfo::exists(target.absoluteFilePath() + "-shm")) {
+        sqlite3* db = nullptr;
+        auto close = finally([&] { sqlite3_close(db); });
+        auto rc = sqlite3_open_v2(target.absoluteFilePath().toUtf8().constData(), &db, SQLITE_OPEN_READWRITE, nullptr);
+        if (rc == SQLITE_OK)
+            rc = sqlite3_exec(db, "PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; ROLLBACK;", nullptr, nullptr, nullptr);
+        if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) {
+            st.setError(busy);
+            return {};
+        }
+    }
+    return lock;
 }
 
 // Opening a saved document while ignoring a pending autosave is destructive:
@@ -1094,6 +1200,21 @@ static int projectVersions(const char* path, QTemporaryFile* copy) {
     if (sqlite3_prepare_v2(source, "SELECT EXISTS(SELECT 1 FROM autosave WHERE id=1),"
                            "EXISTS(SELECT 1 FROM project WHERE id=1)", -1, &stmt, nullptr) != SQLITE_OK
         || sqlite3_step(stmt) != SQLITE_ROW) return -1;
+    if (copy) {
+        // A block's declared sample count can be intact even when the pages
+        // containing its audio are missing. Check the audio table on the same
+        // read-only snapshot before AU3 can adopt or compact the project.
+        // Skip this for the separate recovery-options query.
+        sqlite3_stmt* check = nullptr;
+        auto finish = finally([&] { sqlite3_finalize(check); });
+        if (sqlite3_prepare_v2(source, "PRAGMA main.quick_check(sampleblocks)", -1, &check, nullptr)
+            != SQLITE_OK) return -1;
+        const auto status = sqlite3_step(check);
+        if (status == SQLITE_CORRUPT) return unreadableAudioStorage;
+        if (status != SQLITE_ROW) return -1;
+        const auto* result = reinterpret_cast<const char*>(sqlite3_column_text(check, 0));
+        if (!result || sqlite3_stricmp(result, "ok") != 0) return unreadableAudioStorage;
+    }
     if (!sqlite3_column_int(stmt, 0)) return 0;
     const int versions = sqlite3_column_int(stmt, 1) ? 2 : 1;
     if (!copy) return versions;
@@ -1128,6 +1249,7 @@ bool au_project_open_version(const char* path, bool use_autosave) {
     std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
     if (!path || !path[0]) return false;
     try {
+        requireStoppedRecording(st);
         if (sameFile(st.currentProjectPath, path)) {
             st.setError("This project is already open");
             return false;
@@ -1139,6 +1261,10 @@ bool au_project_open_version(const char* path, bool use_autosave) {
         }
         QTemporaryFile copy(QString::fromStdString(st.dataDir) + "/SessionData/Recovered-XXXXXX.aup4unsaved");
         const int versions = projectVersions(path, &copy);
+        if (versions == unreadableAudioStorage) {
+            st.setError("The project’s audio data is incomplete or damaged. Open an intact copy of the project.");
+            return false;
+        }
         if (versions < 0) {
             st.setError("Could not read or copy the project. Check the file, available disk space and whether it is open elsewhere.");
             return false;
@@ -1148,6 +1274,9 @@ bool au_project_open_version(const char* path, bool use_autosave) {
             return false;
         }
         const bool recovering = versions > 0;
+        // Recovery opens a private copy. It never writes back to the source.
+        auto reservation = recovering ? nullptr : reserveProject(st, path, ProjectAccess::Open);
+        if (!recovering && !reservation) return false;
         const auto source = recovering ? copy.fileName().toStdString() : std::string(path);
         auto candidate = AudacityProject::Create();
         auto& io = ProjectFileIO::Get(*candidate);
@@ -1164,6 +1293,15 @@ bool au_project_open_version(const char* path, bool use_autosave) {
             return false;
         }
         auto& tracks = TrackList::Get(*candidate);
+        // Sequence can detect and shorten a damaged channel during decoding.
+        // Stop before stereo repair splits the track or before close can
+        // compact the file around a partially recovered timeline.
+        for (const auto* track : tracks) {
+            if (const auto error = track->GetErrorOpening()) {
+                st.setError(error->translated().toStdString() + " Open an intact copy of the project.");
+                return false;
+            }
+        }
         for (auto* track : tracks) track->LinkConsistencyFix();
         initializeTrackTempo(*candidate);
         if (recovering) io.MarkTemporary();
@@ -1172,6 +1310,7 @@ bool au_project_open_version(const char* path, bool use_autosave) {
         ProjectHistory::Get(*candidate).InitialState();
         conn->Commit();
         activateProject(st, candidate, recovering ? std::string{} : std::string(path));
+        st.projectLock = std::move(reservation);
         au_loudness_reset();
         if (recovering) {
             // The live AU3 connection now owns the temporary database.
@@ -1197,10 +1336,14 @@ bool au_project_save_as(const char* path) {
     std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
     if (!st.project || !path || !path[0]) return false;
     try {
+        if (!st.hasPendingRecording()) requireStoppedRecording(st);
         auto& project = *st.project;
         auto& io = ProjectFileIO::Get(project);
-        const auto destination = sameFile(st.currentProjectPath, path) ? io.GetFileName() : utf8ToWx(path);
-        if (st.recordingTake) stopStreamAndReset(st);
+        const bool inPlace = st.currentProjectPath == path || sameFile(st.currentProjectPath, path);
+        auto reservation = inPlace ? nullptr : reserveProject(st, path, ProjectAccess::SaveAs);
+        if (!inPlace && !reservation) return false;
+        const auto destination = inPlace ? io.GetFileName() : utf8ToWx(path);
+        if (st.hasPendingRecording()) finishRecordingAndStop(st);
         auto& saved = savedTracks(project);
         auto current = TrackList::Get(project).Duplicate();
         SavedMasterEffectList::Get(project).UpdateCopy();
@@ -1212,9 +1355,21 @@ bool au_project_save_as(const char* path) {
                 return false;
             }
         }
-        const bool ok = io.SaveProject(destination, saved.get());
-        if (backup && (ok || io.GetFileName() == destination)) backup->Discard();
+        bool ok = false;
+        // A second storage error can prevent moving a failed first save back
+        // to its temporary path. Never restore over a live database, or delete
+        // the prior project just because the destination is still open.
+        auto protectBackup = finally([&] {
+            if (backup && !ok && (io.GetFileName() == destination || !io.HasConnection())) {
+                const auto safety = backup->Keep();
+                st.setError("Save failed. Your previous project is preserved at " + wxToUtf8(safety) +
+                            ". Try Save As with a new filename.");
+            }
+        });
+        ok = io.SaveProject(destination, saved.get());
         if (ok) {
+            if (backup) backup->Discard();
+            if (reservation) st.projectLock = std::move(reservation);
             st.currentProjectPath = wxToUtf8(destination);
             saved = std::move(current);
             auto& history = ProjectHistory::Get(project);
@@ -1225,7 +1380,13 @@ bool au_project_save_as(const char* path) {
             history.SetDirty(false);
             st.resetRecoveryTimer();
         } else {
-            st.setError(io.GetLastError().translated().toStdString());
+            auto reason = io.GetLastError().translated().toStdString();
+            if (reason.empty()) reason = "Could not save this project.";
+            // SQLite briefly appends -journal while attaching a new database.
+            // The name might fit on its own, but fail with that suffix.
+            if (!inPlace && QFileInfo(QString::fromUtf8(path)).fileName().toUtf8().size() > 247)
+                reason += " Try a shorter project name to leave room for the database journal.";
+            st.setError(reason);
         }
         return ok;
     } AU_CATCH_ALL_RET(false)
@@ -1469,17 +1630,132 @@ char* au_state_snapshot_json(void) {
 // Import & Export (ALL AU3 Formats)
 // ============================================================================
 
+// Xing/Info can declare the byte count of the MPEG audio alone. Skip the
+// leading ID3v2 tag (possibly containing a large picture) before comparing.
+// Never estimate a VBR file's length from its first frame's bitrate.
+static bool incompleteMp3(QFile& file, const QByteArray& header) {
+    qint64 offset = 0;
+    if (header.startsWith("ID3")) {
+        for (int i = 6; i < 10; ++i) {
+            if (header[i] & 0x80) return false;
+            offset = (offset << 7) | header[i];
+        }
+        offset += 10;
+        if (header[3] == 4 && (header[5] & 0x10)) offset += 10;
+    }
+    if (!file.seek(offset)) return false;
+    const auto frame = file.read(52);
+    if (frame.size() < 52 || quint8(frame[0]) != 0xff || (frame[1] & 0xe6) != 0xe2) return false;
+    const bool v1 = (frame[1] & 0x18) == 0x18;
+    const bool mono = (frame[3] & 0xc0) == 0xc0;
+    const int pos = 4 + (v1 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+    const auto label = frame.mid(pos, 4);
+    if (label != "Xing" && label != "Info") return false;
+    const auto flags = qFromBigEndian<quint32>(frame.constData() + pos + 4);
+    if (!(flags & 2)) return false;
+    const auto size = qFromBigEndian<quint32>(frame.constData() + pos + ((flags & 1) ? 12 : 8));
+    if (size == 0xffffffff || size <= file.size() - offset || size == file.size()) return false;
+    // A trailing ID3v1 tag indicates a completed, possibly retagged file.
+    return !file.seek(file.size() - 128) || file.read(3) != "TAG";
+}
+
+// Some readers return a successful import of the available prefix of a
+// partial download. Check explicit audio lengths *after* the reader has
+// handled cloud placeholders and before attaching any tracks to the project.
+static bool incompleteAudio(const char* path, const TrackHolders& tracks) {
+    QFile file(QString::fromUtf8(path));
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const auto header = file.read(42);
+    if (header.size() < 12) return false;
+    const auto bytes = file.size();
+    if (header.startsWith("ID3") || quint8(header[0]) == 0xff)
+        return incompleteMp3(file, header);
+    if (header.startsWith("fLaC") && header.size() == 42 && (header[4] & 0x7f) == 0
+        && header.mid(5, 3) == QByteArray("\0\0\x22", 3)) {
+        // STREAMINFO encodes the sample rate and total frames in one field.
+        // A zero frame count means the encoder did not know the duration.
+        const auto info = qFromBigEndian<quint64>(header.constData() + 18);
+        const auto expected = static_cast<long long>(info & 0xfffffffffULL);
+        for (const auto& tr : tracks) {
+            const auto wave = std::dynamic_pointer_cast<WaveTrack>(tr);
+            if (!wave || wave->GetRate() != (info >> 44)) continue;
+            long long frames = 0;
+            for (const auto& clip : wave->Intervals()) frames += clip->GetVisibleSampleCount().as_long_long();
+            if (frames < expected) return true;
+        }
+        return false;
+    }
+    if (header.startsWith("OggS")) {
+        // A page has a 27-byte header, up to 255 lacing values, and at
+        // most 255 bytes per segment. Only inspect the same logical stream.
+        constexpr auto maxPage = 27 + 255 * 256;
+        if (!file.seek(std::max<qint64>(0, bytes - maxPage))) return false;
+        const auto tail = file.read(maxPage);
+        const auto pos = tail.lastIndexOf("OggS");
+        if (pos < 0 || pos + 27 > tail.size() || tail[pos + 4] != 0
+            || tail.mid(pos + 14, 4) != header.mid(14, 4)) return false;
+        const auto segments = static_cast<quint8>(tail[pos + 26]);
+        auto end = pos + 27 + segments;
+        if (end > tail.size()) return true;
+        for (int i = 0; i < segments; ++i) end += static_cast<quint8>(tail[pos + 27 + i]);
+        return end > tail.size();
+    }
+
+    const auto type = header.mid(8, 4);
+    const bool rf64 = (header.startsWith("RF64") || header.startsWith("BW64"))
+        && type == "WAVE" && header.size() >= 36 && header.mid(12, 4) == "ds64"
+        && qFromLittleEndian<quint32>(header.constData() + 16) >= 28;
+    const bool wav = (header.startsWith("RIFF") || rf64) && type == "WAVE";
+    const bool aiff = header.startsWith("FORM") && (type == "AIFF" || type == "AIFC");
+    const auto first = header.mid(4, 4);
+    const bool mp4 = first == "ftyp" || first == "mdat" || first == "moov" || first == "wide";
+    if (!wav && !aiff && !mp4) return false;
+    // Skip metadata without reading it. A missing final pad byte, a partial
+    // tag or an unknown streaming size is not evidence of missing audio.
+    const auto payload = wav ? "data" : aiff ? "SSND" : "mdat";
+    qint64 pos = mp4 ? 0 : 12;
+    for (int i = 0; i < 4096 && pos <= bytes - 8; ++i) {
+        if (!file.seek(pos)) break;
+        const auto chunk = file.read(16);
+        if (chunk.size() < 8) break;
+        const auto tag = chunk.mid(mp4 ? 4 : 0, 4);
+        const auto p = chunk.constData() + (mp4 ? 0 : 4);
+        quint64 size = wav ? qFromLittleEndian<quint32>(p) : qFromBigEndian<quint32>(p);
+        if (mp4) {
+            if (size == 1 && chunk.size() == 16) size = qFromBigEndian<quint64>(p + 8);
+            if (size < 8) break; // Includes size zero, which extends to EOF.
+        } else {
+            // RF64 uses a placeholder even for a finalized take. ds64
+            // carries the data length, excluding the chunk header and pad.
+            if (rf64 && tag == payload && size == 0xffffffff) {
+                const auto data = qFromLittleEndian<quint64>(header.constData() + 28);
+                return data != ~quint64(0) && data > static_cast<quint64>(bytes - pos - 8);
+            }
+            if (size == 0xffffffff || size == 0x7fffffff) break;
+            size += 8;
+        }
+        if (size > static_cast<quint64>(bytes - pos)) return tag == payload;
+        pos += static_cast<qint64>(size) + (!mp4 && (size & 1));
+    }
+    return false;
+}
+
 static bool decodeAudioFile(AudacityProject& project, const char* path, TrackHolders& tracks,
                             Tags& tags, std::string& reason) {
     auto& factory = WaveTrackFactory::Get(project);
     const auto wxPath = utf8ToWx(path);
+    const auto name = wxToUtf8(wxFileName(wxPath).GetFullName());
+    const auto complete = [&] {
+        if (!incompleteAudio(path, tracks)) return true;
+        reason = "Incomplete audio in “" + name + "”. Download it again or export a WAV or AIFF from the original.";
+        return false;
+    };
 #ifdef __APPLE__
     auto native = readNativeAudio(path, factory, tags);
-    if (native.track) {
-        tracks.push_back(std::move(native.track));
-        return true;
+    if (!native.tracks.empty()) {
+        for (auto& track : native.tracks) tracks.push_back(std::move(track));
+        return complete();
     }
-    const auto name = wxToUtf8(wxFileName(wxPath).GetFullName());
     if (native.result == NativeImport::ReadFailed) {
         reason = "Couldn’t read all of “" + name + "”. Download it again or export a WAV or AIFF from the original.";
         return false;
@@ -1491,7 +1767,7 @@ static bool decodeAudioFile(AudacityProject& project, const char* path, TrackHol
     HeadlessImportProgress progress;
     std::optional<LibFileFormats::AcidizerTags> acidTags;
     if (Importer::Get().Import(project, wxPath, &progress, &factory, tracks, &tags, acidTags, errMsg)
-        && !tracks.empty()) return true;
+        && !tracks.empty()) return complete();
 
 #ifdef __APPLE__
     // AU3 can infer a missing FFmpeg library from the suffix alone. Prefer
@@ -1517,6 +1793,7 @@ bool au_import_file(const char* path, int64_t target_track_id, double insert_tim
     if (!st.project || !path || !path[0]) return false;
 
     try {
+        requireStoppedRecording(st);
         auto* target = target_track_id >= 0 ? st.findWaveTrack(target_track_id) : nullptr;
         if ((target_track_id >= 0 && !target) || !std::isfinite(insert_time) || insert_time < 0) {
             st.setError("Invalid destination track or insertion time");
@@ -1548,8 +1825,10 @@ bool au_import_file(const char* path, int64_t target_track_id, double insert_tim
             if (insert_time > 0.0) {
                 wt->MoveTo(insert_time);
             }
+            auto name = baseName;
+            if (newTracks.size() > 1) name += wxString::Format(wxT(" · %d"), int(imported + 1));
             for (auto clip : wt->Intervals()) {
-                if (clip && clip->GetName().empty()) clip->SetName(baseName);
+                if (clip && clip->GetName().empty()) clip->SetName(name);
             }
             if (target) {
                 for (const auto& clip : wt->Intervals()) {
@@ -1561,7 +1840,7 @@ bool au_import_file(const char* path, int64_t target_track_id, double insert_tim
                 }
                 for (const auto& clip : wt->Intervals()) target->InsertInterval(clip, true);
             } else {
-                wt->SetName(baseName);
+                wt->SetName(name);
                 trackList.Add(wt);
             }
             ++imported;
@@ -1593,6 +1872,7 @@ bool au_import_stems(const char* const* paths, const char* const* names, int cou
     }
 
     try {
+        requireStoppedRecording(st);
         // Decode every file before attaching any track so a failure
         // leaves the project unchanged (no half-import).
         std::vector<std::pair<std::shared_ptr<WaveTrack>, std::string>> decoded;
@@ -1633,6 +1913,7 @@ bool au_import_raw(const char* path, int channels, double sample_rate, int encod
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        requireStoppedRecording(st);
         if (!st.project || !path || channels < 1 || channels > 2 || !validSampleRate(sample_rate) || byte_offset < 0) {
             st.setError("Invalid raw import parameters");
             return false;
@@ -1800,7 +2081,7 @@ static double audibleExportEnd(const TrackList& tracks, bool selectedOnly) {
 
 static bool doExportRange(AudacityProject& project, const char* path, const char* format_id,
                           double sample_rate, int channels, bool use_time_range, bool selected_tracks_only,
-                          double t0, double t1, bool floatWave = false) {
+                          double t0, double t1, const char* options) {
     auto& reg = ExportPluginRegistry::Get();
     auto [plugin, fmtIdx] = reg.FindFormat(utf8ToWx(format_id && format_id[0] ? format_id : "WAV"));
     if (!plugin) {
@@ -1827,8 +2108,31 @@ static bool doExportRange(AudacityProject& project, const char* path, const char
         EngineState::get().setError("Invalid export sample rate or channel count");
         return false;
     }
+    const auto format = plugin->GetFormatInfo(fmtIdx).format;
+    const bool pcm = format == "WAV" || format == "AIFF";
+    // The headless PCM editor starts at the first libsndfile encoding,
+    // which is signed 8-bit for AIFF. Select the delivery depth explicitly.
+    int depth = pcm ? 16 : 0;
+    rapidjson::Document opts;
+    if (options && *options && !opts.Parse(options).HasParseError() && opts.IsObject()) {
+        if (opts.HasMember("bitDepth")) {
+            const auto& value = opts["bitDepth"];
+            depth = value.IsInt() ? value.GetInt() : 0;
+            if ((!pcm && format != "FLAC") || (depth != 16 && depth != 24 && !(pcm && depth == 32))) {
+                EngineState::get().setError("Unsupported bit depth for the selected export format");
+                return false;
+            }
+        } else if (format == "WAV" && opts.HasMember("float32") && opts["float32"].IsBool() && opts["float32"].GetBool()) {
+            // Existing desktop intermediate renders request floating point this way.
+            depth = 32;
+        }
+    }
     auto editor = plugin->CreateOptionsEditor(fmtIdx, nullptr);
     ExportProcessor::Parameters params;
+    if (depth && !editor) {
+        EngineState::get().setError("Cannot set the requested export bit depth");
+        return false;
+    }
     if (editor) {
         const auto rates = editor->GetSampleRateList();
         if (!rates.empty() && std::find(rates.begin(), rates.end(), rate) == rates.end()) {
@@ -1842,13 +2146,20 @@ static bool doExportRange(AudacityProject& project, const char* path, const char
                 return std::abs(rate - a) < std::abs(rate - b);
             });
         }
-        // Intermediate desktop renders must preserve quiet material and
-        // samples over 0 dBFS. Leave the normal export defaults unchanged.
-        if (floatWave && !editor->SetValue(SF_FORMAT_WAV, int(SF_FORMAT_FLOAT))) {
-            EngineState::get().setError("Float WAV export is unavailable");
-            return false;
+        if (format == "FLAC" && depth) {
+            const auto config = R"({"level":5,"bit_depth":)" + std::to_string(depth) + "}";
+            if (!plugin->ParseConfig(fmtIdx, config, params)) {
+                EngineState::get().setError("Cannot set the requested FLAC bit depth");
+                return false;
+            }
+        } else {
+            const int encoding = depth == 32 ? SF_FORMAT_FLOAT : depth == 24 ? SF_FORMAT_PCM_24 : SF_FORMAT_PCM_16;
+            if (pcm && !editor->SetValue(format == "WAV" ? SF_FORMAT_WAV : SF_FORMAT_AIFF, encoding)) {
+                EngineState::get().setError("Cannot set the requested PCM bit depth");
+                return false;
+            }
+            params = ExportUtils::ParametersFromEditor(*editor);
         }
-        params = ExportUtils::ParametersFromEditor(*editor);
     }
 
     return writeExport(path, [&](const wxString& staged) {
@@ -1878,12 +2189,9 @@ bool au_export_audio_ex(const char* path, const char* format_id, double sample_r
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !path || !path[0]) return false;
-        rapidjson::Document opts;
-        const bool floatWave = format_id && std::string_view(format_id) == "WAV" && options
-            && !opts.Parse(options).HasParseError() && opts.IsObject() && opts.HasMember("float32")
-            && opts["float32"].IsBool() && opts["float32"].GetBool();
+        requireStoppedRecording(st);
         return doExportRange(*st.project, path, format_id, sample_rate, channels,
-                             use_time_range, selected_tracks_only, t0, t1, floatWave);
+                             use_time_range, selected_tracks_only, t0, t1, options);
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -1894,11 +2202,12 @@ bool au_export_audio(const char* path, const char* format_id, double sample_rate
                               selection_only, false, t0, t1, options_json);
 }
 
-bool au_export_multiple_by_tracks(const char* dir_path, const char* format_id, double sample_rate, const char*) {
+bool au_export_multiple_by_tracks(const char* dir_path, const char* format_id, double sample_rate, const char* options) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !dir_path || !dir_path[0]) return false;
+        requireStoppedRecording(st);
 
         auto& tracks = TrackList::Get(*st.project);
         std::vector<std::pair<Track*, bool>> savedSel;
@@ -1927,7 +2236,7 @@ bool au_export_multiple_by_tracks(const char* dir_path, const char* format_id, d
             if (rawName.empty()) rawName = "Track_" + std::to_string(idx);
             std::string outPath = uniqueExportPath(usedNames, rawName, dir_path, ext);
             if (!doExportRange(*st.project, outPath.c_str(), format_id, sample_rate, static_cast<int>(wt->NChannels()),
-                               true, true, wtStart, wtEnd)) {
+                               true, true, wtStart, wtEnd, options)) {
                 allOk = false;
             } else {
                 ++exported;
@@ -1946,11 +2255,12 @@ bool au_export_multiple_by_labels(const char* dir_path, const char* format_id, d
     return au_export_multiple_by_labels_ex(dir_path, format_id, sample_rate, 2, options);
 }
 
-bool au_export_multiple_by_labels_ex(const char* dir_path, const char* format_id, double sample_rate, int channels, const char*) {
+bool au_export_multiple_by_labels_ex(const char* dir_path, const char* format_id, double sample_rate, int channels, const char* options) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         if (!st.project || !dir_path || !dir_path[0]) return false;
+        requireStoppedRecording(st);
 
         auto& tracks = TrackList::Get(*st.project);
         std::string ext = "wav";
@@ -1994,7 +2304,7 @@ bool au_export_multiple_by_labels_ex(const char* dir_path, const char* format_id
             if (rawName.empty()) rawName = "Marker_" + std::to_string(i + 1);
             std::string outPath = uniqueExportPath(usedNames, rawName, dir_path, ext);
             // Export ALL unmuted tracks in each marker range (selected_tracks_only = false!)
-            if (!doExportRange(*st.project, outPath.c_str(), format_id, sample_rate, channels, true, false, t0, t1)) {
+            if (!doExportRange(*st.project, outPath.c_str(), format_id, sample_rate, channels, true, false, t0, t1, options)) {
                 allOk = false;
             } else {
                 ++exported;

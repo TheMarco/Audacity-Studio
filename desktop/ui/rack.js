@@ -95,11 +95,14 @@ export function removeChain(store,name){
     return true;
   }catch{return false}
 }
-export function coefficients(rack=[]){
+export function coefficients(rack=[],sampleRate=48000){
   if(!validRack(rack))throw Error('Check the values in your effects rack.');
   return rack.filter(s=>!s.bypass).map(({type,hz,q,db})=>{
     if(type==='gain')return [10**(db/20),0,0,0,0];
-    const w=2*Math.PI*hz/48000,c=Math.cos(w),a=Math.sin(w)/(2*q),v=10**(db/40);
+    // The native mixer and offline rendering run at 48 kHz. A live Web
+    // Audio context runs at the device rate, which can also be below 44.1 kHz.
+    const cutoff=Math.min(hz,sampleRate/2-1);
+    const w=2*Math.PI*cutoff/sampleRate,c=Math.cos(w),a=Math.sin(w)/(2*q),v=10**(db/40);
     const k=type==='peak'?a/v:a;
     const numerator=type==='highpass'?[(1+c)/2,-1-c,(1+c)/2]:
       type==='lowpass'?[(1-c)/2,1-c,(1-c)/2]:
@@ -108,7 +111,7 @@ export function coefficients(rack=[]){
   });
 }
 export function connectRack(ctx,source,rack,dest){
-  for(const [b0,b1,b2,a1,a2] of coefficients(rack)){
+  for(const [b0,b1,b2,a1,a2] of coefficients(rack,ctx.sampleRate)){
     const node=ctx.createIIRFilter([b0,b1,b2],[1,a1,a2]);
     source.connect(node);source=node;
   }

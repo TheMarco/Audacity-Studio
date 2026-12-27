@@ -5,6 +5,7 @@
 #include "scope_buffer.h"
 
 #include <QCoreApplication>
+#include <QLockFile>
 #include <QString>
 
 #include <rapidjson/document.h>
@@ -282,6 +283,9 @@ struct RegisteredEffectEntry {
     EffectSettings settings;
 };
 
+struct ClipReadCursor;
+class RecordingWriter;
+
 struct EngineState {
     bool initialized = false;
     std::string resourcesDir;
@@ -294,6 +298,9 @@ struct EngineState {
     char qtArg0[32] = "AudacityStudio";
     char* qtArgv[2] = { qtArg0, nullptr };
     std::unique_ptr<QCoreApplication> qtApp;
+    // The engine has one editable project. Keep its path reserved through
+    // close and compaction, even between SQLite transactions.
+    std::unique_ptr<QLockFile> projectLock;
 
     std::unique_ptr<EngineBasicUI> basicUI;
     EngineSettings* settingsRaw = nullptr; // owned by Prefs
@@ -331,12 +338,29 @@ struct EngineState {
     double loopEnd = 0.0;
     double playheadFallback = 0.0;
     int activeStreamToken = -1;
+    bool recordingInterrupted = false;
+    double firstRecordingDropout = -1;
     struct RecordingTake {
         std::shared_ptr<WaveTrack> track;
         std::shared_ptr<WaveClip> clip;
         bool createdTrack;
         bool pendingEdits = false;
         bool writeFailed = false;
+        using Clock = std::chrono::steady_clock;
+        Clock::time_point lastInput = Clock::now();
+        unsigned inputBlocks = 0;
+        std::shared_ptr<RecordingWriter> writer{};
+
+        bool inputStalled(unsigned blocks, bool paused, Clock::time_point now) {
+            // Count accepted buffers, including silence. Never use the output
+            // playhead for this since a backing track can keep it moving.
+            if (paused || blocks != inputBlocks) {
+                lastInput = now;
+                inputBlocks = blocks;
+                return false;
+            }
+            return now - lastInput >= std::chrono::seconds(blocks ? 3 : 10);
+        }
     };
     std::optional<RecordingTake> recordingTake;
     bool hasPendingRecording() const { return recordingTake && recordingTake->writeFailed; }
@@ -348,13 +372,14 @@ struct EngineState {
     // Retain WaveTrack shared_ptrs for the duration of active playback so StretchingSequence's
     // `const PlayableSequence& mSequence` reference can NEVER dangle!
     std::vector<std::shared_ptr<const WaveTrack>> retainedPlaybackTracks;
+    // Keep at most one in-progress pitch processor between staging blocks.
+    std::shared_ptr<ClipReadCursor> clipReader;
 
     // Sample blocks share the current database until we leave that project.
     std::shared_ptr<AudacityProject> clipboardProject;
     void detachClipboard();
     void clearClipboard();
     std::vector<Track::Holder> clipboardTracks;
-    double clipboardDuration = 0.0;
 
     // Effects registry (Built-in + AudioUnit + VST3 + Nyquist)
     std::unique_ptr<BuiltinEffectsModule> builtinModule;
@@ -379,6 +404,7 @@ struct EngineState {
     void pushMixerUndo(const std::string& control, int64_t trackId);
     void restoreHistory(unsigned int index);
     void resetRecoveryTimer(bool pending = false);
+    bool recoveryWriteFailed() const;
     void flushPendingRecovery();
     void markDirty();
     void collapseSelectionAt(double t);
@@ -430,7 +456,9 @@ void initializeTrackTempo(AudacityProject& project);
 TrackListHolder& savedTracks(AudacityProject& project);
 bool setTrackColor(Track& track, int color);
 int trackColor(Track& track, int fallback);
+void requireStoppedRecording(const EngineState& state);
 void stopStreamAndReset(EngineState& state);
+void finishRecordingAndStop(EngineState& state);
 void appendEffectMessage(const std::string& msg);
 const std::string& getLastEffectMessage();
 void clearLastEffectMessage();

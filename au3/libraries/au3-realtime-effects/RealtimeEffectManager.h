@@ -135,7 +135,7 @@ private:
 
     friend RealtimeEffects::ProcessingScope;
 
-    void ProcessStart(bool suspended);
+    void ProcessStart(bool suspended, bool afterSeek);
 
     /*! @copydoc ProcessScope::Process */
     size_t Process(bool suspended, const ChannelGroup* group, float* const* buffers, float* const* scratch, float* dummy, unsigned nBuffers,
@@ -248,11 +248,11 @@ class ProcessingScope
 public:
     //! Require a prior InializationScope to ensure correct nesting
     explicit ProcessingScope(InitializationScope&,
-                             std::weak_ptr<AudacityProject> wProject)
+                             std::weak_ptr<AudacityProject> wProject, bool afterSeek = false)
         : mwProject{move(wProject)}
     {
         if (auto pProject = mwProject.lock()) {
-            RealtimeEffectManager::Get(*pProject).ProcessStart(mSuspended);
+            RealtimeEffectManager::Get(*pProject).ProcessStart(mSuspended, afterSeek);
         }
     }
 

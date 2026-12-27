@@ -159,7 +159,10 @@ WaveTrack::IntervalHolder GetRenderedCopy(
     const auto samplePeriod = 1. / interval.GetRate();
     dstEnvelope->CollapseRegion(
         originalPlayEndTime, interval.GetSequenceEndTime() + samplePeriod, samplePeriod);
-    dstEnvelope->CollapseRegion(0, originalPlayStartTime, samplePeriod);
+    // CollapseRegion takes absolute times. A trimmed clip moved toward the
+    // start of the project can have a negative sequence offset. Leaving that
+    // hidden prefix in the envelope moves its points beyond the new audio.
+    dstEnvelope->CollapseRegion(dstEnvelope->GetOffset(), originalPlayStartTime, samplePeriod);
     dstEnvelope->SetOffset(originalPlayStartTime);
     dst->SetEnvelope(move(dstEnvelope));
     dst->SetColorIndex(interval.GetColorIndex());
@@ -1187,6 +1190,11 @@ Track::Holder WaveTrack::Copy(double t0, double t1, bool forClipboard) const
     // If for the clipboard, then this is definitely not a backup action.
     // MH: And if it isn't ?..
     const auto backup = !forClipboard;
+    if (forClipboard) {
+        // Cut and Clear use these same track-frame boundaries.
+        t0 = SnapToSample(t0);
+        t1 = SnapToSample(t1);
+    }
     auto newTrack = EmptyCopy(NChannels());
     for (const auto pClip : Intervals()) {
         // PRL:  Why shouldn't cutlines be copied and pasted too?  I don't know,
@@ -1196,6 +1204,18 @@ Track::Holder WaveTrack::Copy(double t0, double t1, bool forClipboard) const
             continue;
         } else if (t0 <= pClip->GetPlayStartTime() && t1 >= pClip->GetPlayEndTime()) {
             newTrack->CopyWholeClip(*pClip, t0, forClipboard, backup);
+        } else if (forClipboard && pClip->GetStretchRatio() != 1.0) {
+            // A valid timeline range may be shorter than one source sample.
+            // Keep the underlying blocks and trim to the exact play region.
+            const auto start = std::max(t0, pClip->GetPlayStartTime());
+            const auto end = std::min(t1, pClip->GetPlayEndTime());
+            if (end > start) {
+                auto part = WaveClip::NewSharedFrom(*pClip, GetSampleBlockFactory(), false, false);
+                part->TrimLeftTo(start);
+                part->TrimRightTo(end);
+                part->ShiftBy(-t0);
+                newTrack->InsertInterval(std::move(part), false, false);
+            }
         } else if (pClip->CountSamples(t0, t1) >= 1) {
             newTrack->CopyPartOfClip(*pClip, t0, t1, forClipboard, backup);
         }
@@ -1719,10 +1739,15 @@ void WaveTrack::HandleClear(double t0, double t1, bool addCutLines,
                 newClip->ClearAndAddCutLine(t0, t1);
                 clipsToAdd.push_back(move(newClip));
             } else {
-                if (split || clearByTrimming) {
+                // A timeline sample need not coincide with a source sample
+                // on a stretched clip. Deleting rounded source samples and
+                // then shifting the next clip by the timeline duration can
+                // create an overlap or gap. Keep both sides in timeline time.
+                const bool stretchedRipple = moveClips && t1 > t0 && clip->GetStretchRatio() != 1.0;
+                if (split || clearByTrimming || stretchedRipple) {
                     // Three cases:
 
-                    if (clip->BeforePlayRegion(t0)) {
+                    if (clip->AtOrBeforePlayRegion(t0)) {
                         // Delete from the left edge
 
                         // Don't modify this clip in place, because we want a strong
@@ -1805,7 +1830,7 @@ void WaveTrack::HandleClear(double t0, double t1, bool addCutLines,
     }
 }
 
-void WaveTrack::PasteWaveTrack(double t0, const WaveTrack& other, bool merge, bool moveClips)
+double WaveTrack::PasteWaveTrack(double t0, const WaveTrack& other, bool moveClips)
 {
     // Get a modifiable copy of `src` because it may come from another project
     // with different tempo, making boundary queries incorrect.
@@ -1814,10 +1839,32 @@ void WaveTrack::PasteWaveTrack(double t0, const WaveTrack& other, bool merge, bo
         THROW_INCONSISTENCY_EXCEPTION;
     }
     const auto copyHolder = other.DuplicateWithOtherTempo(*tempo);
-    PasteWaveTrackAtSameTempo(t0, *copyHolder, merge, moveClips);
+    return PasteWaveTrackAtSameTempo(t0, *copyHolder, false, moveClips);
 }
 
-void WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, bool merge, bool moveClips)
+// The pasted interval and the resampled sequence are rounded separately.
+// With stretch enabled the sequence may end a frame before the interval.
+// Extend only that last fraction with silence, never retime the recording.
+static void alignResampledPaste(WaveClip& clip, double origin, double start, double end)
+{
+    clip.SetSequenceStartTime(origin);
+    clip.SetTrimLeft(start - origin);
+    clip.SetTrimRight(0);
+    if (end <= start || clip.IsEmpty()) {
+        throw SimpleMessageBoxException{
+            ExceptionType::BadUserAction,
+            TranslatableString("wave-track", "A copied clip is shorter than one sample at the destination rate.")
+        };
+    }
+    const auto missing = std::round((end - clip.GetPlayEndTime()) * clip.GetRate());
+    if (missing > 0) {
+        const auto extra = sampleCount{ std::ceil(missing / clip.GetStretchRatio()) };
+        clip.InsertSilence(clip.GetSequenceEndTime(), clip.SamplesToTime(extra));
+    }
+    clip.TrimRightTo(end);
+}
+
+double WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, bool merge, bool moveClips)
 {
     const auto otherNChannels = other.NChannels();
     assert(otherNChannels == NChannels());
@@ -1827,8 +1874,18 @@ void WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, boo
     const auto startTime = other.GetStartTime();
     const auto endTime = other.GetEndTime();
 
-    const auto insertDuration = endTime;
     auto& track = *this;
+    const auto rate = track.GetRate();
+    const bool convert = moveClips && other.GetRate() != rate;
+    // Convert each clipboard boundary once, before adding the cursor.
+    // Otherwise Resample rounds the cursor on the source grid, while the
+    // following clips each round a fractional shift on the target grid.
+    const auto targetTime = [&](double time) {
+        return convert
+               ? std::floor(other.TimeToLongSamples(time).as_double() * rate / other.GetRate() + .5) / rate
+               : time;
+    };
+    const auto insertDuration = targetTime(endTime);
     //
     // Pasting is a bit complicated, because with the existence of multiclip mode,
     // we must guess the behaviour the user wants.
@@ -1851,10 +1908,11 @@ void WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, boo
     //
 
     if (other.GetNumClips() == 0) {
-        return;
+        return track.SnapToSample(t0);
     }
 
     t0 = track.SnapToSample(t0);
+    const auto cursor = track.SnapToSample(t0 + insertDuration);
 
     //wxPrintf("paste: we have at least one clip\n");
 
@@ -1870,15 +1928,17 @@ void WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, boo
     const bool singleClipMode
         =other.GetNumClips() == 1
           && std::abs(startTime) < track.LongSamplesToTime(1) * 0.5
+          // Merging into a stretched source rounds the pasted duration
+          // again. Split at the cursor to preserve alignment instead.
+          && (!moveClips || otherFirstClip->GetStretchRatio() == 1.0)
           && pitchAndSpeedMatch && merge;
 
-    const auto rate = track.GetRate();
     if (insertDuration != 0 && track.TimeToLongSamples(insertDuration) == 0) {
         // PRL:  I added this check to avoid violations of preconditions in other WaveClip and Sequence
         // methods, but allow the value 0 so I don't subvert the purpose of commit
         // 739422ba70ceb4be0bb1829b6feb0c5401de641e which causes append-recording always to make
         // a new clip.
-        return;
+        return t0;
     }
 
     // Make room for the pasted data
@@ -1942,7 +2002,7 @@ void WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, boo
                 bool success = insideClip->Paste(t0, *pClip);
                 assert(success);
             }
-            return;
+            return cursor;
         }
         // Just fall through and exhibit NEW behaviour
     }
@@ -1956,13 +2016,21 @@ void WaveTrack::PasteWaveTrackAtSameTempo(double t0, const WaveTrack& other, boo
                               ? track.MakeNewClipName()
                               : clip->GetName();
             const auto oldPlayStart = clip->GetPlayStartTime();
-            const auto newSequenceStart
-                =(oldPlayStart + t0) - clip->GetTrimLeft();
+            const auto newSequenceStart = convert ? clip->GetSequenceStartTime()
+                                                  : (oldPlayStart + t0) - clip->GetTrimLeft();
             const auto newClip = CreateClip(newSequenceStart, name, clip.get());
             newClip->Resample(rate);
+            if (convert) {
+                // Split clips share a sequence origin (often negative).
+                // Round it with the same tie rule as both visible edges
+                // so the halves read consecutive samples.
+                alignResampledPaste(*newClip, t0 + targetTime(clip->GetSequenceStartTime()),
+                                    t0 + targetTime(oldPlayStart), t0 + targetTime(clip->GetPlayEndTime()));
+            }
             track.InsertInterval(move(newClip), false);
         }
     }
+    return cursor;
 }
 
 bool WaveTrack::RateConsistencyCheck() const
@@ -2078,9 +2146,7 @@ void WaveTrack::ApplyPitchAndSpeed(
 void WaveTrack::Paste(double t0, const Track& src, bool moveClips)
 {
     if (const auto other = dynamic_cast<const WaveTrack*>(&src)) {
-        // We always create a new clip on paste
-        constexpr auto merge = false;
-        PasteWaveTrack(t0, *other, merge, moveClips);
+        PasteWaveTrack(t0, *other, moveClips);
     } else {
         // THROW_INCONSISTENCY_EXCEPTION; // ?
         (void)0;// Empty if intentional.

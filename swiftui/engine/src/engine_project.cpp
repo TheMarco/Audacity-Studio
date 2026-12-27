@@ -24,6 +24,7 @@ struct StudioProject final : ClientData::Base {
     TrackListHolder saved;
     float masterGainDb = 0;
     bool recoveryPending = false;
+    bool recoveryFailed = false;
     std::chrono::steady_clock::time_point nextRecovery{};
 };
 
@@ -198,7 +199,12 @@ void EngineState::pushMixerUndo(const std::string& control, int64_t trackId) {
 void EngineState::resetRecoveryTimer(bool pending) {
     auto& settings = studio(*project);
     settings.recoveryPending = pending;
+    if (!pending) settings.recoveryFailed = false;
     settings.nextRecovery = {};
+}
+
+bool EngineState::recoveryWriteFailed() const {
+    return project && studio(*project).recoveryFailed;
 }
 
 void EngineState::flushPendingRecovery() {
@@ -211,14 +217,19 @@ void EngineState::flushPendingRecovery() {
     // Save the first fader movement immediately. The event pump picks up
     // the last movement even when a short drag ends between writes.
     settings.nextRecovery = now + std::chrono::milliseconds(250);
-    auto& io = ProjectFileIO::Get(*project);
-    const bool dirty = UndoManager::Get(*project).UnsavedChanges();
-    if (dirty ? io.AutoSave() : (!io.IsModified() || io.AutoSaveDelete())) {
-        settings.recoveryPending = false;
-    } else {
-        settings.nextRecovery = now + std::chrono::seconds(5);
-        setError("Could not update project recovery data. Save a copy of the project.");
+    try {
+        auto& io = ProjectFileIO::Get(*project);
+        const bool dirty = UndoManager::Get(*project).UnsavedChanges();
+        if (dirty ? io.AutoSave() : (!io.IsModified() || io.AutoSaveDelete())) {
+            settings.recoveryPending = settings.recoveryFailed = false;
+            return;
+        }
+    } catch (...) {
+        // Undo history already contains this edit. Retry the recovery write
+        // separately, just as for a write that returned false.
     }
+    settings.recoveryFailed = true;
+    settings.nextRecovery = now + std::chrono::seconds(5);
 }
 
 void EngineState::restoreHistory(unsigned int index) {

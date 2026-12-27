@@ -1,7 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {slot,coefficients,validRack,FACTORY_PRESETS,factoryPreset,readChains,saveChain,removeChain,chainsDamaged,CHAIN_STORE_KEY} from '../ui/rack.js';
+import {slot,coefficients,connectRack,validRack,FACTORY_PRESETS,factoryPreset,readChains,saveChain,removeChain,chainsDamaged,CHAIN_STORE_KEY} from '../ui/rack.js';
 import {pack,unpackSession,makeTrack} from '../ui/session.js';
+test('compatibility playback places the hum notch at 60 Hz on each device',()=>{
+  const rack=[slot('notch')];
+  assert.deepEqual(coefficients(rack),coefficients(rack,48000));
+  for(const sampleRate of [32000,44100,48000,88200,96000]){
+    const node={connect(){}};
+    let frequency;
+    connectRack({sampleRate,createIIRFilter([a,b]){
+      frequency=Math.acos(-b/(2*a))*sampleRate/(2*Math.PI);
+      return node;
+    }},node,rack,node);
+    assert.ok(Math.abs(frequency-60)<1e-6);
+    const [high]=coefficients([{...slot('lowpass'),hz:22000}],sampleRate);
+    assert.ok(Math.abs(high[4])<1 && Math.abs(high[3])<1+high[4]);
+  }
+});
 test('rack validates, round-trips both targets and ignores bypassed stages',()=>{
   const t=makeTrack('test',[Float32Array.of(1,-1)]);
   t.rack=[slot('notch'),{...slot('peak'),bypass:true}];

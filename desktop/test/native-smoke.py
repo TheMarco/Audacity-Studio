@@ -43,8 +43,8 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
         assert not reply["result"].get("isError"), reply
         return reply["result"]
 
-    def call(name, **kwargs):
-        return request("tools/call", dict(name=name, arguments=kwargs))["structuredContent"]
+    def call(tool, **kwargs):
+        return request("tools/call", dict(name=tool, arguments=kwargs))["structuredContent"]
 
     try:
         init = request("initialize", dict(protocolVersion="2025-06-18",
@@ -59,6 +59,10 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
         assert call("studio_state")["tracks"] == []
         demo = call("studio_demo")
         assert len(demo["tracks"]) == 4
+        assert demo["recordingState"] == "idle" and not demo["recording"]
+        renamed = call("studio_rename", track=1, name="Voice • 東京")
+        assert renamed["tracks"][0]["name"] == "Voice • 東京"
+        assert call("studio_undo")["tracks"] == demo["tracks"]
         assert "studio_mix_peak" in tools
         mix = call("studio_mix_peak", rate=44100)
         assert 0 < mix["samplePeak"] < 5 and mix["frames"] == 44100 * 16, mix
@@ -118,6 +122,15 @@ with subprocess.Popen([sys.argv[1], "--mcp"], stdin=subprocess.PIPE,
             assert call("studio_undo")["tracks"] == demo["tracks"]
             before = call("studio_loudness", track=1, clip=1)
             assert before["hasSignal"]
+            call("studio_duplicate", track=1, clip=1, seconds=17)
+            call("studio_process", track=1, clip=2, id="builtin:Amplify", params={"Ratio":0.5})
+            for number, attenuation in [(1, 0), (2, 6.02)]:
+                peak = call("studio_loudness", track=1, clip=number)["samplePeakMaxDbfs"]
+                assert abs(before["samplePeakMaxDbfs"] - peak - attenuation) < .01
+            assert call("studio_undo")["tracks"] == copy["tracks"]
+            restored = call("studio_loudness", track=1, clip=2)
+            assert abs(restored["samplePeakMaxDbfs"] - before["samplePeakMaxDbfs"]) < .001
+            assert call("studio_undo")["tracks"] == demo["tracks"]
             fx = call("studio_source_fx", track=1, action="add", id="builtin:Amplify", params={"Ratio":0.5})
             assert fx["tracks"][0]["sourceFX"]["slots"][0]["params"]["Ratio"] == .5
             wet = call("studio_loudness", track=1, clip=1)

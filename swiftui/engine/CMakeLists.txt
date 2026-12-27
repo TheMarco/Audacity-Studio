@@ -316,7 +316,7 @@ target_compile_definitions(AudacityEngine
 
 if(APPLE)
     target_compile_options(AudacityEngine PRIVATE -w)
-    foreach(fw IN ITEMS AppKit AVFoundation AudioToolbox AudioUnit CoreAudio CoreAudioKit CoreFoundation)
+    foreach(fw IN ITEMS AppKit AVFoundation AudioToolbox AudioUnit CoreAudio CoreAudioKit CoreFoundation CoreMedia)
         find_library(${fw}_FW ${fw} REQUIRED)
         target_link_libraries(AudacityEngine PRIVATE ${${fw}_FW})
     endforeach()

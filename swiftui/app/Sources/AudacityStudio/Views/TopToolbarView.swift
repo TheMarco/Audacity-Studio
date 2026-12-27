@@ -37,6 +37,7 @@ struct TopToolbarView: View {
         HStack(spacing: 7) {
             ProIconButton(systemName: "square.and.arrow.down", size: 30, iconSize: 14,
                           helpText: "Import Audio (⇧⌘I)") { store.importAudioPanel() }
+                .disabled(store.telemetry.hasRecordingTake)
             HStack(spacing: 1) {
                 modeButton(.waveform, icon: "waveform", shortcut: "⌘1")
                 modeButton(.multitrack, icon: "rectangle.stack", shortcut: "⌘2")
@@ -45,9 +46,9 @@ struct TopToolbarView: View {
             .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 7))
             HStack(spacing: 0) {
                 ProIconButton(systemName: "arrow.uturn.backward", helpText: "Undo (⌘Z)") { store.undo() }
-                    .disabled(!store.snapshot.canUndo)
+                    .disabled(!store.canUndoAudio)
                 ProIconButton(systemName: "arrow.uturn.forward", helpText: "Redo (⇧⌘Z)") { store.redo() }
-                    .disabled(!store.snapshot.canRedo)
+                    .disabled(!store.canRedoAudio)
             }
         }
     }
@@ -146,6 +147,8 @@ struct TopToolbarView: View {
                     .background(StudioTheme.actionBlue, in: RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain)
+            .disabled(store.telemetry.hasRecordingTake)
+            .opacity(store.telemetry.hasRecordingTake ? 0.5 : 1)
             .help("Export Audio (⇧⌘E)")
         }
         .font(StudioTheme.controlFont)

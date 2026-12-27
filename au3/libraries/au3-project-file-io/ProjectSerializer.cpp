@@ -140,11 +140,23 @@ template<typename Number> void WriteBigEndian(MemoryStream& out, Number value)
     out.AppendData(&value, sizeof(value));
 }
 
+struct DecodeError {};
+
+// Running out of data inside a field is not a valid end of document.
+void ReadBytes(BufferedStreamReader& in, void* buffer, size_t size)
+{
+    if (size && in.Read(buffer, size) != size) {
+        throw DecodeError{};
+    }
+}
+
 // Read little-endian file format to native little-endian
 template<typename Number> Number ReadLittleEndian(BufferedStreamReader& in)
 {
     Number result;
-    in.ReadValue(result);
+    if (!in.ReadValue(result)) {
+        throw DecodeError{};
+    }
     return result;
 }
 
@@ -152,7 +164,9 @@ template<typename Number> Number ReadLittleEndian(BufferedStreamReader& in)
 template<typename Number> Number ReadBigEndian(BufferedStreamReader& in)
 {
     Number result;
-    in.ReadValue(result);
+    if (!in.ReadValue(result)) {
+        throw DecodeError{};
+    }
     auto begin = static_cast<unsigned char*>(static_cast<void*>(&result));
     std::reverse(begin, begin + sizeof(result));
     return result;
@@ -216,6 +230,9 @@ public:
             EmitStartTag();
         }
 
+        if (mHandlers.empty()) {
+            throw DecodeError{};
+        }
         if (XMLTagHandler* const handler = mHandlers.back()) {
             handler->HandleXMLEndTag(name);
         }
@@ -275,20 +292,21 @@ public:
         }
     }
 
-    bool Finalize()
+    bool Finalize() const
     {
-        if (mInTag) {
-            EmitStartTag();
-            EndTag(mCurrentTagName);
-        }
-
-        return mBaseHandler != nullptr;
+        // All elements, including the root, have explicit closing tags.
+        // Synthesizing one at EOF accepts partially copied projects.
+        return mBaseHandler && mHasRoot && !mInTag && mHandlers.empty();
     }
 
 private:
     void EmitStartTag()
     {
         if (mHandlers.empty()) {
+            if (mHasRoot) {
+                throw DecodeError{};
+            }
+            mHasRoot = true;
             mHandlers.push_back(mBaseHandler);
         } else {
             if (XMLTagHandler* const handler = mHandlers.back()) {
@@ -329,6 +347,7 @@ private:
     AttributesList mAttributes;
 
     bool mInTag { false };
+    bool mHasRoot { false };
 };
 
 // template<typename BaseCharType>
@@ -564,12 +583,11 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
 
     mIds.clear();
 
-    struct Error {}; // exception type for short-range try/catch
     auto Lookup = [&mIds]( UShort id ) -> std::string_view
     {
         auto iter = mIds.find(id);
         if (iter == mIds.end()) {
-            throw Error{};
+            throw DecodeError{};
         }
 
         return iter->second;
@@ -580,9 +598,12 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
 
     auto ReadString = [&mCharSize, &in, &bytes, &stringsCount, &stringsLength](int len) -> std::string
     {
+        if (len < 0 || !mCharSize || len % mCharSize != 0) {
+            throw DecodeError{};
+        }
         bytes.resize(len);
         auto data = bytes.data();
-        in.Read(data, len);
+        ReadBytes(in, data, len);
 
         stringsCount++;
         stringsLength += len;
@@ -621,6 +642,9 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
 
             case FT_Pop:
             {
+                if (mIdStack.empty()) {
+                    return false;
+                }
                 mIds = mIdStack.back();
                 mIdStack.pop_back();
             }
@@ -664,7 +688,7 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
                 float val;
 
                 id = ReadUShort(in);
-                in.Read(&val, sizeof(val));
+                ReadBytes(in, &val, sizeof(val));
                 /* int dig = */ ReadDigits(in);
 
                 adapter.WriteAttr(Lookup(id), val);
@@ -676,7 +700,7 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
                 double val;
 
                 id = ReadUShort(in);
-                in.Read(&val, sizeof(val));
+                ReadBytes(in, &val, sizeof(val));
                 /*int dig = */ ReadDigits(in);
 
                 adapter.WriteAttr(Lookup(id), val);
@@ -697,7 +721,7 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
                 unsigned char val;
 
                 id = ReadUShort(in);
-                in.Read(&val, 1);
+                ReadBytes(in, &val, 1);
 
                 adapter.WriteAttr(Lookup(id), val);
             }
@@ -747,15 +771,18 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
             {
                 id = ReadUShort(in);
                 const int len = ReadLength(in);
+                if (len < 0) {
+                    return false;
+                }
                 bytes.resize(len);
-                in.Read(bytes.data(), len);
+                ReadBytes(in, bytes.data(), len);
                 adapter.WriteBlob(Lookup(id), bytes.data(), len);
             }
             break;
 
             case FT_CharSize:
             {
-                in.Read(&mCharSize, 1);
+                ReadBytes(in, &mCharSize, 1);
             }
             break;
 
@@ -765,7 +792,7 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
             }
         }
     }
-    catch (const Error&)
+    catch (const DecodeError&)
     {
         // Document was corrupt, or platform differences in size or endianness
         // were not well canonicalized
@@ -775,5 +802,5 @@ bool ProjectSerializer::Decode(BufferedStreamReader& in, XMLTagHandler* handler)
     wxLogInfo(
         "Loaded %lld string %f Kb in size", stringsCount, stringsLength / 1024.0);
 
-    return adapter.Finalize();
+    return mIdStack.empty() && adapter.Finalize();
 }

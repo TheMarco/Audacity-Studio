@@ -22,12 +22,18 @@ final class AudioComparison {
     var duration: Double { player?.duration ?? 0 }
     var fraction: Double { duration > 0 ? (player?.currentTime ?? 0) / duration : 0 }
 
-    func prepare(_ target: AudioToolTarget, includingEnvelope: Bool = false) throws {
+    func prepare(_ target: AudioToolTarget, includingEnvelope: Bool = false) async throws {
         pause()
         before = nil
         original = []
         let n = target.previewFrames
-        let (l, r) = try target.focus.read(0, frames: n, includingEnvelope: includingEnvelope)
+        var l = [Float](), r = [Float]()
+        l.reserveCapacity(n)
+        r.reserveCapacity(n)
+        try await target.focus.readBlocks(frames: n, includingEnvelope: includingEnvelope) { _, left, right in
+            l.append(contentsOf: left)
+            r.append(contentsOf: right)
+        }
         scratch = try AudioWorker()
         try l.withUnsafeBufferPointer { left in
             try r.withUnsafeBufferPointer { right in
@@ -65,7 +71,9 @@ final class AudioComparison {
         planes[1].update(from: right, count: n)
         let url = directory.appendingPathComponent(wet ? "after.caf" : "before.caf")
         do {
-            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            var settings = format.settings
+            settings[AVLinearPCMIsNonInterleaved] = false
+            let file = try AVAudioFile(forWriting: url, settings: settings)
             try file.write(from: buffer)
         }
         let sound = try AVAudioPlayer(contentsOf: url)

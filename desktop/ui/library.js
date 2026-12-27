@@ -51,9 +51,10 @@ export async function readItem(entry,args,request){
   const content=contents.flatMap(c=>{
     const value=c?.resource??c;
     if(typeof value?.text==='string')return [{type:'text',text:value.text}];
-    if(/^audio\//.test(value?.mimeType)&&(value.blob||value.data))
-      return [{type:'audio',mimeType:value.mimeType,data:value.blob||value.data}];
-    if(value?.uri?.startsWith('https://'))return [{url:value.uri,mimeType:value.mimeType}];
+    const name=value?.name||value?.title||spec.title||spec.name;
+    if(/^audio\//i.test(value?.mimeType)&&(value.blob||value.data))
+      return [{type:'audio',name,mimeType:value.mimeType,data:value.blob||value.data}];
+    if(value?.uri?.startsWith('https://'))return [{url:value.uri,name,mimeType:value.mimeType}];
     return [];
   });
   if(!content.length)throw Error('This item contains no supported text or audio.');

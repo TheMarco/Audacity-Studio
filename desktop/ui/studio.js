@@ -10,15 +10,15 @@ import {workspace} from './workspace.js';
 import {rackEditor,slot,validRack} from './rack.js';
 import {razor,slip,crossfade,stretch} from './clip-tools.js';
 import {defaultGrid,gridLabel,gridTicks,snapFrame,editGrid} from './grid.js';
-import {clearAudio,nativePlay,nativeWave,settings,preferences,readTake} from './native-audio.js';
+import {clearAudio,nativePlay,nativeWave,settings,preferences,readTake,originalTake,releaseTake} from './native-audio.js';
 import {createMixer} from './mixer.js';
 import {crop,fades,fadeTimes,gainPoint} from './envelope.js';
-import {RATE, adjust, clamp, duration, makeTrack, projectParts, split, readProject} from './session.js';
-import {audio, decode, graph, render} from './audio.js';
-import {clock, icon, surface, time, waveform} from './graphics.js';
+import {RATE, adjust, clamp, duration, mixDuration, makeTrack, importedTracks, projectStream, split, readProject, gainRange} from './session.js';
+import {audio, captureInput, decode, graph, openWav, render} from './audio.js';
+import {clock, icon, surface, time, waveform, waveformPeaks} from './graphics.js';
 import {demo} from './demo.js';
 import {serve} from './mcp.js';
-import {job,processing,replaceClip,replaceRange,importNative,importProject,renderedLayout,floatWave} from './engine.js';
+import {job,processing,replaceClip,replaceRange,importNative,importProject,projectPan,renderedLayout,floatWave} from './engine.js';
 import {editSpectrum} from './spectrum.js';
 import {editRestoration} from './restoration.js';
 import {editEffects} from './effects.js';
@@ -26,7 +26,12 @@ import {services} from './services.js';
 
 const $=sel=>document.querySelector(sel);
 const view=$('#view'), rows=$('#rows'), world=$('#world'), inspector=$('aside');
-const status=s=>$('#message').textContent=s;
+const message=$('#message');
+function status(text){
+  if(message.textContent===text)return;
+  message.textContent=text;
+  message.title=text;
+}
 const pressed=(button,value)=>button.setAttribute('aria-pressed',String(value));
 const enabled=button=>button.getAttribute('aria-pressed')==='true';
 const color=i=>['#5ce0cc','#ad99ff','#fbb25d','#65b7fc','#ff88aa','#91dc81'][i%6];
@@ -133,14 +138,19 @@ function buttons(){
   $('#multi').disabled=$('#wave').disabled=!!recording;
   $('#welcome').hidden=!!tracks.length;
   $('#world').hidden=!tracks.length;
-  $('#rec').classList.toggle('live',!!recording);
-  $('#rec').setAttribute('aria-label',recording?'Finish recording':'Record');
+  const stopping=recording?.state==='stopping';
+  $('#rec').disabled=stopping;
+  $('#rec').classList.toggle('live',!!recording&&!recording.waiting&&!stopping);
+  $('#rec').setAttribute('aria-label',stopping?'Opening take':recording?.waiting?'Cancel recording start':recording?'Finish recording':'Record');
   for(const id of ['play','home','new','add','undo','redo','save','export','split','remove','demo','browse']){
     const b=$('#'+id);
     if(recording)b.disabled=true;
     else if(['new','add','demo','browse'].includes(id)) b.disabled=false;
   }
-  rows.inert=inspector.inert=$('#deck').inert=!!recording;
+  rows.inert=inspector.inert=!!recording;
+  // A transport update can arrive while a project write is still in flight.
+  // The mixer sits outside <main>, so it needs its own busy guard.
+  $('#deck').inert=busy||!!recording;
 }
 
 const samples=new Float32Array(1024);
@@ -169,17 +179,12 @@ function pause(){
   $('#play').setAttribute('aria-label','Play');
   buttons();transport();
 }
-function tick(token){
+function tick(token,until){
   if(token!==request)return;
   const p=playback;
   position=p.frame+(p.native?p.elapsed:Math.max(0,Math.round((p.ctx.currentTime-p.start)*RATE)));
-  if(range&&position>=selected().at+range.end){
-    position=selected().at+range.start;pause();
-    if(enabled($('#loop'))) play();
-    return;
-  }
-  if(position>=end()){
-    position=0;
+  if(position>=until){
+    position=range?selected().at+range.start:0;
     pause();
     if(enabled($('#loop'))) play();
     return;
@@ -187,18 +192,18 @@ function tick(token){
   const x=position*scale;
   if(x<view.scrollLeft || x>=view.scrollLeft+width()) view.scrollLeft=Math.max(0,x-20);
   transport();
-  requestAnimationFrame(()=>tick(token));
+  requestAnimationFrame(()=>tick(token,until));
 }
 async function play(){
   if(!tracks.length||recording)return;
   pause();
   const token=request;
-  if(range&&(position<selected().at+range.start||position>=selected().at+range.end))position=selected().at+range.start;
-  else if(!range&&position>=end())position=0;
+  const from=range?selected().at+range.start:0;
+  const until=range?selected().at+range.end:single()?duration([current()]):end();
+  if(position<from||position>=until)position=from;
   try{
     starting=true;buttons();
     const focus=single()?tracks.map((t,i)=>({...t,mute:i!==trackIndex,solo:false})):tracks;
-    const until=range?selected().at+range.end:end();
     let stream;
     if(preferNative()){
       try{
@@ -221,7 +226,7 @@ async function play(){
     icon($('#play'),'pause');
     $('#play').setAttribute('aria-label','Pause');
     $('#play').classList.add('active');
-    buttons();tick(token);
+    buttons();tick(token,until);
   }catch(err){if(token===request){pause();status(err.message||String(err))}}
 }
 function seek(frame){
@@ -229,16 +234,14 @@ function seek(frame){
   if(playback||starting)play();
   else {transport();buttons()}
 }
-function zoom(value){
+function zoom(value,centerFrame){
   $('#zoom').value=value;
   const focus=position*scale-view.scrollLeft;
-  const x=clamp(focus,0,width());
-  const anchor=(view.scrollLeft+x)/scale;
-  layout();
-  view.scrollLeft=Math.max(0,anchor*scale-x);
-  paint();
+  const x=centerFrame===undefined?clamp(focus,0,width()):width()/2;
+  const anchor=centerFrame??(view.scrollLeft+x)/scale;
+  layout({anchor,x});
 }
-function layout(){
+function layout({anchor,x}={}){
   if(!tracks.length||width()<4)return;
   world.style.setProperty('--editor-height',Math.max(116,view.clientHeight-36)+'px');
   const fit=(width()-3)/Math.max(end(),1);
@@ -250,6 +253,7 @@ function layout(){
     el.style.left=clip.at*scale+'px';
     el.style.width=Math.max(2,clip.frames*scale)+'px';
   }
+  if(anchor!==undefined)view.scrollLeft=Math.max(0,anchor*scale-x);
   transport();paint();
 }
 function paint(){
@@ -283,16 +287,23 @@ function paint(){
     ctx.fillText(m.title,x+4,34,132);
   }
   for(const lane of rows.querySelectorAll('.lane'))lane.style.backgroundSize=grid+'px 100%';
+  const zoom=scale*Math.max(end(),1)/(width()-3);
+  const vertical=$('#vertical').value;
   for(const el of rows.querySelectorAll('.clip')){
     const t=tracks[el.dataset.track],clip=t.clips[el.dataset.clip];
     const row=el.parentElement.parentElement;
     if(!row.offsetHeight||row.offsetTop+row.offsetHeight<view.scrollTop||row.offsetTop>view.scrollTop+view.clientHeight)continue;
-    waveform(el.querySelector('canvas'),t.channels,clip,color(el.dataset.track),scale,scroll,w,
-      scale*Math.max(end(),1)/(width()-3),$('#vertical').value);
+    waveform(el.querySelector('canvas'),t.channels,clip,color(el.dataset.track),scale,scroll,w,zoom,vertical);
   }
 }
 
+// Selection on pointerdown, keyboard saves and native close requests can
+// all arrive before the browser commits the field's change event.
+function finishTrackName(){
+  if(document.activeElement.matches('#controls input[type=text]'))document.activeElement.blur();
+}
 function choose(i,j){
+  finishTrackName();
   if(i!==trackIndex||j!==clipIndex)selection(null);
   trackIndex=i;clipIndex=j;
   Array.from(rows.children).forEach((row,n)=>row.classList.toggle('featured',n===i));
@@ -301,7 +312,7 @@ function choose(i,j){
     el.classList.toggle('selected',Number(el.dataset.track)===i&&Number(el.dataset.clip)===j);
   mixer.select(i);buttons();inspect();
 }
-const dbText=v=>(v>0?'+':'')+v.toFixed(1)+' dB';
+const dbText=v=>v<=-119.5?'−∞ dB':(v>0?'+':'')+v.toFixed(1)+' dB';
 function linkSlider(input,i,key){
   let editing=false;
   input.oninput=()=>{
@@ -325,7 +336,7 @@ function linkSlider(input,i,key){
 }
 const panText=v=>v===0?'Center':(v<0?'L ':'R ')+Math.round(Math.abs(v)*100);
 function inspect(){
-  const t=current();
+  const t=current(),index=trackIndex;
   if(!t)inspector.hidden=true;
   pressed($('#inspect'),!inspector.hidden);
   if(inspector.hidden)return;
@@ -334,15 +345,26 @@ function inspect(){
   const name=controls.firstElementChild;
   name.value=t.name;
   name.onchange=()=>{
+    if(tracks[index]!==t)return;
     const value=name.value.trim()||t.name;
     if(value!==t.name){
-      remember();t.name=value;mixer.sync(trackIndex,'name',value);
-      rows.children[trackIndex].querySelectorAll('.name,b').forEach(n=>n.textContent=value);
+      remember();t.name=value;mixer.sync(index,'name',value);
+      const row=rows.children[index];
+      row.querySelectorAll('.name,b').forEach(n=>n.textContent=value);
+      row.querySelector('.channel input').setAttribute('aria-label',value+' volume');
+      for(const key of ['mute','solo'])row.querySelector('.'+key).setAttribute('aria-label',key+' '+value);
     }
     name.value=value;
   };
-  name.onkeydown=e=>{if(e.key==='Enter')name.blur()};
-  for(const [key,label,min,max,step] of [['gain','Volume',-60,12,.1],['pan','Pan',-1,1,.01],['low','Low · 160 Hz',-12,12,.1],['high','High · 4.5 kHz',-12,12,.1]]){
+  name.onkeydown=e=>{
+    if(e.isComposing)return;
+    if(e.key==='Enter')name.blur();
+    if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='s'){
+      e.preventDefault();e.stopPropagation();
+      if(!e.repeat){name.blur();$('#save').click()}
+    }
+  };
+  for(const [key,label,min,max,step] of [['gain','Volume',...gainRange(t),.1],['pan',t.audacityMix?'Balance':'Pan',-1,1,.01],['low','Low · 160 Hz',-12,12,.1],['high','High · 4.5 kHz',-12,12,.1]]){
     if(key==='low')controls.insertAdjacentHTML('beforeend','<h3>Shelf EQ</h3>');
     const row=document.createElement('div');
     row.innerHTML='<label for="fx-'+key+'">'+label+'<span id="value-'+key+'"></span></label><input type="range" id="fx-'+key+'">';
@@ -425,9 +447,9 @@ function refresh(){
   selection(null);
   if(!tracks.length){resetView();pause()}
   position=Math.min(position,end());
-  if(playback||starting)play();
   trackIndex=clamp(trackIndex,0,Math.max(0,tracks.length-1));
   clipIndex=clamp(clipIndex,0,Math.max(0,(current()?.clips.length||1)-1));
+  if(playback||starting)play();
   rows.replaceChildren();
   const solo=tracks.some(t=>t.solo);
   tracks.forEach((t,i)=>{
@@ -444,6 +466,7 @@ function refresh(){
     }
     channel.querySelector('.fx').onclick=()=>{inspector.hidden=false;choose(i,i===trackIndex?clipIndex:0)};
     const s=channel.querySelector('input');
+    [s.min,s.max]=gainRange(t);
     s.setAttribute('aria-label',t.name+' volume');s.value=t.gain;
     channel.querySelector('.gain').textContent=dbText(t.gain);
     linkSlider(s,i,'gain');
@@ -505,9 +528,10 @@ clipTools.onclick=e=>{
   $('#'+action).click();
 };
 world.onpointerdown=e=>{
-  if(e.button!==0||recording||busy||e.target.closest('.channel,.trackhead'))return;
+  if(e.button!==0||drag||recording||busy||e.target.closest('.channel,.trackhead'))return;
   const el=e.target.closest('.clip');
   const x=e.clientX-view.getBoundingClientRect().left+view.scrollLeft-left();
+  const previous=el?.classList.contains('selected')?range:null;
   selection(null);
   if(el){
     choose(Number(el.dataset.track),Number(el.dataset.clip));
@@ -528,14 +552,15 @@ world.onpointerdown=e=>{
     let edge=e.target.dataset.edge??(e.target.matches('em')?e.target.className:single()&&e.target===el?'range':'move');
     if(edge==='move'&&e.shiftKey)edge='slip';
     if(edge==='end'&&e.shiftKey&&nativeEngine)edge='stretch';
-    drag={el,edge,x:e.clientX,clip:selected(),active:false,origin:snap(x/scale,e)};
+    drag={el,edge,x:e.clientX,clip:selected(),active:false,origin:snap(x/scale,e),
+      pointer:e.pointerId,previous,position};
     if(edge==='range')pause();
     world.setPointerCapture(e.pointerId);
   }
   seek(snap(x/scale,e));
 };
 world.onpointermove=e=>{
-  if(!drag)return;
+  if(!drag||drag.pointer!==e.pointerId)return;
   const {clip,edge,el,x}=drag;
   if(edge==='range'){
     const a=clamp(drag.origin-clip.at,0,clip.frames);
@@ -548,7 +573,7 @@ world.onpointermove=e=>{
   if(!drag.active){
     if(Math.abs(e.clientX-x)<3)return;
     drag.active=true;
-    pause();if(edge!=='stretch')remember();el.classList.add('active');
+    pause();el.classList.add('active');
   }
   if(edge==='in'||edge==='out'){
     const times=fadeTimes(clip),i=edge==='out'?1:0;
@@ -577,13 +602,32 @@ world.onpointermove=e=>{
   status((edge==='move'?'Start  '+time(c.at):'Length  '+time(c.frames)));
   paint();
 };
-world.onlostpointercapture=e=>{
+function finishDrag(commit){
   const d=drag;drag=null;
-  if(!d?.active)return;
+  if(!d)return;
+  if(world.hasPointerCapture(d.pointer))world.releasePointerCapture(d.pointer);
+  if(!commit){
+    if(d.active){current().clips[clipIndex]=d.clip;refresh()}
+    selection(d.previous);seek(d.position);status('Drag cancelled');
+    return;
+  }
+  if(!d.active)return;
+  // A live preview must not clear Redo, especially when snapping or clamping
+  // lands back at the original position. Record only the final edit.
+  const edited=selected(),before=d.clip;
+  current().clips[clipIndex]=before;
+  if(edited.at!==before.at||edited.start!==before.start||edited.frames!==before.frames||
+    JSON.stringify(edited.curve)!==JSON.stringify(before.curve)){
+    remember();current().clips[clipIndex]=edited;
+  }
   refresh();
-  if(d.edge==='stretch'&&d.target)run(()=>stretchClip(d.target));
+  if(d.edge==='stretch'&&d.target&&d.target!==before.frames)run(()=>stretchClip(d.target));
+}
+world.onpointerup=e=>{if(drag?.pointer===e.pointerId)finishDrag(true)};
+world.onlostpointercapture=world.onpointercancel=e=>{
+  if(drag?.pointer===e.pointerId)finishDrag(false);
 };
-world.onpointercancel=()=>{if(drag)drag.target=null};
+window.addEventListener('blur',()=>finishDrag(false));
 function cut(all=false){
   if(!selected())return;
   const result=razor(tracks,position,trackIndex,clipIndex,all);
@@ -627,6 +671,7 @@ function copyAudio(){
   const t=current(),clip=selected();
   const {start,end}=range??{start:0,end:clip.frames};
   const copy=makeTrack(t.name,t.channels.map(c=>c.slice(clip.start+start,clip.start+end)),clip.at+start);
+  if(t.audacityMix)copy.audacityMix=true;
   Object.assign(copy.clips[0],crop(clip.curve,start/clip.frames,end/clip.frames));
   return copy;
 }
@@ -662,8 +707,8 @@ function edit(action){
     case 'zoom':{
       const fit=(width()-3)/Math.max(end(),1);
       const max=Math.min(1,15000000/Math.max(end(),1));
-      zoom(max>fit?Math.floor(100*Math.log((width()-3)/count/fit)/Math.log(max/fit)):0);
-      view.scrollLeft=Math.max(0,(target+count/2)*scale-width()/2);paint();break;
+      zoom(max>fit?Math.floor(100*Math.log((width()-3)/count/fit)/Math.log(max/fit)):0,target+count/2);
+      break;
     }
     case 'copy':
     case 'cut':
@@ -682,7 +727,7 @@ function edit(action){
         const offset=position-clip.at;
         const segment=range??{start:offset,end:offset};
         const inserted=origin.frames;
-        const edited=replaceRange(t,clipIndex,segment,clipboard.channels);
+        const edited=replaceRange(t,clipIndex,segment,clipboard.channels,origin);
         remember();tracks[trackIndex]=edited;position=clip.at+segment.start+inserted;
         refresh();status('Pasted audio into '+t.name);
       }else{
@@ -768,40 +813,71 @@ async function run(task){
 }
 async function openFiles(files){
   if(!files.length)return;
-  if(files.some(f=>/\.asdp$/i.test(f.name))){
+  // Older Linux save dialogs could write a session without its suffix.
+  // Probe only the magic bytes, then use the normal validated project reader.
+  const project=files.some(f=>/\.asdp$/i.test(f.name)) ||
+    (files.length===1&&files[0].size>=8&&await files[0].slice(0,4).text()==='ASDP');
+  if(project){
     if(files.length!==1)throw Error('Open one project at a time');
-    const content=await readProject(files[0],(n,total)=>status('Opening project · '+Math.floor(n/total*100)+'%'));
-    if(await canLeaveSession())replace(content.tracks,files[0].name,content.markers,content.grid,content.master);
+    // The user may choose to save back to the very project being opened.
+    // Keep the current session intact until the post-save read succeeds.
+    const priorSave=saved;
+    if(!await canLeaveSession())return;
+    let content;
+    try{
+      content=await readProject(files[0],(n,total)=>status('Opening project · '+Math.floor(n/total*100)+'%'),waveformPeaks);
+    }catch(error){
+      // WebKit invalidates an already selected File after an atomic save.
+      if(saved!==priorSave)return status('Saved · Current session kept. Import again to reload.');
+      throw error;
+    }
+    replace(content.tracks,files[0].name,content.markers,content.grid,content.master);
     return;
   }
   if(files.some(f=>/\.aup[34]$/i.test(f.name))){
     if(!nativeEngine)throw Error('Open Audacity projects in a build with the C++ engine.');
     if(files.length!==1)throw Error('Open one project at a time');
-    if(!await ask('Import Audacity tracks?', 'Audio tracks open with effects rendered. Markers and compatible clip boundaries carry over. This replaces the current session.','Import tracks')||!await canLeaveSession())return;
+    if(dirty()){
+      if(!await canLeaveSession())return;
+    }else if(tracks.length&&!await ask('Import Audacity tracks?', 'This replaces the current session. Track effects are rendered. Markers and compatible clip boundaries carry over.','Import tracks'))return;
     const file=files[0];
     status('Rendering project tracks…');
-    const imported=await importProject(await file.arrayBuffer(),file.name.slice(-4).toLowerCase());
+    const imported=await importProject(await file.arrayBuffer(),file.name.slice(-4).toLowerCase(),effects=>{
+      $('#master-effect-names').textContent=effects.join(' · ');
+      return dialog('#master-import');
+    });
+    if(!imported)return status('Import cancelled');
     replace(imported.tracks,file.name,imported.markers);
-    revision=++nextRevision;buttons();status('Imported '+tracks.length+' tracks · Save as a new session');
+    revision=++nextRevision;buttons();status('Imported '+tracks.length+(tracks.length===1?' track':' tracks')+' · Save as a new session');
     return;
   }
   const added=[];
   for(const file of files){
     status('Opening '+file.name+'…');
     try{
-      const channels=await openAudio(await file.arrayBuffer(),file.name);
-      added.push(makeTrack(file.name.replace(/\.[^.]+$/,'').slice(0,512),channels));
+      const wav=file.size>=4*1024*1024&&/\.(wav|wave|bwf|rf64|bw64)$/i.test(file.name)
+        ?await openWav(file,32,(n,total)=>status('Opening '+file.name+' · '+Math.floor(100*n/total)+'%'),waveformPeaks)
+        :null;
+      const parts=wav?channelParts(wav):await openAudio(await file.arrayBuffer(),file.name);
+      added.push(...importedTracks(file.name.replace(/\.[^.]+$/,''),parts));
     }catch(err){throw Error('Could not open '+file.name+' · '+err.message)}
   }
   append(added);
 }
-async function openAudio(bytes,name){
+function channelParts(channels){
+  return channels.length<=2?[channels]:channels.map(ch=>[ch]);
+}
+async function openAudio(bytes,name,preview=false){
   const ext=name.split('.').pop().toLowerCase();
+  const fromBrowser=async()=>{
+    const channels=await decode(bytes,32);
+    return preview?[channels]:channelParts(channels);
+  };
   if(nativeEngine && /^(mp3|mp2|aiff?|flac|ogg|oga|opus|wv|aac|m4a|mp4|wma|caf)$/.test(ext)){
-    try{return await importNative(bytes,ext)}
-    catch(nativeError){try{return await decode(bytes)}catch{throw nativeError}}
+    try{return await importNative(bytes,ext,preview)}
+    catch(nativeError){try{return await fromBrowser()}catch{throw nativeError}}
   }
-  return decode(bytes);
+  return fromBrowser();
 }
 async function localAudio(tool,selectedRange=range){
   $('#edit-menu').open=false;
@@ -858,25 +934,37 @@ async function write(bytes,extension){
 }
 async function save(){
   status('Saving project…');
-  const {parts,size}=projectParts(tracks,markers,projectGrid,masterRack);
+  const writing=revision;
+  const {parts,size}=projectStream(tracks,markers,projectGrid,masterRack);
   if(!await saveParts('asdp',parts,size,(n,total)=>status('Saving project · '+Math.floor(100*n/total)+'%'))){
     status('Save cancelled');
     return false;
   }
-  saved=revision;buttons();status(window.__TAURI__?'Project saved':'Project download requested');
+  saved=writing;buttons();
+  if(dirty()){
+    status('Project saved. Save again to keep newer edits.');
+    return false;
+  }
+  status(window.__TAURI__?'Project saved':'Project download requested');
   return true;
 }
 const format=$('#format');
 const exportNote=$('#export-note').textContent;
 format.onchange=()=>{
   $('#sample-rate').hidden=$('#depth').hidden=format.value!=='wav';
+  $('#flac-depth').hidden=format.value!=='flac';
   $('#extent').hidden=format.value==='aup3';
   const stems=$('#render-range').querySelector('[value=stems]');
   stems.disabled=format.value!=='wav';
   if(stems.disabled&&$('#render-range').value==='stems')$('#render-range').value='session';
+  const choice=$('#render-range').value;
+  const length=format.value==='aup3'||choice==='stems'?end():
+    choice==='time'&&range?range.end-range.start:
+    choice==='track'?duration([current()]):mixDuration(tracks);
+  $('#summary').textContent=format.value==='aup3'?'Project · '+time(length):'Duration · '+time(length)+'   ·   Stereo';
   $('#export-note').textContent=$('#render-range').value==='stems'
     ?'One aligned stereo WAV per track, including muted tracks. Keeps track levels, pan and FX. Excludes the master rack. Choose float for full headroom.'
-    :format.value==='aup3'?'Keeps markers, mixer settings and non-overlapping cuts. EQ and fades are rendered. Overlapping clips or audible effect tails may be combined. Save an .asdp session for the original edits.':({'track':'Renders the current track with master effects, regardless of mute or solo.',
+    :format.value==='aup3'?'Keeps markers and compatible cuts. Converts pan to Audacity balance to preserve the mix. Renders track effects and fades, combining overlaps or effect tails as needed. Keep the .asdp for the original edits.':({'track':'Renders the current track with master effects, regardless of mute or solo.',
       time:'Renders the audible mix within the selected time range.'}[$('#render-range').value]??exportNote);
 };
 $('#render-range').onchange=format.onchange;
@@ -905,7 +993,6 @@ async function mixdown(){
   $('#render-range').querySelector('[value=time]').disabled=!range;
   $('#render-range').value=range?'time':'session';
   format.onchange();
-  $('#summary').textContent='Session · '+time(end())+'   ·   Stereo';
   if(await dialog('#render')!=='export')return;
   pause();status('Rendering audio…');
   const ext=format.value;
@@ -921,7 +1008,8 @@ async function mixdown(){
       graph(ctx,[{...source,gain:0,pan:0,solo:false,mute:false}],0,false,true);
       const rendered=await ctx.startRendering();
       const channels=track.channels.map((_,i)=>rendered.getChannelData(i));
-      meta.push({name:track.name,gain,pan,solo,mute,clips:renderedLayout(channels,track.clips)});
+      const balance=projectPan(channels,pan,track.audacityMix);
+      meta.push({name:track.name,gain,pan:balance,solo,mute,clips:renderedLayout(channels,track.clips)});
       sources.push(floatWave(channels));
     }
     const {files}=await job({op:'save',tracks:meta,markers},sources);
@@ -947,42 +1035,129 @@ async function mixdown(){
   let {bytes,peak}=await render(sources,bits,{master:masterRack,rate,...limits});
   if(peak>1 && !(ext==='wav'&&bits==='float') && !await ask('The mix will clip','The peak is '+dbText(20*Math.log10(peak))+' above full scale. Lower the track levels to avoid distortion.','Export anyway'))
     return status('Export cancelled');
-  if(ext!=='wav')bytes=(await job({op:'convert',format:ext.toUpperCase()},[bytes])).files[0];
+  if(ext!=='wav'){
+    const request={op:'convert',format:ext.toUpperCase()};
+    if(ext==='flac')request.bitDepth=Number($('#flac-bits').value);
+    bytes=(await job(request,[bytes])).files[0];
+  }
   if(!await write(bytes,ext))return status('Export cancelled');
   status((window.__TAURI__?'Exported '+ext.toUpperCase():'WAV download requested')+'  ·  Peak '+dbText(20*Math.log10(peak))+'FS');
 }
 
+function addTake({channels,at,writeFailed,unaligned,estimated,interrupted,outputInterrupted}){
+  // A take is always on a fresh track. Keep its full audio if recording
+  // or input latency carried it past the last frame the session can save.
+  const start=Math.min(at,86400*RATE-channels[0].length);
+  position=Math.min(position,start);
+  append([makeTrack('Recording '+(tracks.length+1),channels,start)]);
+  const warnings=[];
+  if(writeFailed)warnings.push('Recording stopped · Couldn’t write to disk. Save the recovered take to a drive with free space.');
+  else if(interrupted)warnings.push('Device interrupted · Check the partial take');
+  if(outputInterrupted)warnings.push('Output interrupted during recording · Check the take before mixing.');
+  if(start<at)warnings.push('Take moved earlier to '+time(start)+' to fit the 24-hour timeline. Check alignment.');
+  else if(unaligned)warnings.push('Take kept at the recording cursor · Check alignment before mixing.');
+  else if(estimated)warnings.push('Input latency estimated · Check alignment with the backing track.');
+  if(warnings.length)status(warnings.join(' · '));
+}
+function confirmDiscardTake(){
+  return ask('Discard this recording?','This take has not been added to the timeline. Discarding it cannot be undone.','Discard Take');
+}
+async function recoverNativeTake(info,start){
+  let action='retry';
+  while(true){
+    try{
+      if(action==='retry'){
+        const take=await readTake(info,start,waveformPeaks,(n,total)=>
+          status('Opening take · '+Math.floor(n/total*100)+'%'));
+        position=start;
+        addTake(take);
+        break;
+      }
+      if(action==='save'){
+        const {parts,size}=originalTake(info);
+        if(await saveParts('wav',parts,size,(n,total)=>status('Saving take · '+Math.floor(n/total*100)+'%'))){
+          status('Recording saved as a separate WAV');
+          break;
+        }
+      }
+      if(action==='discard'&&await confirmDiscardTake()){
+        status('Recording discarded');
+        break;
+      }
+    }catch(error){$('#pending-error').textContent=error.message||String(error)}
+    status('Recording stopped · Take not added');
+    action=await dialog('#pending-take');
+  }
+  await releaseTake();
+}
 async function nativeRecord(){
   pause();selection(null);
   const start=position;
   const stream=await nativePlay(options.overdub?tracks:[],start,end(),options,true,()=>false,()=>finish(),masterRack);
   deviceLabel(stream.rates);
-  const rec=recording={state:'recording',async stop(){
-    if(rec.state!=='recording')return;
-    rec.state='stopping';
-    status('Opening take…');
-    try{
-      const take=readTake(await stream.stop(),start);
-      position=start;recording=null;
-      append([makeTrack('Recording '+(tracks.length+1),take.channels,take.at)]);
-      if(take.interrupted)status('Device interrupted · Check the partial take');
-    }catch(e){status(e.message||String(e))}
-    finally{position=start;recording=null;deviceLabel();buttons();transport()}
-  }};
+  const rec=recording={state:'recording',waiting:true,native:true,
+    get frame(){return start+stream.elapsed},
+    get outputInterrupted(){return !!stream.outputInterrupted},
+    async stop(){
+      if(rec.state!=='recording')return;
+      rec.state='stopping';
+      rec.waiting=false;
+      buttons();
+      status('Opening take…');
+      try{
+        const info=await stream.stop();
+        if(!info)throw Error('No input recorded. Check your audio device.');
+        await recoverNativeTake(info,start);
+      }catch(e){status(e.message||String(e))}
+      finally{recording=null;deviceLabel();buttons();transport()}
+    }
+  };
   buttons();
   let peak=0;
   function elapsed(){
     if(rec.state!=='recording')return;
+    if(rec.waiting){
+      if(!stream.elapsed){
+        status('Waiting for audio input… · Stop to cancel');
+        requestAnimationFrame(elapsed);
+        return;
+      }
+      rec.waiting=false;
+      buttons();
+    }
     peak=Math.max(peak*.95,stream.inputPeak);
-    const frame=start+stream.elapsed,unit=Math.max(0,1+Math.log10(peak)/2.8);
+    const frame=rec.frame,unit=Math.max(0,1+Math.log10(peak)/2.8);
     clock($('#clock'),frame,[unit,unit],true);
     $('#line').style.left=left()+Math.min(frame,end())*scale+'px';
     $('#selection').textContent=time(frame);
     if(tracks.length&&frame<end()&&frame*scale>view.scrollLeft+width())view.scrollLeft=frame*scale-20;
-    status('Recording · Input '+(peak>0?dbText(20*Math.log10(peak))+'FS':'−∞ dBFS')+' · Stop to finish');
+    status(rec.outputInterrupted?'Output interrupted · Still recording input · Stop to finish':
+      'Recording · Input '+(peak>0?dbText(20*Math.log10(peak))+'FS':'−∞ dBFS')+' · Stop to finish');
     requestAnimationFrame(elapsed);
   }
   elapsed();
+}
+async function saveUnreadableTake(blob){
+  const kind=blob.type.includes('mp4')?'m4a':blob.type.includes('ogg')?'ogg':
+    blob.type.includes('wav')?'wav':'webm';
+  async function* chunks(){
+    for(let i=0;i<blob.size;i+=2**21)
+      yield new Uint8Array(await blob.slice(i,i+2**21).arrayBuffer());
+  }
+  $('#take-error').textContent='';
+  status('Recording stopped · Save the original take');
+  while(true){
+    const choice=await dialog('#unreadable-take');
+    if(choice==='discard'&&await confirmDiscardTake())return status('Recording discarded');
+    if(choice!=='save')continue;
+    try{
+      if(!await saveParts(kind,chunks(),blob.size))continue;
+      // A browser download can still be cancelled after the link was clicked.
+      if(!window.__TAURI__&&!await ask('Did the recording download?',
+        'Check that you have the file before closing. Cancel to try saving again.','I Have the File'))continue;
+      return status('Original recording saved');
+    }catch(err){$('#take-error').textContent=err.message||String(err)}
+  }
 }
 async function record(){
   if(preferNative()){
@@ -993,31 +1168,27 @@ async function record(){
     throw Error('Microphone capture is unavailable here. You can still import audio.');
   pause();
   const stream=await navigator.mediaDevices.getUserMedia({audio:{autoGainControl:false,noiseSuppression:false,echoCancellation:false}});
-  const release=()=>stream.getTracks().forEach(t=>t.stop());
-  try{
-    const recorder=new MediaRecorder(stream);
-    const parts=[],start=position,origin=performance.now();
-    let failed=false;
-    recorder.ondataavailable=e=>{if(e.data.size)parts.push(e.data)};
-    recorder.onerror=()=>{failed=true;release();status('Recording failed. Check the microphone and permissions.')};
-    recorder.onstop=()=>{
-      release();recording=null;position=start;buttons();transport();
-      if(failed)return;
-      run(async()=>{
-        status('Opening take…');
-        const channels=await decode(await new Blob(parts,{type:recorder.mimeType}).arrayBuffer());
-        append([makeTrack('Recording '+(tracks.length+1),channels,start)]);
-      });
-    };
-    recorder.start();recording=recorder;buttons();
-    status('Recording at '+time(start)+' · Press Stop to finish');
-    function elapsed(){
-      if(recording!==recorder)return;
-      clock($('#clock'),start+Math.round((performance.now()-origin)*RATE/1000),[0,0]);
-      requestAnimationFrame(elapsed);
-    }
-    elapsed();
-  }catch(err){release();throw err}
+  const start=position,origin=performance.now();
+  const take=recording=captureInput(stream,(blob,interrupted)=>{
+    recording=null;position=start;buttons();transport();
+    if(!blob.size)return status('Recording stopped before any audio was captured. Check your input device.');
+    run(async()=>{
+      status('Opening take…');
+      let channels;
+      try{channels=await decode(await blob.arrayBuffer())}
+      catch{return saveUnreadableTake(blob)}
+      addTake({channels,at:start,interrupted});
+    });
+  });
+  buttons();
+  status('Recording at '+time(start)+' · Press Stop to finish');
+  function elapsed(){
+    if(recording!==take)return;
+    take.frame=start+Math.round((performance.now()-origin)*RATE/1000);
+    clock($('#clock'),take.frame,[0,0]);
+    requestAnimationFrame(elapsed);
+  }
+  elapsed();
 }
 function finish(){
   if(recording?.state==='recording')recording.stop();
@@ -1161,6 +1332,7 @@ workspace({
 });
 new ResizeObserver(layout).observe(view);
 document.onkeydown=e=>{
+  if(drag&&e.key==='Escape'){e.preventDefault();finishDrag(false);return}
   if(!clipTools.hidden){
     if(e.key==='Escape')clipTools.hidden=true;
     return;
@@ -1226,6 +1398,7 @@ if(window.__TAURI__){
   }
   const win=window.__TAURI__.window.getCurrentWindow();
   win.onCloseRequested(async e=>{
+    finishTrackName();
     if(!dirty()&&!busy&&!recording&&!drag)return;
     e.preventDefault();
     if($('#updates-dialog').open)$('#updates-dialog').close();
@@ -1235,13 +1408,20 @@ if(window.__TAURI__){
   });
 }else{
   window.onbeforeunload=e=>{
-    if(dirty()||recording){e.preventDefault();e.returnValue=true}
+    finishTrackName();
+    // The recorder is already stopped while its last blob decodes or waits
+    // for recovery. There may be no dirty timeline yet.
+    if(dirty()||recording||busy){e.preventDefault();e.returnValue=true}
   };
 }
 refresh();
 
 function state(){
-  return {title,markers,rate:RATE,seconds:end()/RATE,position:position/RATE,playing:!!playback,audio:playback?.native?'native':playback?'web':'idle',grid:projectGrid,masterRack,
+  const recordingState=!recording?'idle':recording.waiting?'waiting':recording.state==='recording'?'recording':'stopping';
+  const active=recording||playback;
+  return {title,markers,rate:RATE,seconds:end()/RATE,position:(recording?.frame??position)/RATE,playing:!!playback,
+    recording:recordingState==='recording',recordingState,outputInterrupted:!!recording?.outputInterrupted,
+    audio:active?.native?'native':active?'web':'idle',grid:projectGrid,masterRack,
     tracks:tracks.map(({channels,alternate,clips,...t},i)=>({...t,track:i+1,channels:channels.length,
       clips:clips.map((c,j)=>({clip:j+1,at:c.at/RATE,sourceOffset:c.start/RATE,length:c.frames/RATE,...(c.curve?{gainEnvelope:c.curve}:{})}))}))};
 }
