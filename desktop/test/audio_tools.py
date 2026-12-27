@@ -260,7 +260,14 @@ class AudioTests(unittest.TestCase):
         base = np.linspace(-.5, .6, 260, dtype="f").reshape(2, -1)
         effect = np.flip(base, axis=0).copy()
         settings = dict(tool="workflow", frames=base.shape[1], rate=48000, channels=[2])
-        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.object(comfy_audio, "process", return_value=effect):
+        # A recording Mock keeps the memory-mapped input alive in its call
+        # history. Windows then refuses to rewrite mix.f32 for the next layout.
+        def render(audio, rate, document, port, report):
+            np.testing.assert_array_equal(audio, base)
+            self.assertEqual(rate, settings["rate"])
+            return effect
+
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp), patch.object(comfy_audio, "process", render):
             for planar in (True, False):
                 (base if planar else base.T).tofile("mix.f32")
                 for amount in (0, .25, 1):
