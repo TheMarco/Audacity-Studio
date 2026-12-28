@@ -129,9 +129,100 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>4.0.11</string>
+    <string>4.0.12</string>
     <key>CFBundleVersion</key>
-    <string>10</string>
+    <string>11</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Audacity Project</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Default</string>
+            <key>LSItemContentTypes</key>
+            <array><string>org.audacityteam.aup3</string><string>org.audacityteam.aup4</string><string>org.audacityteam.aup3unsaved</string><string>org.audacityteam.aup4unsaved</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Audio and Movie Soundtracks</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>public.audio</string><string>public.movie</string><string>public.video</string></array>
+        </dict>
+        <!-- Some codecs have no system type, or a third-party type outside the media hierarchy. -->
+        <dict>
+            <key>CFBundleTypeName</key><string>Additional Audio Formats</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>flac</string><string>ogg</string><string>oga</string><string>opus</string><string>mka</string>
+                <string>wma</string><string>ac3</string><string>eac3</string><string>dts</string><string>wv</string>
+                <string>ape</string><string>mp2</string><string>mp3</string><string>m4a</string><string>aac</string>
+                <string>aiff</string><string>aif</string><string>aifc</string><string>wav</string><string>wave</string>
+                <string>caf</string><string>au</string><string>snd</string><string>amr</string><string>w64</string>
+                <string>rf64</string><string>voc</string><string>mpga</string><string>mpc</string><string>spx</string>
+                <string>alac</string><string>mp1</string><string>mpa</string><string>3ga</string><string>adts</string>
+                <string>ra</string><string>m4b</string><string>wavpack</string><string>mp4a</string><string>tak</string>
+                <string>tta</string><string>sd2</string><string>paf</string><string>iff</string><string>svx</string>
+                <string>ircam</string><string>pvf</string><string>xi</string><string>htk</string><string>sds</string>
+                <string>avr</string><string>wavex</string><string>wve</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Additional Movie Formats</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>mkv</string><string>webm</string><string>avi</string><string>mov</string><string>mp4</string>
+                <string>m4v</string><string>mpg</string><string>mpeg</string><string>mxf</string><string>m2ts</string>
+                <string>mts</string><string>ts</string><string>ogv</string><string>flv</string><string>wmv</string>
+                <string>3gp</string><string>3g2</string><string>mpg2</string><string>mpeg2</string><string>mpv</string>
+                <string>m2v</string><string>m2t</string><string>vob</string><string>dv</string><string>hevc</string>
+                <string>h264</string><string>h265</string><string>av1</string><string>vp9</string><string>y4m</string>
+                <string>3gpp</string><string>asf</string><string>mpegts</string><string>mpeg4</string><string>mjpeg</string>
+                <string>mjpg</string><string>m2p</string><string>ogm</string><string>rmvb</string>
+            </array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>Timed Labels</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>CFBundleTypeExtensions</key>
+            <array><string>srt</string><string>vtt</string></array>
+        </dict>
+    </array>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.audacityteam.aup3</string>
+            <key>UTTypeDescription</key><string>Audacity Project</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>aup3</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.audacityteam.aup4</string>
+            <key>UTTypeDescription</key><string>Audacity Project</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>aup4</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.audacityteam.aup3unsaved</string>
+            <key>UTTypeDescription</key><string>Audacity Recovery Project</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>aup3unsaved</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>org.audacityteam.aup4unsaved</string>
+            <key>UTTypeDescription</key><string>Audacity Recovery Project</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>aup4unsaved</string></array></dict>
+        </dict>
+    </array>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key>

@@ -162,6 +162,8 @@ struct AudacityStudioApp: App {
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 740)
                 .background(WorkspaceWindow(appDelegate: appDelegate))
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+                .onOpenURL { store.openFromFinder($0) }
                 .onAppear {
                     updates.start()
                     appDelegate.onShouldTerminate = { [store] action in

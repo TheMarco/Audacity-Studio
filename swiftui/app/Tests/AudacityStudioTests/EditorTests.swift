@@ -746,6 +746,21 @@ final class EditorTests: XCTestCase {
         #endif
         try checkRestoration(store, in: dir)
         try await checkLocalTools(store, directory: dir)
+
+        // Finder opens use this same process-wide engine. Projects replace the
+        // session, then a media open should add one track without changing it.
+        XCTAssertTrue(au_project_new(48000))
+        store.isEngineReady = true
+        store.openFromFinder(URL(fileURLWithPath: file))
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(URL(fileURLWithPath: store.snapshot.path).lastPathComponent, "Session.aup3")
+        XCTAssertEqual(store.snapshot.tracks.count, 2)
+        let path = store.snapshot.path
+        XCTAssertFalse(path.isEmpty)
+        store.openFromFinder(input)
+        XCTAssertNil(store.errorMessage)
+        XCTAssertEqual(store.snapshot.path, path)
+        XCTAssertEqual(store.snapshot.tracks.count, 3)
     }
 
     @MainActor

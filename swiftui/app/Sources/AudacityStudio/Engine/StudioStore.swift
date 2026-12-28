@@ -1553,35 +1553,55 @@ final class StudioStore {
         refreshSnapshot(invalidateWaveforms: true)
     }
 
+    private static let projectExtensions = ["aup3", "aup4", "aup3unsaved", "aup4unsaved"]
+
+    func openFromFinder(_ url: URL) {
+        guard url.isFileURL else { return }
+        // A launch document can arrive before the workspace's first onAppear.
+        bootEngine()
+        guard isEngineReady else { return }
+        let ext = url.pathExtension.lowercased()
+        if Self.projectExtensions.contains(ext) {
+            openProject(url)
+        } else if ext == "srt" || ext == "vtt" {
+            importLabels(url)
+        } else {
+            // Use the engine's actual decoders, including optional FFmpeg and movie audio.
+            importAudioURL(url)
+        }
+    }
+
     func openProjectPanel() {
         let panel = NSOpenPanel()
         panel.title = "Open Audacity Project"
-        panel.allowedContentTypes = ["aup3", "aup4", "aup3unsaved", "aup4unsaved"].compactMap { UTType(filenameExtension: $0) }
+        panel.allowedContentTypes = Self.projectExtensions.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = false
-        if panel.runModal() == .OK, let url = panel.url {
-            let versions = url.path.withCString { au_project_recovery_options($0) }
-            var recover = true
-            if versions > 0 {
-                let alert = NSAlert()
-                alert.messageText = "Recover unsaved changes in \(url.lastPathComponent)?"
-                alert.informativeText = "Studio will open a separate copy and leave the original intact. Save the copy under a new name to keep it."
-                alert.addButton(withTitle: "Recover Copy")
-                if versions == 2 { alert.addButton(withTitle: "Open Last Saved Copy") }
-                alert.addButton(withTitle: "Cancel")
-                switch alert.runModal() {
-                case .alertFirstButtonReturn: break
-                case .alertSecondButtonReturn where versions == 2: recover = false
-                default: return
-                }
+        if panel.runModal() == .OK, let url = panel.url { openProject(url) }
+    }
+
+    private func openProject(_ url: URL) {
+        let versions = url.path.withCString { au_project_recovery_options($0) }
+        var recover = true
+        if versions > 0 {
+            let alert = NSAlert()
+            alert.messageText = "Recover unsaved changes in \(url.lastPathComponent)?"
+            alert.informativeText = "Studio will open a separate copy and leave the original intact. Save the copy under a new name to keep it."
+            alert.addButton(withTitle: "Recover Copy")
+            if versions == 2 { alert.addButton(withTitle: "Open Last Saved Copy") }
+            alert.addButton(withTitle: "Cancel")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: break
+            case .alertSecondButtonReturn where versions == 2: recover = false
+            default: return
             }
-            guard confirmDiscardUnsavedChangesIfNeeded(actionName: "opening another project") else { return }
-            let ok = url.path.withCString { au_project_open_version($0, recover) }
-            reportLastErrorIf(ok, successMsg: versions > 0 ? "Opened a copy of \(url.lastPathComponent)" : "Opened \(url.lastPathComponent)")
-            if ok {
-                resetWorkspaceUIState()
-                refreshSnapshot(invalidateWaveforms: true)
-                fitSessionToViewport()
-            }
+        }
+        guard confirmDiscardUnsavedChangesIfNeeded(actionName: "opening another project") else { return }
+        let ok = url.path.withCString { au_project_open_version($0, recover) }
+        reportLastErrorIf(ok, successMsg: versions > 0 ? "Opened a copy of \(url.lastPathComponent)" : "Opened \(url.lastPathComponent)")
+        if ok {
+            resetWorkspaceUIState()
+            refreshSnapshot(invalidateWaveforms: true)
+            fitSessionToViewport()
         }
     }
 
@@ -1671,11 +1691,13 @@ final class StudioStore {
         let panel = NSOpenPanel()
         panel.title = "Import Labels (.txt / .srt / .vtt)"
         panel.allowedContentTypes = [.plainText, .data]
-        if panel.runModal() == .OK, let url = panel.url {
-            let ok = url.path.withCString { au_import_labels($0) }
-            reportLastErrorIf(ok, successMsg: "Imported labels from \(url.lastPathComponent)")
-            refreshSnapshot()
-        }
+        if panel.runModal() == .OK, let url = panel.url { importLabels(url) }
+    }
+
+    private func importLabels(_ url: URL) {
+        let ok = url.path.withCString { au_import_labels($0) }
+        reportLastErrorIf(ok, successMsg: "Imported labels from \(url.lastPathComponent)")
+        refreshSnapshot()
     }
 
     func exportLabelsPanel() {
