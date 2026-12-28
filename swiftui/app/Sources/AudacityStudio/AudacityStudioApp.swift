@@ -57,6 +57,23 @@ final class StudioAppDelegate: NSObject, NSApplicationDelegate {
     var keyMonitor: Any?
     var gestureMonitor: Any?
     private var alreadyConfirmedClose: Bool = false
+    private var pendingDocuments: [URL] = []
+    private var openDocument: ((URL) -> Void)?
+
+    // AppKit can send the launch documents before SwiftUI creates the first window.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where url.isFileURL {
+            if let openDocument { openDocument(url) }
+            else { pendingDocuments.append(url) }
+        }
+    }
+
+    func handleDocuments(with open: @escaping (URL) -> Void) {
+        openDocument = open
+        let documents = pendingDocuments
+        pendingDocuments.removeAll()
+        documents.forEach(open)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -162,8 +179,6 @@ struct AudacityStudioApp: App {
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 740)
                 .background(WorkspaceWindow(appDelegate: appDelegate))
-                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
-                .onOpenURL { store.openFromFinder($0) }
                 .onAppear {
                     updates.start()
                     appDelegate.onShouldTerminate = { [store] action in
@@ -359,6 +374,9 @@ struct AudacityStudioApp: App {
                         }
                     }
                     store.bootEngine()
+                    appDelegate.handleDocuments { [store] url in
+                        MainActor.assumeIsolated { store.openFromFinder(url) }
+                    }
                 }
         }
         .windowStyle(.titleBar)
