@@ -13,6 +13,8 @@ Right-clicking a waveform or clip also opens the tools. Start with a time range 
 
 ## First listen
 
+On Mac 4.0.12, Control-click a recording in Finder and choose **Open With → Audacity Studio** to add it to the session. Select a clip or time range before applying a processor.
+
 1. Select a phrase with an audible pause. Choose **Speech Cleanup → Fast**. Use **Download & Preview** on first use. Leave **Reduce room** and **Wind & rumble** at zero for the first listen.
 2. Switch between **Original** and **Result** while listening. The playhead stays at the same position. Click the waveform to seek. Use **Replay** to reuse the render. Changing controls clears the result.
 3. Check quiet consonants, breaths and the ends of words. Ease back if the voice thins out. Try the **Studio** filter for a difficult background. For steady noise with a clean sample, compare the existing **Restore → Noise Reduction** workflow.

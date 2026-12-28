@@ -1,8 +1,14 @@
-# Audacity Studio 4.0.11 for macOS
+# Audacity Studio 4.0.12 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
 [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#shortcuts)
+
+## Open files from Finder
+
+Control-click a recording or movie and choose **Open With → Audacity Studio**. Studio adds the supported audio streams to the current session. Start a new multitrack session first to keep the recording separate. Open an SRT or VTT file to import timed labels.
+
+Double-click an `.aup3` or `.aup4` project to open it. Finder opens use the same recovery and unsaved-edit prompts as **File → Open Project**. Some audio and movie codecs require FFmpeg.
 
 ## Software updates
 

@@ -54,7 +54,7 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Mac 4.0.11 · Desktop Preview 0.4.5</p>
+      <p class="eyebrow">Mac 4.0.12 · Desktop Preview 0.4.5</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Follow the instructions for your editor, or choose <strong>Both</strong> to compare layouts. Click a screenshot to see the full workspace.</p>
 <section id="install" data-exclusive="mac">
@@ -96,7 +96,9 @@
 <li>Drag a recording onto the timeline or choose File → Import → Audio Files.</li>
 <li>Choose Save Project. To try a different edit while keeping the original, use Save Project As.</li>
 </ol>
-<p>Mac 4.0.11 opens mono and stereo AAC and M4A files, including Apple Lossless, directly. M4A export still requires FFmpeg.</p>
+<p><strong>Open files from Finder in Mac 4.0.12.</strong> Control-click a recording and choose <strong>Open With → Audacity Studio</strong>. It opens as a new track in the active session, even if Studio has to launch first. Choose File → New Multitrack Session first if you want a separate project. Open an SRT or VTT file to import labels.</p>
+<p>Double-click an <code>.aup3</code> or <code>.aup4</code> file to open that project. Studio asks about unsaved edits before switching. Choose Recover Copy when offered to keep the original intact. You can still choose File → Open Project or File → Import → Audio Files.</p>
+<p>Studio opens mono and stereo AAC and M4A files, including Apple Lossless, directly. M4A export still requires FFmpeg.</p>
 <p>When a movie has separate audio streams, Studio imports each supported stream on its own track. Leading silence keeps delayed dialogue in sync. Some fragmented AAC files have no reliable trimming information. Studio keeps the encoder padding in those files so you can check the first sound before trimming.</p>
 <p>The numbers on the display describe your project. A new session uses 120 BPM, 4/4 and 48 kHz by default. Click the tempo area to change the grid tempo or time signature. Importing a song leaves its original speed intact.</p>
 </div>

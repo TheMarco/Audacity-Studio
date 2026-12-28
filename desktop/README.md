@@ -1,6 +1,6 @@
 # Audacity Studio Desktop Preview 0.4.5
 
-The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/) remains the full edition. The separate Mac Tauri build exercises the portable interface without the packaged engine.
+The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/#open-files-from-finder) adds Finder support in 4.0.12. This guide covers the Windows and Linux preview. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
 [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#shortcuts)
 
