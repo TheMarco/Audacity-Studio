@@ -37,10 +37,9 @@ struct DeliveryQueueView: View {
         panel.prompt = "Use Folder"
         if panel.runModal() == .OK, let url = panel.url {
             folder = url
-            var used = Set<String>()
+            var names = DeliveryPreset.Filenames(in: url)
             for i in items.indices where !items[i].complete {
-                items[i].url = DeliveryPreset.unique(items[i].url.lastPathComponent, in: url, used: used)
-                used.insert(items[i].url.lastPathComponent.lowercased())
+                items[i].url = names.reserve(items[i].url.lastPathComponent)
             }
         }
     }

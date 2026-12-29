@@ -1261,9 +1261,10 @@ final class StudioStore {
         }
     }
 
-    func selectOnlyWaveTrack(_ id: Int64) {
+    func selectOnlyWaveTrack(_ id: Int64, keepingAdditionalClips: Bool = false) {
         // Never select a Label track as the active WaveTrack (avoids deselecting all wave tracks in C++!)
         guard let target = snapshot.tracks.first(where: { $0.id == id && $0.isWave }) else { return }
+        if !keepingAdditionalClips && !additionalClips.isEmpty { additionalClips.removeAll() }
         for i in snapshot.tracks.indices where snapshot.tracks[i].isWave {
             let trackId = snapshot.tracks[i].id
             let selected = trackId == id

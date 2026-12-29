@@ -194,6 +194,8 @@ export function specialPaste(track,index,offset,source,{mode,sourceDB=0,bedDB=0,
   if(!Number.isSafeInteger(offset)||offset<0||offset>clip.frames)throw Error('Place the cursor in the destination clip.');
   if(!['insert','overwrite','mix'].includes(mode)||![sourceDB,bedDB].every(n=>Number.isFinite(n)&&n>=-60&&n<=12))
     throw Error('Choose the paste behavior and levels.');
+  if(origin.muted)throw Error('The copied audio is muted. Use Paste to keep it muted or unmute the clip and copy again.');
+  if(clip.muted)throw Error('Unmute the destination clip before using Paste Special.');
   if(count!==source.channels.length&&!convert)throw Error('Enable channel conversion before pasting.');
   const at=clip.at+offset,mix=mode==='mix';
   if(at+length>86400*RATE)throw Error('Paste exceeds the session length.');

@@ -198,6 +198,9 @@ export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infin
     }
     if(cue.curve){
       const fade=ctx.createGain();
+      // The first scheduled point can round up to the next sample.
+      // Start at its level so the leading sample never plays at unity.
+      fade.gain.value=cue.curve[0][1];
       fade.connect(input);input=fade;
       ramps.push([fade.gain,cue]);
     }
@@ -230,7 +233,12 @@ export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infin
       if(jobs.length)timer=setTimeout(fill,120);
     }
     fill();
-  }else cues.forEach(({delay,offset,frames},i)=>sources[i].start(start+delay/RATE/speed,offset/RATE,Math.min(frames,until-frame-delay)/RATE));
+  }else cues.forEach(({delay,offset,frames},i)=>{
+    // Schedule the exclusive end from the timeline frame. Adding a rounded
+    // duration to a source offset can play the first sample past the trim.
+    sources[i].start(start+delay/RATE/speed,offset/RATE);
+    sources[i].stop(start+Math.min(delay+frames,until-frame)/RATE/speed);
+  });
   return {meters,ctx,start,frame,strips,busMeters:matrix.meters,
     stop(){clearTimeout(timer);for(const fn of cleanup)fn();for(const src of [...sources,...reverse]){src.stop();src.disconnect()} bus.disconnect();output.disconnect();phones?.disconnect()},
     update(i,k,value){

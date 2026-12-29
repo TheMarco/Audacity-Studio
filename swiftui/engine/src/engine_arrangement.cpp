@@ -118,6 +118,21 @@ bool compactPauses(WaveTrack& lane, const AUTimeRange* ranges, int count) {
 }
 }
 
+void au_studio::remapCopiedGroups(TrackList& tracks, WaveTrack& copy) {
+    std::map<int64_t, int64_t> groups;
+    for (const auto& c : copy.Intervals())
+        if (c->GetGroupId() >= 0) groups.emplace(c->GetGroupId(), 0);
+    if (groups.empty()) return;
+    auto next = freeGroup(tracks, static_cast<int>(groups.size()));
+    for (auto& entry : groups) entry.second = next++;
+    for (const auto& c : copy.Intervals()) {
+        if (c->GetGroupId() < 0) continue;
+        const bool loop = c->IsLoopCell();
+        c->SetGroupId(groups.at(c->GetGroupId()));
+        c->SetLoopCell(loop);
+    }
+}
+
 bool au_arrange_clips(const AUClipRef* clips, int count, const char* operation, double amount) {
     try {
         auto& st = EngineState::get();

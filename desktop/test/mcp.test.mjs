@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {respond} from '../ui/mcp.js';
+import {respond,trackState} from '../ui/mcp.js';
+import {makeTrack,RATE} from '../ui/session.js';
+import {installPrint} from '../ui/freeze-state.js';
+
+test('MCP replies describe frozen tracks without serializing audio buffers',async()=>{
+  const pcm=new Float32Array(RATE).fill(.375);
+  const t=makeTrack('Voice',[pcm],RATE);
+  const frozen=installPrint({...t,alternate:[pcm]},{at:RATE,channels:[pcm]});
+  const request={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'studio_state'}};
+  const {result}=await respond(JSON.stringify(request),()=>({tracks:[t,frozen].map(trackState)}));
+  assert.ok(JSON.stringify(result).length<2048);
+  assert.deepEqual(JSON.parse(result.content[0].text),result.structuredContent);
+  const [a,b]=result.structuredContent.tracks;
+  assert.equal(a.frozen,false);
+  assert.equal(b.frozen,true);
+  assert.equal(b.track,2);
+  assert.equal(b.channels,1);
+  assert.deepEqual(b.clips,[{clip:1,at:1,sourceOffset:0,length:1}]);
+});
 
 test('MCP advertises tools, ignores notifications and responds to the negotiated protocol',async()=>{
   const call=(method,params={})=>respond(JSON.stringify({jsonrpc:'2.0',id:0,method,params}));

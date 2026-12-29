@@ -4,6 +4,13 @@ import {makeTrack} from '../ui/session.js';
 import {defaultPreset,editedCopy,resolveDelivery,validatePreset} from '../ui/delivery.js';
 import {queuePlan,queueSources,processQueue} from '../ui/render-queue.js';
 
+test('render queue avoids device names and keeps numbered tracks distinct from generated suffixes',()=>{
+  const rows=['Take','take 2','TAKE','Take','aux','Com1.live','LPT¹','Auxiliary','NUL'].map(label=>({label}));
+  const items=queuePlan(rows,[{...defaultPreset,pattern:'{track}'}],'Show',['wav']);
+  assert.deepEqual(items.map(i=>i.name),['Take.wav','take 2.wav','TAKE 3.wav','Take 4.wav',
+    '_aux.wav','_Com1.live.wav','_LPT¹.wav','Auxiliary.wav','_NUL.wav']);
+});
+
 test('Delivery preset applies to current range, mono rate, focused source, no codec fallback',()=>{
   const t=makeTrack('Voice',[new Float32Array(48000)],100);t.sourceRate=44100;t.clips[0].sourceName='Voice.wav';
   const data={tracks:[t,makeTrack('Bed',[new Float32Array(96000)])],track:t,clip:t.clips[0],title:'Show'};

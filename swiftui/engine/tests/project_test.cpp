@@ -522,6 +522,18 @@ static int checkLoopClip(const fs::path& dir) {
     CHECK(au_history_undo());
     s = snapshot();
     CHECK(s["duration"].GetDouble()==7.);
+    // A duplicated track must not select or move the source loop with it.
+    const auto duplicate = au_track_duplicate(t);
+    CHECK(duplicate >= 0);
+    s = snapshot();
+    const auto& copy = s["tracks"][1]["clips"];
+    const auto group = copy[0]["groupId"].GetInt64();
+    CHECK(group >= 0 && group != s["tracks"][0]["clips"][0]["groupId"].GetInt64());
+    for (const auto& part : copy.GetArray())
+        CHECK(part["loopCell"].GetBool() && part["groupId"].GetInt64() == group);
+    CHECK(au_clip_loop(duplicate, copy[0]["id"].GetInt64(), 5, false));
+    s = snapshot();
+    CHECK(s["tracks"][1]["clips"].Size() == 3 && s["tracks"][0]["clips"].Size() == 4);
     CHECK(au_clip_loop(t,s["tracks"][0]["clips"][3]["id"].GetInt64(),0,true));
     s = snapshot();
     CHECK(s["tracks"][0]["clips"].Size()==4 && s["tracks"][0]["clips"][0]["groupId"].GetInt64()==-1);
@@ -849,6 +861,15 @@ static int checkAttachedMarkers(const fs::path& dir) {
     auto host = next["tracks"][0]["id"].GetInt64();
     const auto& list = next["tracks"][1]["labels"];
     CHECK(list[0]["cueMode"].GetInt() == 2 && list[0]["cueKind"].GetInt() == 2);
+    // Exposing the same source sample in the other half of a split must
+    // not move a marker away from the clip it followed across the save.
+    const auto& siblings = next["tracks"][0]["clips"];
+    CHECK(au_clip_trim_right(host, siblings[0]["id"].GetInt64(), 1.9));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 2.75);
+    CHECK(au_clip_move(host, siblings[1]["id"].GetInt64(), 3, -1));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 3.75);
+    CHECK(au_history_undo() && au_history_undo());
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 2.75);
     AUTimeRange cut{2.125, 2.375};
     CHECK(au_arrange_ranges(&host, 1, &cut, 1, 0, true));
     auto after = snapshot();
@@ -1662,6 +1683,8 @@ static int checkMixdown(const fs::path& dir) {
     CHECK(au_track_set_pan(left, -1) && au_track_set_pan(right, 1));
     CHECK(au_track_set_gain_db(right, -6));
     CHECK(au_track_set_mute(hidden, true));
+    // A lock on an excluded track must not prevent an audible mixdown.
+    CHECK(au_clip_set_flags(hidden, snapshot()["tracks"][0]["clips"][0]["id"].GetInt64(), false, true));
     CHECK(au_track_set_selected(hidden, true) && au_track_set_selected(empty, true));
     CHECK(au_track_set_selected(left, false) && au_track_set_selected(right, false));
     auto history = snapshot()["historyIndex"].GetInt();
@@ -1793,6 +1816,104 @@ static int checkClipEdges(const fs::path& dir) {
     const auto scaled = snapshot();
     CHECK(std::abs(scaled["tracks"][0]["clips"][0]["envelope"][0]["val"].GetDouble()
                    - 0.24 / 0.78) < 1e-6);
+
+    // Even one frame of intentional silence must survive a join. The
+    // difference of these timestamps is slightly under 1/rate in double.
+    CHECK(au_project_new(rate));
+    const auto gap = au_track_add_wave("One frame gap", 1, rate);
+    // Put a known positive peak at the start of the second half.
+    CHECK(au_effect_apply_targeted("builtin:Tone", gap, 0, 100 / rate, -1, -1,
+                                   R"({"Frequency":250,"Amplitude":0.5})"));
+    CHECK(au_clip_split_at(gap, 48 / rate));
+    const auto second = snapshot()["tracks"][0]["clips"][1]["id"].GetInt64();
+    CHECK(au_clip_move(gap, second, 49 / rate, -1));
+    CHECK(au_clip_join(gap, 0, 101 / rate));
+    const auto joined = snapshot();
+    CHECK(joined["tracks"][0]["clips"].Size() == 1);
+    CHECK(std::llround(joined["tracks"][0]["clips"][0]["end"].GetDouble() * rate) == 101);
+    float silent[3]{}, next[3]{};
+    CHECK(au_waveform_get_track_peaks(gap, 0, 48 / rate, 49 / rate, 1, silent));
+    CHECK(au_waveform_get_track_peaks(gap, 0, 49 / rate, 50 / rate, 1, next));
+    CHECK(silent[0] == 0 && silent[1] == 0);
+    CHECK(std::abs(next[0] - .5f) < .0001f);
+
+    // A stretched split at frame 25575 rounds to 15984 source frames.
+    // Rejoining them must not mistake that rounding for actual silence.
+    CHECK(au_project_new(rate));
+    const auto stretched = au_track_add_wave("Stretched split", 1, rate);
+    CHECK(au_effect_apply_targeted("builtin:Tone", stretched, 0, 1, -1, -1, "{}"));
+    const auto source = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_set_stretch_ratio(stretched, source, 1.6));
+    CHECK(au_clip_split_at(stretched, 25575 / rate));
+    CHECK(au_clip_split_at(stretched, 50920 / rate));
+    CHECK(au_clip_join(stretched, 0, 2));
+    CHECK(std::llround(snapshot()["tracks"][0]["clips"][0]["end"].GetDouble() * rate) == 76800);
+
+    // With an untrimmed sequence end on a half frame, the left side of
+    // Split used to stop a frame before the start of the right side.
+    CHECK(au_project_new(rate));
+    const auto fractional = au_track_add_wave("Half frame", 1, rate);
+    CHECK(au_effect_apply_targeted("builtin:Tone", fractional, 0, 55437 / rate, -1, -1, "{}"));
+    const auto whole = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_trim_left(fractional, whole, 1671 / rate));
+    CHECK(au_clip_trim_right(fractional, whole, 54382 / rate));
+    CHECK(au_clip_set_stretch_ratio(fractional, whole, 1.25));
+    CHECK(au_clip_split_at(fractional, 23744 / rate));
+    CHECK(au_clip_split_at(fractional, 45619 / rate));
+    const auto divided = snapshot();
+    const auto& parts = divided["tracks"][0]["clips"];
+    CHECK(parts.Size() == 3 && parts[0]["end"] == parts[1]["start"] && parts[1]["end"] == parts[2]["start"]);
+
+    // Trimming hides the outer control points but the ramps they define
+    // still reach into the audible region. Compare the entire visible curve.
+    CHECK(au_project_new(rate));
+    const auto fades = au_track_add_wave("Trimmed fades", 1, rate);
+    CHECK(au_effect_apply_targeted("builtin:Tone", fades, 0, 1, -1, -1, "{}"));
+    const auto original = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_envelope_set_point(fades, original, .05, .2));
+    CHECK(au_envelope_set_point(fades, original, .5, 1.7));
+    CHECK(au_envelope_set_point(fades, original, .95, .1));
+    CHECK(au_clip_trim_left(fades, original, .15));
+    CHECK(au_clip_trim_right(fades, original, .85));
+    float before[71]{}, after[71]{};
+    CHECK(au_envelope_sample_curve(fades, original, .15, .85, before, 71));
+    CHECK(au_clip_split_at(fades, .35));
+    CHECK(au_clip_split_at(fades, .65));
+    CHECK(au_clip_join(fades, 0, 1));
+    const auto merged = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_envelope_sample_curve(fades, merged, .15, .85, after, 71));
+    for (int i = 0; i < 71; ++i) CHECK(std::abs(before[i] - after[i]) < 1e-5f);
+
+    // The two halves meet at unity but only the right half is a ramp.
+    // Dropping that junction would extend the fade over the flat section.
+    CHECK(au_envelope_clear(fades, merged));
+    CHECK(au_envelope_set_point(fades, merged, .25, .5));
+    CHECK(au_envelope_set_point(fades, merged, .75, 2.));
+    CHECK(au_clip_split_at(fades, .5));
+    CHECK(au_envelope_clear(fades, snapshot()["tracks"][0]["clips"][0]["id"].GetInt64()));
+    CHECK(au_clip_join(fades, 0, 1));
+    const auto ramp = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_envelope_sample_curve(fades, ramp, .15, .85, after, 71));
+    CHECK(std::abs(after[10] - 1.f) < 1e-5f && std::abs(after[60] - 2.f) < 1e-5f);
+
+    // Two very quiet sections can still have a large relative level change.
+    CHECK(au_envelope_clear(fades, ramp));
+    CHECK(au_clip_split_at(fades, .5));
+    const auto halves = snapshot();
+    CHECK(au_envelope_set_point(fades, halves["tracks"][0]["clips"][0]["id"].GetInt64(), .25, .0001));
+    CHECK(au_envelope_set_point(fades, halves["tracks"][0]["clips"][1]["id"].GetInt64(), .75, .0009));
+    CHECK(au_clip_join(fades, 0, 1));
+    const auto step = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_envelope_sample_curve(fades, step, .15, .85, after, 71));
+    CHECK(std::abs(after[34] - .0001f) < 1e-7f && std::abs(after[36] - .0009f) < 1e-7f);
+
+    // A second join at an existing level step must keep the two sides
+    // distinct. Reading the right level for both creates a fade on the left.
+    CHECK(au_clip_split_at(fades, .5));
+    CHECK(au_clip_join(fades, 0, 1));
+    const auto rejoined = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_envelope_sample_curve(fades, rejoined, .15, .85, before, 71));
+    for (int i = 0; i < 71; ++i) CHECK(std::abs(before[i] - after[i]) < 1e-7f);
 
     // A split can produce a one-frame gap or overlap if each side is
     // resampled and rounded independently.
@@ -2225,11 +2346,21 @@ static int checkTrackEdits(const fs::path& dir) {
     CHECK(beforePair["tracks"][0]["solo"].GetBool() && beforePair["tracks"][2]["solo"].GetBool());
     CHECK(!beforePair["tracks"][1]["solo"].GetBool());
     CHECK(au_history_redo());
+    const auto locked = snapshot()["tracks"][2]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_set_flags(target, locked, false, true));
+    const auto lockHistory = snapshot()["historyIndex"].GetInt();
+    CHECK(!au_track_delete(target));
+    CHECK(!au_track_make_stereo(left, target));
+    CHECK(au_track_mix_and_render(true, false) == -1);
+    CHECK(snapshot()["historyIndex"] == lockHistory && snapshot()["tracks"].Size() == 3);
+    CHECK(au_track_mix_and_render(false, false) >= 0);
+    CHECK(au_history_undo());
     CHECK(au_track_pair_stereo(left, target, true) >= 0);
     auto kept = snapshot();
     CHECK(kept["tracks"].Size() == 4 && kept["tracks"][0]["channels"].GetInt() == 2);
     CHECK(kept["tracks"][1]["mute"].GetBool() && kept["tracks"][3]["mute"].GetBool());
     CHECK(au_history_undo());
+    CHECK(au_clip_set_flags(target, locked, false, false));
     CHECK(au_track_make_stereo(left, target));
     auto stereo = snapshot();
     CHECK(stereo["tracks"][0]["channels"].GetInt() == 2);

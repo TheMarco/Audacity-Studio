@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum StudioVersion {
-    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.1.0"
+    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.1.1"
 }
 
 // ============================================================================
@@ -539,6 +539,12 @@ struct TrackModel: Codable, Identifiable, Equatable {
 
     var isWave: Bool { kind == "wave" }
     var isLabel: Bool { kind == "label" }
+
+    // Matches AudioIoCallback::SequenceShouldBeSilent and FindExportWaveTracks.
+    // Solo overrides the stored track mute. Individual clip mutes still apply.
+    func passesMuteAndSolo(anySolo: Bool) -> Bool {
+        anySolo ? solo == true : mute != true
+    }
 }
 
 struct ClipModel: Codable, Identifiable, Equatable {

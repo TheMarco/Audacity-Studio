@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {makeTrack,pack,unpack,RATE} from '../ui/session.js';
-import {loopClip,linkedSelection,arrange,editRanges,emptyGap,linkedTracks,markerImpact} from '../ui/linked.js';
+import {loopClip,duplicateClip,linkedSelection,arrange,editRanges,emptyGap,linkedTracks,markerImpact} from '../ui/linked.js';
 const batch=()=>Array.from({length:6},(_,i)=>makeTrack('Mic '+i,[new Float32Array(240)],480+i));
 const pick=t=>new Set(t.flatMap(x=>x.clips));
 
@@ -46,6 +46,15 @@ test('multiple range removal and split keep each visible source slice and origin
   assert.deepEqual(change('split').map(c=>c.at),[480,500,530,600,640]);
 });
 
+test('a single duplicate belongs to neither the original loop nor its attached markers',()=>{
+  const t=batch()[0];
+  const original=Object.assign(t.clips[0],{group:2,loopCell:true,locked:true,cueKey:'voice',muted:true});
+  t.clips.push(duplicateClip(original,960));
+  const [saved]=unpack(pack([t]));
+  assert.deepEqual(saved.clips[1],{start:0,at:960,frames:240,muted:true});
+  assert.deepEqual(saved.clips[0],original);
+});
+
 test('loop rests on shared PCM across a fractional end, reopen, resize and conversion',()=>{
   const t=makeTrack('Phrase',[new Float32Array(2*RATE)],0);
   t.clips[0].curve=[[0,0],[1,1]];
@@ -59,6 +68,29 @@ test('loop rests on shared PCM across a fractional end, reopen, resize and conve
   const done=loopClip(resized,0,resized[0].clips[0],0,true).tracks[0];
   assert.ok(done.clips.every(c=>!c.group&&!c.loopCell));
   assert.throws(()=>loopClip([done],0,done.clips[0],3*RATE),/occupies/);
+});
+
+test('resizing the last repeat keeps its edits and never substitutes the first repeat for missing audio',()=>{
+  const t=makeTrack('Beat',[new Float32Array(100)]);
+  t.clips[0].curve=[[0,0],[1,1]];
+  const loop=loopClip([t],0,t.clips[0],250).tracks;
+  const last=loop[0].clips[2];
+  Object.assign(last,{muted:true,label:'Tail',cueKey:'outro',curve:[[0,1],[1,.5]]});
+  const [saved]=unpack(pack(loop));
+  const resize=frames=>loopClip([saved],0,saved.clips[2],frames).tracks[0].clips[2];
+  const shorter=resize(225);
+  assert.equal(shorter.muted,true);
+  assert.equal(shorter.cueKey,'outro');
+  assert.equal(shorter.label,'Tail');
+  assert.deepEqual(shorter.curve,[[0,1],[1,.75]]);
+  assert.deepEqual(resize(300).curve,[[0,1],[.5,.5],[1,.5]]);
+  Object.assign(saved.clips[2],{start:50,first:50,last:100});
+  assert.equal(resize(230).start,50);
+  assert.throws(()=>resize(260),/Convert/);
+  delete saved.clips[2].first;
+  delete saved.clips[2].last;
+  Object.assign(saved.clips[2],{start:0,curve:[[0,0],[1,.5]]});
+  assert.deepEqual(resize(275).curve,[[0,0],[1,.75]]);
 });
 
 test('lifting all audio keeps an empty reusable input lane with no archived samples',()=>{

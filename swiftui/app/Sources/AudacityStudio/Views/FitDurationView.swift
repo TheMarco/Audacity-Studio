@@ -203,7 +203,8 @@ struct FitDurationView: View {
                     .onChange(of: seam) { _,_ in stop() }
                     .onAppear {
                         let protect = c.duration > 4 ? "0.5" : "0.05"
-                        included = Set(aligned.filter { $0.track.id == t.id || store.linked($0.track,$0.clip) }.map(\.track.id))
+                        let selected = store.linkedClipIDs
+                        included = Set(aligned.filter { $0.track.id == t.id || selected.contains(ClipAddress($0.track, $0.clip)) }.map(\.track.id))
                         settings = BedTiming(target: String(format:"%.3f",c.duration*0.75),tempo: String(store.snapshot.tempo),intro:protect,outro:protect)
                     }
             } else {

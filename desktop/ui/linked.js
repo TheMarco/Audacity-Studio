@@ -31,6 +31,12 @@ function unlocked(t,c){
   if(c.locked)throw Error('Unlock “'+(c.label||t.name)+'” on '+t.name+' before changing its timing.');
 }
 
+// A single copy is independent even when the source is part of a loop.
+// Sharing its cue key would let it steal attached notes after a source edit.
+export function duplicateClip({locked,cueKey,group,loopCell,...clip},at){
+  return positionClip(clip,at);
+}
+
 // Build and validate an entire edit before handing a new session to history.
 export function arrange(tracks,selection,focus,action,amount=0){
   if(!selection.size||!selection.has(focus)||!Number.isSafeInteger(amount))throw Error('Select clips to edit.');
@@ -42,13 +48,12 @@ export function arrange(tracks,selection,focus,action,amount=0){
     for(const c of t.clips){
       if(!selection.has(c)){clips.push(c);continue}
       let next={...c};
-      if(['group','ungroup','duplicate'].includes(action))delete next.loopCell;
+      if(['group','ungroup'].includes(action))delete next.loopCell;
       if(action==='group')next.group=group;
       else if(action==='ungroup')delete next.group;
       else if(action==='duplicate'){
-        delete next.locked;delete next.cueKey;
-        next=positionClip(next,c.at+amount);
-        if(selection.size>1)next.group=group;else delete next.group;
+        next=duplicateClip(c,c.at+amount);
+        if(selection.size>1)next.group=group;
         clips.push(c);
       }else{
         unlocked(t,c);
@@ -189,7 +194,18 @@ export function loopClip(tracks,index,clip,frames,convert=false){
     const group=clip.group??freshGroup(tracks);
     copies=Array.from({length:Math.ceil(frames/period)},(_,i)=>{
       const n=Math.min(frames-i*period,period),at=master.at+i*period;
-      if(cells[i]?.frames===n&&cells[i].loopCell)return cells[i];
+      const existing=cells[i];
+      if(existing?.loopCell){
+        if(existing.frames===n)return existing;
+        // An individual repeat may have been edited, recorded over or
+        // linked to a cue. Resize that cell in place, retaining its source.
+        const resized=trim(existing,'end',n-existing.frames,t.channels[0].length);
+        if(resized.frames!==n)throw Error('This repeat cannot extend that far. Convert the loop to clips first.');
+        const original=crop(master.curve,0,existing.frames/period);
+        if(JSON.stringify(existing.curve)===JSON.stringify(original.curve))
+          return {...resized,...crop(master.curve,0,n/period)};
+        return resized;
+      }
       const next={...master,...crop(master.curve,0,n/period),at,frames:n,group,loopCell:true};
       if(i>0)delete next.cueKey;
       return next;

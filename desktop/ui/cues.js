@@ -33,9 +33,9 @@ export function attachCue(marker,clip){
   return {clip:{...clip,cueKey},marker:{...marker,pinned:false,
     anchor:{key:cueKey,source:sourceStart(clip)+frame-clip.at,length:Math.round((marker.t1-marker.t0)*RATE)}}};
 }
-export function followCues(tracks,markers){
+export function followCues(tracks,markers,{separate=false,selection}={}){
   if(!markers.some(m=>m.anchor))return markers;
-  const sources=new Map();
+  const sources=new Map(),replacements=new Map();
   for(const t of tracks)for(const c of t.clips)if(c.cueKey){
     if(!sources.has(c.cueKey))sources.set(c.cueKey,[]);
     sources.get(c.cueKey).push(c);
@@ -44,18 +44,39 @@ export function followCues(tracks,markers){
   const result=markers.map(m=>{
     if(!m.anchor)return m;
     const {key,source,length}=m.anchor;
-    for(const c of sources.get(key)??[]){
+    const parts=sources.get(key)??[];
+    let owner;
+    for(const c of parts){
       const offset=source-sourceStart(c);
       if(offset<0||offset>=c.frames)continue;
-      const t0=(c.at+offset)/RATE,t1=(c.at+Math.min(c.frames,offset+length))/RATE;
-      if(m.t0===t0&&m.t1===t1)return m;
+      owner??=c;
+      // Older sessions may already expose the marked sample twice.
+      if(c.at+offset===Math.round(m.t0*RATE)){owner=c;break}
+    }
+    if(owner){
+      const offset=source-sourceStart(owner);
+      const t0=(owner.at+offset)/RATE,t1=(owner.at+Math.min(owner.frames,offset+length))/RATE;
+      let anchor=m.anchor;
+      if(separate&&parts.length>1){
+        // Once a split has found its markers, let the two halves move
+        // independently even if a later trim reveals the same samples.
+        if(!replacements.has(owner))replacements.set(owner,{...owner,cueKey:crypto.randomUUID()});
+        anchor={...anchor,key:replacements.get(owner).cueKey};
+      }
+      if(m.t0===t0&&m.t1===t1&&anchor===m.anchor)return m;
       changed=true;
-      return {...m,t0,t1};
+      return {...m,t0,t1,anchor};
     }
     changed=true;
     const {anchor,...rest}=m;
     return {...rest,pinned:true};
   });
+  // Only the live editor requests separation. Keep undo snapshots intact.
+  if(replacements.size){
+    for(const [i,t] of tracks.entries())if(t.clips.some(c=>replacements.has(c)))
+      tracks[i]={...t,clips:t.clips.map(c=>replacements.get(c)??c)};
+    for(const [c,next] of replacements)if(selection?.delete(c))selection.add(next);
+  }
   return changed?result.sort((a,b)=>a.t0-b.t0):markers;
 }
 export function cueLabel(marker){

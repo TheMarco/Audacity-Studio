@@ -3671,9 +3671,14 @@ int AudioIoCallback::AudioCallback(
 int AudioIoCallback::CallbackDoSeek(double target)
 {
     const int token = mStreamToken;
-    wxMutexLocker locker(mSuspendAudioThread);
+    // StopStream holds this lock while PortAudio waits for the device
+    // callback to return. Never wait for Stop here. Let the existing stop
+    // finish instead of asking the callback to stop the audio unit again.
+    if (mSuspendAudioThread.TryLock() != wxMUTEX_NO_ERROR)
+        return paContinue;
+    auto unlock = finally([this] { mSuspendAudioThread.Unlock(); });
     if (token != mStreamToken) {
-        // This stream got destroyed while we waited for it
+        // The stream changed before the lock was acquired.
         return paAbort;
     }
 

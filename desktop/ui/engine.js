@@ -199,7 +199,11 @@ export function replaceClip(track,index,processed,region=null){
     const next=i===index?{...c,start,frames}:{...c,start:c.start>=end?c.start+delta:c.start};
     if(i===index&&shared){
       next.first=start;next.last=start+frames;
-    }else if(!shared){
+    }else if(shared){
+      // The processed copy starts at the old end of the lane. Clips with
+      // implicit bounds may still extend to that point, never past it.
+      next.last??=start;
+    }else{
       if(c.first!==undefined&&c.first>=end)next.first=c.first+delta;
       if(c.last!==undefined&&c.last>=end)next.last=c.last+delta;
     }

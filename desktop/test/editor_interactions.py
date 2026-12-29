@@ -271,6 +271,58 @@ def click_monitor(page):
     assert page.locator("#rows .row").count() == 0 and page.is_enabled("#rec")
 
 
+def targeted_split(page):
+    # Feed the editor through its normal MCP loop. Only the stdio bridge is stubbed.
+    page.add_init_script("""{
+        const win = {onCloseRequested() {}};
+        window.__TAURI__ = {window:{getCurrentWindow:()=>win},core:{invoke: async (cmd,args)=>{
+            if(cmd==='mcp_enabled')return true;
+            if(cmd==='next_request')return new Promise(send=>window.request=send);
+            if(cmd==='send_reply')window.reply(JSON.parse(args.line).result);
+            return false;
+        }}};
+        window.call=(name,args={})=>new Promise(resolve=>{
+            window.reply=resolve;
+            window.request(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+                params:{name,arguments:args}}));
+        });
+    }""")
+    page.reload()
+    page.wait_for_function("!!window.request")
+    page.evaluate("""async () => {
+        const {makeTrack,pack}=await import('/session.js');
+        const tracks=['Lead','Backing','Room'].map(name=>makeTrack(name,[new Float32Array(48000),new Float32Array(48000)]));
+        for(const t of tracks)t.clips[0].group=1;
+        tracks[2].clips[0].locked=true;
+        const items=new DataTransfer();
+        items.items.add(new File([pack(tracks)],'Linked.asdp'));
+        const input=document.querySelector('#files');
+        input.files=items.files;
+        input.dispatchEvent(new Event('change'));
+    }""")
+    page.locator("#rows .clip").nth(2).wait_for()
+    before = page.evaluate("call('studio_state')")["structuredContent"]["tracks"]
+    assert page.evaluate("call('studio_split',{track:3,clip:1,seconds:.5})")["isError"]
+    cut = page.evaluate("call('studio_split',{track:2,clip:1,seconds:.5})")["structuredContent"]["tracks"]
+    assert [len(t["clips"]) for t in cut] == [1, 2, 1]
+    assert cut[1]["clips"][1]["at"] == .5
+    assert page.evaluate("call('studio_undo')")["structuredContent"]["tracks"] == before
+
+    # A channel choice belongs to the current track. An assistant edit can
+    # change focus without the usual click on a mixer strip.
+    page.click("#wave")
+    channel = "#rows .featured [data-channel][aria-pressed=true]"
+    page.click('#rows .featured [data-channel="1"]')
+    assert page.inner_text(channel) == "Right"
+    assert not page.evaluate("call('studio_mix',{track:1,gain:-2})").get("isError")
+    assert page.inner_text(channel) == "Right"
+    assert not page.evaluate("call('studio_mix',{track:2,gain:-2})").get("isError")
+    assert page.inner_text(channel) == "Both"
+    page.click('#rows .featured [data-channel="0"]')
+    page.evaluate("call('studio_undo')")
+    assert page.inner_text(channel) == "Both"
+
+
 def split_cut_overlap(page):
     page.evaluate("""async () => {
         const {makeTrack,pack}=await import('/session.js');
@@ -415,6 +467,33 @@ def reusable_tracks(page):
     page.click("#redo")
     reopen(page, data)
     assert save(page)["tracks"] == restored["tracks"]
+
+
+def paste_clip_effects(page):
+    # Use a real project with two clips and different clip effects.
+    project = page.evaluate("""async () => {
+        const {makeTrack, pack} = await import('./session.js');
+        const {slot} = await import('./rack.js');
+        const t = makeTrack('Voice', [new Float32Array(4800).fill(.3)]);
+        t.clips = [{at:0, start:0, frames:2400, rack:[{...slot('gain'), db:-12}]},
+                   {at:2400, start:2400, frames:2400, rack:[slot('highpass')]}];
+        return [...new Uint8Array(pack([t]))];
+    }""")
+    reopen(page, bytes(project))
+    page.click("#wave")
+    clips = page.locator("#rows .clip")
+    swipe(page, clips.first, .2, .6)
+    page.keyboard.press("Control+c")
+    swipe(page, clips.nth(1), .3, .7)
+    page.keyboard.press("Control+v")
+    header, saved, _ = saved_audio(page)
+    result = sorted(header["tracks"][0]["clips"], key=lambda c: c["at"])
+    assert [c["rack"][0]["type"] for c in result] == ["gain", "highpass", "gain", "highpass"]
+    assert result[2]["rack"][0]["db"] == -12
+    page.click("#undo")
+    assert len(save(page)["tracks"][0]["clips"]) == 2
+    reopen(page, saved)
+    assert save(page)["tracks"] == header["tracks"]
 
 
 def paste_passage(page):
@@ -799,6 +878,35 @@ def queue_room_tail(page):
     assert info[2:] == [[48000,0],[48000,0]], info
 
 
+def unreadable_presets(page):
+    load(page, "Voice")
+    broken = '{"presets":[["Narration",'
+    page.evaluate("value => localStorage.setItem('studio.export.v1', value)", broken)
+    page.click("#export")
+    page.select_option("#format", "wav")
+    with page.expect_download() as result:
+        page.click("#render button[value=export]")
+    assert result.value.path().read_bytes().startswith(b"RIFF")
+    assert page.evaluate("localStorage.getItem('studio.export.v1')") == broken
+    assert "WAV download requested" in page.inner_text("#message")
+    assert "settings" in page.inner_text("#message")
+    page.click("#export")
+    page.fill("#delivery-name", "New")
+    page.click("#delivery-save")
+    assert "could not read" in page.inner_text("#delivery-alert").lower()
+    assert page.evaluate("localStorage.getItem('studio.export.v1')") == broken
+    # A later retry can succeed. Recheck storage even when a preset was
+    # visible in the list before a read failure.
+    page.evaluate("localStorage.removeItem('studio.export.v1')")
+    page.click("#delivery-save")
+    assert page.input_value("#delivery-presets") == "New"
+    invalid = '{"presets":[["Voice",{}]]}'
+    page.evaluate("value => localStorage.setItem('studio.export.v1', value)", invalid)
+    page.click("#delivery-remove")
+    assert "could not read" in page.inner_text("#delivery-alert").lower()
+    assert page.evaluate("localStorage.getItem('studio.export.v1')") == invalid
+
+
 def render_deliveries(page):
     # Exercise the compatibility mixer alongside the native stream tests.
     page.evaluate("""localStorage.setItem('studio-audio-options', '{"mode":"web"}')""")
@@ -965,6 +1073,29 @@ def touch_mix(page):
     assert page.locator("#bus-list input[type=text]").first.input_value() == "Dialogue"
     page.click("#bus-cancel")
     assert save(page)["tracks"][0]["route"]["pan"] == line
+
+
+def render_clip_edges(page):
+    # At 48 kHz some integral frame boundaries fall between representable
+    # Web Audio timestamps. Check the exact edges, including the hidden handle.
+    windows = page.evaluate("""async () => {
+        const {graph}=await import('/audio.js');
+        const {makeTrack}=await import('/session.js');
+        const results=[];
+        for(const [at,start,frames] of [[3797,6377,6286],[890,3434,6005]]){
+            const pcm=new Float32Array(15000).fill(.8);
+            pcm.fill(.4,start,start+frames);
+            const t=makeTrack('Trimmed',[pcm]);
+            t.clips=[{at,start,frames,curve:[[0,.25],[1,.25]]}];
+            const ctx=new OfflineAudioContext(1,pcm.length,48000);
+            graph(ctx,[t],0,false,true);
+            const audio=(await ctx.startRendering()).getChannelData(0);
+            results.push([audio[at-1],audio[at],audio[at+frames-1],audio[at+frames]]);
+        }
+        return results;
+    }""")
+    for samples in windows:
+        assert all(abs(a-b) < .000001 for a, b in zip(samples, [0, .1, .1, 0])), windows
 
 
 def routing_levels(page):
@@ -1296,8 +1427,8 @@ if __name__ == "__main__":
             browser = pw.chromium.launch(channel=channel, args=["--mute-audio"])
             checks = (rename, close_after_rename, drag, slow_save, audition, spectral_preview,
                           reopen_without_extension, save_before_reopen, recover_recording,
-                          multichannel_take, punch_and_comp, click_monitor,
-                          command_guard, touch_mix, routing_levels, split_cut_overlap, paired_transitions, render_deliveries, live_tail, queue_room_tail, reusable_tracks, waveform_cue_edits, waveform_sync, speech_edits, document_tabs, paste_passage)
+                          multichannel_take, punch_and_comp, click_monitor, targeted_split, render_clip_edges, unreadable_presets,
+                          command_guard, touch_mix, routing_levels, split_cut_overlap, paired_transitions, render_deliveries, live_tail, queue_room_tail, reusable_tracks, waveform_cue_edits, waveform_sync, speech_edits, document_tabs, paste_passage, paste_clip_effects)
             if os.environ.get("STUDIO_TEST_MOVIE"):
                 checks += (reference_picture,)
             requested = set(sys.argv[1:]) - {"--chrome"}

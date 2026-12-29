@@ -15,6 +15,7 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTextBoundaryFinder>
+#include <QUuid>
 #include <QtEndian>
 #include <sqlite3.h>
 #include <sndfile.h>
@@ -123,8 +124,9 @@ std::shared_ptr<WaveClip> EngineState::findClip(WaveTrack* track, int64_t clipId
     return nullptr;
 }
 
-// Store positions in original source seconds. A split shares the source
-// key, so a cue belongs to the half that still contains the marked sample.
+// Store positions in original source seconds. A split initially shares the
+// source key. Give the half holding the marked sample its own identity
+// before trimming the other half can expose the same source sample.
 // If the sample was removed, keep a visible pinned cue at the last position.
 static void followCues(TrackList& tracks) {
     std::unordered_map<std::string, std::vector<WaveClip*>> sources;
@@ -143,20 +145,31 @@ static void followCues(TrackList& tracks) {
             }
             auto item = current;
             auto& cue = item.cue;
-            bool found = false;
-            for (const auto* clip : sources[wxToUtf8(cue.source)]) {
+            const auto& parts = sources[wxToUtf8(cue.source)];
+            WaveClip* owner = nullptr;
+            for (auto* clip : parts) {
                 const double scale = clip->GetStretchRatio();
                 double at = clip->GetSequenceStartTime() + cue.offset * scale;
                 const double eps = 0.49 / clip->GetRate();
                 if (!std::isfinite(at) || !std::isfinite(cue.duration) || cue.duration < 0 ||
                     at < clip->GetPlayStartTime() - eps || at >= clip->GetPlayEndTime() - eps) continue;
                 at = std::max(at, clip->GetPlayStartTime());
+                // Older projects may already contain overlapping source
+                // ranges. Prefer the clip at the marker's saved position.
+                const bool matches = std::abs(at - current.getT0()) <= eps;
+                if (owner && !matches) continue;
                 item.selectedRegion.setTimes(at, std::min(at + cue.duration * scale, clip->GetPlayEndTime()));
-                found = true;
-                break;
+                owner = clip;
+                if (matches) break;
             }
-            if (!found) { cue.source.clear(); cue.pinned = true; }
-            if (found && item.getT0() == current.getT0() && item.getT1() == current.getT1()) continue;
+            if (!owner) { cue.source.clear(); cue.pinned = true; }
+            else if (parts.size() > 1) {
+                if (owner->CueSource() == cue.source)
+                    owner->SetCueSource(utf8ToWx(QUuid::createUuid().toString().toStdString()));
+                cue.source = owner->CueSource();
+            }
+            if (owner && cue.source == current.cue.source &&
+                item.getT0() == current.getT0() && item.getT1() == current.getT1()) continue;
             lane->SetLabel(i, item);
             moved = true;
         }

@@ -1,9 +1,30 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {RATE,makeTrack,unpackSession,pack} from '../ui/session.js';
+import {RATE,makeTrack,unpackSession,pack,split} from '../ui/session.js';
 import {moveBetween,trim} from '../ui/arrangement.js';
 import {attachCue,followCues,rulerCues} from '../ui/cues.js';
 import {editRanges} from '../ui/linked.js';
+
+test('extending a split sibling cannot steal an attached cue after reopen',()=>{
+  const t=makeTrack('Voice',[new Float32Array(RATE)]);
+  const {clip,marker}=attachCue({t0:.75,t1:.76,title:'Word',kind:2},t.clips[0]);
+  t.clips=split(clip,RATE/2);
+  const tracks=[t],selection=new Set([t.clips[1]]);
+  const cues=followCues(tracks,[marker],{separate:true,selection});
+  assert.ok(selection.has(tracks[0].clips[1]));
+  const saved=unpackSession(pack(tracks,cues));
+  const clips=saved.tracks[0].clips;
+  clips[1]={...clips[1],at:2*RATE};
+  const moved=followCues(saved.tracks,saved.markers);
+  assert.equal(moved[0].t0,2.25);
+  clips[0]=trim(clips[0],'end',.4*RATE,RATE);
+  const extended=followCues(saved.tracks,moved);
+  assert.equal(extended[0].t0,2.25);
+  clips[1]={...clips[1],at:3*RATE};
+  assert.equal(followCues(saved.tracks,extended)[0].t0,3.25);
+  assert.equal(clip.cueKey,marker.anchor.key);
+  assert.equal(marker.t0,.75);
+});
 
 test('anchored note follows the marked sample across split, move, reopen and ripple while chapter remains pinned',()=>{
   const a=makeTrack('Host',[new Float32Array(3*RATE)]);

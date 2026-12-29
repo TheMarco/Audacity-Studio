@@ -13,13 +13,27 @@ struct DeliveryPreset: Codable, Equatable {
     static let savedKey = "Studio.Delivery.presets.v1"
     static let lastKey = "Studio.Delivery.last.v1"
     static let folderKey = "Studio.Delivery.folder"
-    static func read(_ key: String, from defaults: UserDefaults = .standard) -> [String: Self] {
-        guard let data = defaults.data(forKey: key) else { return [:] }
-        return (try? JSONDecoder().decode([String: Self].self, from: data)) ?? [:]
+    private static func load(_ key: String, from defaults: UserDefaults) throws -> [String: Self] {
+        guard let stored = defaults.object(forKey: key) else { return [:] }
+        guard let data = stored as? Data else { throw CocoaError(.propertyListReadCorrupt) }
+        return try JSONDecoder().decode([String: Self].self, from: data)
     }
 
-    static func write(_ presets: [String: Self], key: String, to defaults: UserDefaults = .standard) {
-        if let data = try? JSONEncoder().encode(presets) { defaults.set(data, forKey: key) }
+    static func read(_ key: String, from defaults: UserDefaults = .standard) -> [String: Self] {
+        (try? load(key, from: defaults)) ?? [:]
+    }
+
+    static func updateNamed(_ name: String, value: Self?, in defaults: UserDefaults = .standard) throws -> [String: Self] {
+        // The sheet's list can be stale or empty after a decoding error.
+        // Change only the requested entry in a successfully loaded collection.
+        var current = try load(savedKey, from: defaults)
+        current[name] = value
+        defaults.set(try JSONEncoder().encode(current), forKey: savedKey)
+        return current
+    }
+
+    func rememberLast(in defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(["last": self]) { defaults.set(data, forKey: Self.lastKey) }
     }
 
     static func clean(_ name: String) -> String {
@@ -32,24 +46,48 @@ struct DeliveryPreset: Codable, Equatable {
     }
 
     func filename(project: String, track: String, label: String, ext: String) -> String {
-        let name = pattern.replacingOccurrences(of: "{project}", with: project)
-            .replacingOccurrences(of: "{track}", with: track)
-            .replacingOccurrences(of: "{scope}", with: label)
-            .replacingOccurrences(of: "{rate}", with: String(Int(rate)))
+        // Only expand placeholders from the pattern. A track title may
+        // contain literal braces, including text such as "{rate}".
+        let name = pattern.replacing(#/\{(project|track|scope|rate)\}/#) { match in
+            switch match.1 {
+            case "project": return project
+            case "track": return track
+            case "scope": return label
+            default: return String(Int(rate))
+            }
+        }
         return Self.clean(name) + "." + Self.clean(ext.lowercased())
     }
 
-    static func unique(_ name: String, in folder: URL, used: Set<String> = []) -> URL {
-        let original = folder.appendingPathComponent(name)
-        var candidate = original
-        var n = 1
-        while used.contains(candidate.lastPathComponent.lowercased())
-            || FileManager.default.fileExists(atPath: candidate.path) {
-            n += 1
-            candidate = folder.appendingPathComponent(original.deletingPathExtension().lastPathComponent + " \(n)")
-                .appendingPathExtension(original.pathExtension)
+    struct Filenames {
+        let folder: URL
+        private var used = Set<String>()
+        private var lastSuffix = [String: Int]()
+
+        init(in folder: URL) { self.folder = folder }
+
+        mutating func reserve(_ name: String) -> URL {
+            let key = name.lowercased()
+            let original = folder.appendingPathComponent(name)
+            var candidate = original
+            // A queue can have thousands of clips with the same title.
+            // Skip previous suffixes but still check user names and files on disk.
+            var n = lastSuffix[key] ?? 1
+            while used.contains(candidate.lastPathComponent.lowercased())
+                || FileManager.default.fileExists(atPath: candidate.path) {
+                n += 1
+                candidate = folder.appendingPathComponent(original.deletingPathExtension().lastPathComponent + " \(n)")
+                    .appendingPathExtension(original.pathExtension)
+            }
+            lastSuffix[key] = n
+            used.insert(candidate.lastPathComponent.lowercased())
+            return candidate
         }
-        return candidate
+    }
+
+    static func unique(_ name: String, in folder: URL) -> URL {
+        var names = Filenames(in: folder)
+        return names.reserve(name)
     }
 
     func problem(formats: [ExportFormatModel], projectRate: Double) -> String? {

@@ -57,11 +57,31 @@ extension StudioStore {
         }
     }
 
-    func linked(_ t: TrackModel, _ c: ClipModel) -> Bool {
-        if selectedTrackId == t.id && selectedClipId == c.id { return true }
-        if additionalClips.contains(ClipAddress(t, c)) { return true }
-        guard !suspendGroups, let group = c.groupId, group >= 0 else { return false }
-        return selectedClip?.groupId == group
+    // Highlight and edit the same set, including groups reached through
+    // Command-clicks. Resolve once for the timeline, not once per clip.
+    var linkedClipIDs: Set<ClipAddress> {
+        var ids = additionalClips
+        var groups = Set<Int64>()
+        if let owner = selectedTrack, let primary = selectedClip {
+            ids.insert(ClipAddress(owner, primary))
+            if let group = primary.groupId, group >= 0 { groups.insert(group) }
+        }
+        guard !suspendGroups else { return ids }
+        if !additionalClips.isEmpty {
+            for track in snapshot.tracks {
+                for clip in track.clips ?? [] where additionalClips.contains(ClipAddress(track, clip)) {
+                    if let group = clip.groupId, group >= 0 { groups.insert(group) }
+                }
+            }
+        }
+        if !groups.isEmpty {
+            for track in snapshot.tracks {
+                for clip in track.clips ?? [] where groups.contains(clip.groupId ?? -1) {
+                    ids.insert(ClipAddress(track, clip))
+                }
+            }
+        }
+        return ids
     }
 
     func selectPart(_ track: TrackModel, _ clip: ClipModel, extending: Bool = false) {
@@ -70,20 +90,18 @@ extension StudioStore {
             if additionalClips.remove(address) != nil { return }
             let previous = ClipAddress(oldTrack, old)
             if previous != address { additionalClips.insert(previous) }
-        } else { additionalClips.removeAll() }
-        selectOnlyWaveTrack(track.id)
+        }
+        selectOnlyWaveTrack(track.id, keepingAdditionalClips: extending)
         selectedClipId = clip.id
     }
 
     func selectedParts(_ track: TrackModel, _ clip: ClipModel) -> [TimelinePart] {
-        let all = timelineParts
-        var keys: Set = [ClipAddress(track, clip)]
-        if linked(track, clip), let primary = selectedClip, let owner = selectedTrack {
-            keys.insert(ClipAddress(owner, primary))
-            keys.formUnion(additionalClips)
-        }
-        let groups = Set(all.filter { keys.contains($0.id) }.compactMap { $0.clip.groupId }.filter { $0 >= 0 })
-        return all.filter { keys.contains($0.id) || (!suspendGroups && groups.contains($0.clip.groupId ?? -1)) }
+        let address = ClipAddress(track, clip)
+        let selected = linkedClipIDs
+        if selected.contains(address) { return timelineParts.filter { selected.contains($0.id) } }
+        // A context menu can target a clip outside the active selection.
+        let group = suspendGroups ? -1 : (clip.groupId ?? -1)
+        return timelineParts.filter { $0.id == address || (group >= 0 && $0.clip.groupId == group) }
     }
 
     func selectColumn(_ track: TrackModel, _ clip: ClipModel) {

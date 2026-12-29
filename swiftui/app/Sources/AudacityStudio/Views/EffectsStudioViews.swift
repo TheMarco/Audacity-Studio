@@ -1268,8 +1268,18 @@ struct ExportStudioSheetView: View {
     }
 
     private func remember(_ folder: URL) {
-        DeliveryPreset.write(["last": preset], key: DeliveryPreset.lastKey)
+        preset.rememberLast()
         UserDefaults.standard.set(folder, forKey: DeliveryPreset.folderKey)
+    }
+
+    private func updatePreset(_ value: DeliveryPreset?) {
+        do {
+            presets = try DeliveryPreset.updateNamed(name, value: value)
+            if value == nil { presetName = "" }
+            exportError = nil
+        } catch {
+            exportError = "Could not update export presets. Your saved presets were left untouched."
+        }
     }
 
     private var suggestedName: String {
@@ -1290,13 +1300,10 @@ struct ExportStudioSheetView: View {
             }.fixedSize().disabled(presets.isEmpty)
             TextField("Preset name", text: $presetName)
             Button(presets[name] == nil ? "Save" : "Update") {
-                presets[name] = preset
-                DeliveryPreset.write(presets, key: DeliveryPreset.savedKey)
+                updatePreset(preset)
             }.disabled(name.isEmpty || problem != nil)
             Button {
-                presets.removeValue(forKey: name)
-                DeliveryPreset.write(presets, key: DeliveryPreset.savedKey)
-                presetName = ""
+                updatePreset(nil)
             } label: { Image(systemName: "trash") }.disabled(presets[name] == nil).help("Remove named preset")
         }
     }

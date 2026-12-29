@@ -333,14 +333,16 @@ struct MultitrackEditorView: View {
 
                                         // Track Lanes Stack
                                         VStack(spacing: 0) {
+                                            let selectedClips = store.linkedClipIDs
                                             let anySolo = store.snapshot.tracks.contains { $0.isWave && ($0.solo ?? false) }
                                             ForEach(lanes) { lane in
                                                 let track = lane.track
                                                 if track.isWave {
-                                                    let isAudiblyMuted = (track.mute ?? false) || (anySolo && !(track.solo ?? false))
+                                                    let isAudiblyMuted = !track.passesMuteAndSolo(anySolo: anySolo)
                                                     WaveTrackLaneView(
                                                         store: store,
                                                         track: track,
+                                                        selectedClips: selectedClips,
                                                         laneYOrigin: lane.top,
                                                         isAlternate: lane.alternate,
                                                         isAudiblyMuted: isAudiblyMuted,
@@ -1412,6 +1414,7 @@ private struct TrackHeaderMiniMeter: View {
 private struct WaveTrackLaneView: View {
     @Bindable var store: StudioStore
     let track: TrackModel
+    let selectedClips: Set<ClipAddress>
     let laneYOrigin: CGFloat
     let isAlternate: Bool
     let isAudiblyMuted: Bool
@@ -1505,6 +1508,7 @@ private struct WaveTrackLaneView: View {
                     store: store,
                     track: track,
                     clip: clip,
+                    isSelected: selectedClips.contains(ClipAddress(track, clip)),
                     laneYOrigin: laneYOrigin,
                     isAudiblyMuted: isAudiblyMuted || clip.muted == true,
                     visibleX0: visibleX0,
@@ -1533,6 +1537,7 @@ private struct MultitrackClipView: View {
     @Bindable var store: StudioStore
     let track: TrackModel
     let clip: ClipModel
+    let isSelected: Bool
     let laneYOrigin: CGFloat
     let isAudiblyMuted: Bool
     let visibleX0: CGFloat
@@ -1560,7 +1565,6 @@ private struct MultitrackClipView: View {
     @State private var clipSelectOriginSec: Double? = nil
 
     private var accent: Color { StudioTheme.trackColor(clip.colorIndex) }
-    private var isSelected: Bool { store.linked(track, clip) }
     private var showSpectral: Bool { store.showSpectralDisplay || store.expandedSpectralTracks.contains(track.id) }
     private var showAutomation: Bool { store.activeTool == .envelope || store.expandedAutomationTracks.contains(track.id) }
 

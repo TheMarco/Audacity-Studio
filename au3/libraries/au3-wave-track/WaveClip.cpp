@@ -1527,7 +1527,8 @@ bool WaveClip::Paste(double t0, const WaveClip& o)
 
     finisher.Commit();
     transaction.Commit();
-    const auto inserted = newClip->GetSequenceSamplesCount().as_long_long();
+    // Take positions count frames, not the sum of samples in both channels.
+    const auto inserted = newClip->GetNumSamples().as_long_long();
     SpliceStudioTakes(s0.as_long_long(), 0, inserted);
     for (auto& take : newClip->mStudioTakes) {
         auto& anchor = take->mTakeAnchor;
@@ -2262,8 +2263,12 @@ void WaveClip::TrimLeftTo(double to)
 
 void WaveClip::TrimRightTo(double to)
 {
-    const auto endTime = SnapToTrackSample(GetSequenceEndTime());
-    mTrimRight = endTime - std::clamp(to, GetPlayStartTime(), endTime);
+    // GetPlayEndTime subtracts this trim before snapping to a track frame.
+    // Measuring it from an already rounded end can open a one-frame gap
+    // at a split when stretching places the sequence end on a half frame.
+    const auto endTime = GetSequenceEndTime();
+    const auto boundary = std::max(to, GetPlayStartTime());
+    mTrimRight = boundary >= SnapToTrackSample(endTime) ? 0.0 : std::max(0.0, endTime - boundary);
 }
 
 double WaveClip::GetSequenceStartTime() const noexcept

@@ -84,7 +84,7 @@ void CopyStudioSettings(WaveClip& dst, const WaveClip& src)
 WaveClip::TakeAnchor RebaseTake(const WaveClip& src, const WaveClip& dst,
                                 WaveClip::TakeAnchor anchor, bool rendered)
 {
-    const auto length = dst.GetSequenceSamplesCount().as_long_long();
+    const auto length = dst.GetSequence(0)->GetNumSamples().as_long_long();
     const double time = src.GetSequenceStartTime() + src.SamplesToTime(std::max(0LL, anchor.start));
     const double start = (time - dst.GetSequenceStartTime()) * dst.GetRate() / dst.GetStretchRatio();
     if (rendered || anchor.start < 0 || anchor.frames <= 0 || start < -.5 || start > length + .5)
@@ -2440,9 +2440,9 @@ void RebuildJoinedEnvelope(
     rebuilt->SetTrackLen(newSeqLen, sampleDur);
 
     const double interiorMargin = sampleDur / 2;
-    // Tolerance for deciding whether two boundary values are the same.
-    // Matches the constant used inside Envelope.cpp.
-    constexpr double kSeamValueTolerance = 0.001;
+    // Suppress interpolation roundoff only. A 0.001 absolute tolerance
+    // erased even large relative level changes in quiet passages.
+    constexpr double kSeamValueTolerance = 1e-12;
     const double offset = rebuilt->GetOffset();
 
     bool hasLast = false;
@@ -2471,30 +2471,35 @@ void RebuildJoinedEnvelope(
         lastV = value;
     };
 
-    // Returns true if the source envelope has an explicit control point at
-    // absT (within interiorMargin). Used to decide whether to keep the
-    // outer boundary points -- we skip them when they were synthesized by
-    // the trim, but preserve them when the user had placed a real point
-    // there before the join.
-    auto hasExplicitPointAt = [&](const Envelope& env, double absT) {
+    // Keep explicit points even if both sides of a split agree on the gain.
+    auto boundary = [&](const Envelope& env, double absT, bool atStart) -> std::pair<double, bool> {
         const double srcOffset = env.GetOffset();
         const auto n = env.GetNumberOfPoints();
         for (size_t j = 0; j < n; ++j) {
-            const double t = srcOffset + env[static_cast<int>(j)].GetT();
+            const auto& point = env[static_cast<int>(j)];
+            const double t = srcOffset + point.GetT();
             if (t < absT - interiorMargin) {
                 continue;
             }
             if (t > absT + interiorMargin) {
                 break;
             }
-            return true;
+            // A previous Join records a level step as two points at the
+            // same time. Only the left value belongs to a clip ending
+            // here. The right value belongs to a clip starting here.
+            if (j + 1 < n) {
+                const auto& next = env[static_cast<int>(j + 1)];
+                if (point.GetT() == next.GetT())
+                    return { atStart ? next.GetVal() : point.GetVal(), true };
+            }
+            return { env.GetValue(absT), true };
         }
-        return false;
+        return { env.GetValue(absT), false };
     };
 
     // playEnd of clip[i] is held until clip[i+1]'s playStart is known so the
-    // pair can be resolved together: if both are synthesized by the trim
-    // (not explicit user points) and their values match, neither is emitted.
+    // pair can be resolved together. Omit synthesized points only when
+    // the two sides continue the same ramp.
     struct PendingBoundary {
         double absT;
         double value;
@@ -2506,28 +2511,28 @@ void RebuildJoinedEnvelope(
     for (size_t i = 0; i < numSources; ++i) {
         const auto& clip = sources[i];
         const auto& srcEnv = clip->GetEnvelope();
+        const auto n = srcEnv.GetNumberOfPoints();
         const double srcOffset = srcEnv.GetOffset();
         const double playStart = clip->GetPlayStartTime();
         const double playEnd = clip->GetPlayEndTime();
         const bool isFirst = (i == 0);
         const bool isLast = (i + 1 == numSources);
 
-        const double startValue = srcEnv.GetValue(playStart);
-        const bool startExplicit = hasExplicitPointAt(srcEnv, playStart);
+        const auto [startValue, startExplicit] = boundary(srcEnv, playStart, true);
 
         if (isFirst) {
-            // Outer left edge: only keep if the user placed a real point.
-            if (startExplicit) {
+            // A point hidden by the trim still determines the slope of
+            // the visible ramp. Keep its interpolated value at the edge.
+            if (startExplicit || (n && srcOffset + srcEnv[0].GetT() < playStart)) {
                 emitPoint(playStart, startValue);
             }
         } else {
             // Seam: pair pendingEnd from the previous clip with this clip's
             // playStart.
             const auto& prev = pendingEnd;
-            // Allow a 1.5-sample time tolerance
-            const double seamTimeTolerance = 1.5 * sampleDur;
+            // A one-frame gap has two distinct automation boundaries.
             const bool sameTime
-                =fabs(prev.absT - playStart) <= seamTimeTolerance;
+                =fabs(prev.absT - playStart) <= interiorMargin;
             const bool sameValue
                 =fabs(prev.value - startValue) <= kSeamValueTolerance;
             if (sameTime && sameValue) {
@@ -2535,6 +2540,16 @@ void RebuildJoinedEnvelope(
                     emitPoint(prev.absT, prev.value);
                 } else if (startExplicit) {
                     emitPoint(playStart, startValue);
+                } else {
+                    // Matching levels alone do not imply matching slopes.
+                    // A continuous ramp has this midpoint in the envelope's
+                    // interpolation space (linear amplitude or linear dB).
+                    const auto left = sources[i - 1]->GetEnvelope().GetValue(prev.absT - interiorMargin);
+                    const auto right = srcEnv.GetValue(playStart + interiorMargin);
+                    const auto midpoint = rebuilt->GetExponential()
+                        ? std::sqrt(left * right) : (left + right) * .5;
+                    if (fabs(midpoint - startValue) > kSeamValueTolerance)
+                        emitPoint(playStart, startValue);
                 }
             } else {
                 // Non-coincident seam, or coincident with different values:
@@ -2544,7 +2559,6 @@ void RebuildJoinedEnvelope(
             }
         }
 
-        const auto n = srcEnv.GetNumberOfPoints();
         for (size_t j = 0; j < n; ++j) {
             const auto& p = srcEnv[static_cast<int>(j)];
             const double absT = srcOffset + p.GetT();
@@ -2554,12 +2568,10 @@ void RebuildJoinedEnvelope(
             }
         }
 
-        const double endValue = srcEnv.GetValue(playEnd);
-        const bool endExplicit = hasExplicitPointAt(srcEnv, playEnd);
+        const auto [endValue, endExplicit] = boundary(srcEnv, playEnd, false);
 
         if (isLast) {
-            // Outer right edge: only keep if the user placed a real point.
-            if (endExplicit) {
+            if (endExplicit || (n && srcOffset + srcEnv[static_cast<int>(n - 1)].GetT() > playEnd)) {
                 emitPoint(playEnd, endValue);
             }
         } else {
@@ -2595,27 +2607,60 @@ bool SameTakeAudio(const WaveClip& a, const WaveClip& b)
 // Rebase from the untrimmed source, before a paste can crop either half.
 void RestoreJoinedTakes(WaveClip& joined, const WaveClipHolders& sources, const SampleBlockFactoryPtr& factory)
 {
-    WaveClipHolders folders;
+    struct Folder {
+        WaveClipHolder audio;
+        std::vector<std::pair<long long, long long>> spans;
+    };
+    std::vector<Folder> folders;
     for (const auto& clip : sources) {
         const bool rendered = clip->HasPitchOrSpeed() && !joined.HasPitchOrSpeed();
         for (const auto& take : clip->StudioTakes()) {
             const auto anchor = RebaseTake(*clip, joined, take->StudioAnchor(), rendered);
-            const auto duplicate = std::find_if(folders.begin(), folders.end(), [&](const auto& saved) {
-                const auto old = saved->StudioAnchor();
-                return old.start == anchor.start && old.frames == anchor.frames && SameTakeAudio(*saved, *take);
+            auto folder = std::find_if(folders.begin(), folders.end(), [&](const Folder& saved) {
+                const auto old = saved.audio->StudioAnchor();
+                return old.start == anchor.start && old.frames == anchor.frames && SameTakeAudio(*saved.audio, *take);
             });
-            if (duplicate != folders.end()) {
-                // Either half may have been rendered. The unrendered half
-                // cannot re-enable comping over that part of the punch.
-                if (anchor.detached) (*duplicate)->SetStudioAnchor(anchor);
+            if (folder == folders.end()) {
+                auto copy = WaveClip::NewSharedFrom(*take, factory, false, true);
+                copy->SetStudioAnchor(anchor);
+                folders.push_back({ std::move(copy), {} });
+                folder = std::prev(folders.end());
+            }
+            if (anchor.detached) {
+                // A rendered half must stay detached even if its unrendered
+                // sibling also contains the original archive.
+                folder->audio->SetStudioAnchor(anchor);
                 continue;
             }
-            auto copy = WaveClip::NewSharedFrom(*take, factory, false, true);
-            copy->SetStudioAnchor(anchor);
-            folders.push_back(std::move(copy));
+            // Only the outer handles survive Join. Track the parts of this
+            // punch contributed by matching clips, in frames relative to it.
+            const auto first = clip->GetPlayStartTime() == joined.GetPlayStartTime()
+                ? 0LL : clip->TimeToSamples(clip->GetTrimLeft()).as_long_long();
+            const auto last = clip->GetPlayEndTime() == joined.GetPlayEndTime()
+                ? clip->GetSequence(0)->GetNumSamples().as_long_long()
+                : clip->TimeToSamples(clip->GetPlayEndTime() - clip->GetSequenceStartTime()).as_long_long();
+            const auto origin = take->StudioAnchor().start;
+            folder->spans.emplace_back(first - origin, last - origin);
         }
     }
-    joined.StudioTakes() = std::move(folders);
+    WaveClipHolders restored;
+    for (auto& folder : folders) {
+        // A gap or an unrelated clip can fill the remaining time without
+        // containing any of the punch. Allow extraction but never overwrite it.
+        std::sort(folder.spans.begin(), folder.spans.end());
+        long long covered = 0;
+        for (const auto& [first, last] : folder.spans) {
+            if (first > covered) break;
+            covered = std::max(covered, last);
+        }
+        auto anchor = folder.audio->StudioAnchor();
+        if (covered < anchor.frames) {
+            anchor.detached = true;
+            folder.audio->SetStudioAnchor(anchor);
+        }
+        restored.push_back(std::move(folder.audio));
+    }
+    joined.StudioTakes() = std::move(restored);
 }
 }
 
@@ -2676,6 +2721,7 @@ void WaveTrack::Join(double t0, double t1, const ProgressReporter& reportProgres
 
     const auto firstToDelete = clipsToDelete[0].get();
     auto t = firstToDelete->GetPlayStartTime();
+    auto previousEnd = TimeToLongSamples(t);
     //preserve left trim data if any
     newClip = CreateClip(
         firstToDelete->GetPlayStartTime(),
@@ -2687,13 +2733,18 @@ void WaveTrack::Join(double t0, double t1, const ProgressReporter& reportProgres
         //       t, clip->GetOffset(), clip->GetStartTime(),
         //       clip->GetEndTime());
 
-        if (clip->GetPlayStartTime() - t > (1.0 / rate)) {
-            double addedSilence = (clip->GetPlayStartTime() - t);
+        // Count gaps between the original clips on the track's sample grid.
+        // The intermediate paste can round short on a stretched clip, even
+        // though the two pieces touch exactly on the timeline.
+        const auto gap = TimeToLongSamples(clip->GetPlayStartTime()) - previousEnd;
+        previousEnd = TimeToLongSamples(clip->GetPlayEndTime());
+        if (gap > 0) {
+            const auto addedSilence = LongSamplesToTime(gap);
             // wxPrintf("Adding %.6f seconds of silence\n");
             auto offset = clip->GetPlayStartTime();
             auto value = clip->GetEnvelope().GetValue(offset);
             newClip->AppendSilence(addedSilence, value);
-            t += addedSilence;
+            t = newClip->GetPlayEndTime();
         }
 
         // wxPrintf("Pasting at %.6f\n", t);

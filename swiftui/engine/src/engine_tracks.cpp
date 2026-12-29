@@ -70,12 +70,21 @@ int64_t au_track_add_label(const char* name) {
     } AU_CATCH_ALL_RET(-1)
 }
 
+static bool canRemoveTrack(EngineState& st, const Track& track) {
+    if (const auto* wave = dynamic_cast<const WaveTrack*>(&track)) {
+        for (const auto& clip : wave->Intervals()) {
+            if (!requireMovable(st, *clip)) return false;
+        }
+    }
+    return true;
+}
+
 bool au_track_delete(int64_t track_id) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
         Track* t = st.findTrack(track_id);
-        if (!t) return false;
+        if (!t || !canRemoveTrack(st, *t)) return false;
         stopStreamAndReset(st);
         TrackList::Get(*st.project).Remove(*t);
         st.pushUndo("Deleted Track", "Delete Track");
@@ -95,6 +104,7 @@ int64_t au_track_duplicate(int64_t track_id) {
         if (auto* wave = dynamic_cast<WaveTrack*>(cloned.get())) {
             RealtimeEffectList::Get(*wave).CloneStates();
             wave->SetStudioVoiceKey({});
+            remapCopiedGroups(TrackList::Get(*st.project), *wave);
             for (auto c : wave->Intervals()) c->SetCueSource({});
         }
         cloned->SetName(t->GetName() + wxT(" (Copy)"));
@@ -553,6 +563,7 @@ int64_t au_track_pair_stereo(int64_t left_track_id, int64_t right_track_id, bool
         WaveTrack* left = st.findWaveTrack(left_track_id);
         WaveTrack* right = st.findWaveTrack(right_track_id);
         if (!left || !right || left == right || left->NChannels() != 1 || right->NChannels() != 1) return -1;
+        if (!keep_originals && (!canRemoveTrack(st, *left) || !canRemoveTrack(st, *right))) return -1;
         stopStreamAndReset(st);
 
         auto& list = TrackList::Get(*st.project);
@@ -660,6 +671,7 @@ int64_t au_track_mix_and_render(bool replace_originals, bool selected_only) {
         for (auto* track : list) {
             if (next == range.end()) break;
             if (track == *next) {
+                if (replace_originals && !canRemoveTrack(st, *track)) return -1;
                 originals.push_back(track);
                 ++next;
             }

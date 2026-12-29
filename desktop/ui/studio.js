@@ -22,7 +22,7 @@ import {queueView} from './render-queue.js';
 import {rates,sourceInfo,validatePreset,resolveDelivery,presetControls,deliverySettings,storeSettings,editedCopy} from './delivery.js';
 import {chooseFiles,showRecent,rememberFiles} from './recent.js';
 import {previewFiles,place} from './media.js';
-import {loopClip,loopCells,arrange,linkedSelection,endOf} from './linked.js';
+import {loopClip,loopCells,duplicateClip,arrange,linkedSelection,endOf} from './linked.js';
 import {planRipple} from './linked-view.js';
 import {tint,defaultTargets,nearest,reorder,setSolos,moveBetween,trim,stereoPair} from './arrangement.js';
 import {clipDetails,pairSettings,draggableTrack,trackSwatches} from './arrangement-view.js';
@@ -42,11 +42,11 @@ import {defaultGrid,gridLabel,gridTicks,snapFrame,editGrid} from './grid.js';
 import {clearAudio,nativePlay,nativeWave,settings,preferences,readTake,originalTake,releaseTake} from './native-audio.js';
 import {createMixer} from './mixer.js';
 import {fades,fadeTimes,gainPoint} from './envelope.js';
-import {RATE, adjust, clamp, duration, mixDuration, makeTrack, withClips, importedTracks, projectStream, split, readProject, gainRange} from './session.js';
+import {RATE, adjust, clamp, duration, mixDuration, makeTrack, withClips, importedTracks, projectStream, readProject, gainRange} from './session.js';
 import {audio, captureInput, decode, graph, openWav, render} from './audio.js';
 import {clock, icon, surface, time, waveform, waveformPeaks} from './graphics.js';
 import {demo} from './demo.js';
-import {serve} from './mcp.js';
+import {serve,trackState} from './mcp.js';
 import {job,processing,replaceClip,replaceRange,importNative,importProject} from './engine.js';
 import {renderProject,projectWarning} from './project-export.js';
 import {editSpectrum} from './spectrum.js';
@@ -280,9 +280,9 @@ async function chooseTargets(){
 
 const restoration={print:null};
 const single=()=>world.classList.contains('single');
-let heldRanges=[],editChannel=-1;
+let heldRanges=[],editChannel=null;
 const spans=()=>range?mergedRanges([...heldRanges,range]):[];
-const channelFocus=()=>single()&&current()?.channels.length===2?editChannel:-1;
+const channelFocus=()=>single()&&current()?.channels.length===2?(editChannel?.index??-1):-1;
 function selection(value,extra=[]){
   range=value;heldRanges=extra;
   const el=rows.querySelector('.clip.selected');
@@ -334,7 +334,7 @@ function addWaveControls(channel,track){
     for(const [i,label] of ['Both','Left','Right'].entries()){
       const key=document.createElement('button');key.dataset.channel=i-1;key.textContent=label;
       key.title='Channel for waveform effects, spectral edits, gain and repair';
-      key.onclick=()=>{editChannel=i-1;syncRanges()};controls.append(key);
+      key.onclick=()=>{editChannel=i?{lane:laneNumber(track),index:i-1}:null;syncRanges()};controls.append(key);
     }
     wrap.append(controls);
   }
@@ -454,7 +454,7 @@ function startTab(content,wave=false,modified=true){
     stashTab();
     activeTab={id:++nextTab};tabs.push(activeTab);
   }
-  editChannel=-1;
+  editChannel=null;
   pressed($('#loop'),false);
   replace(content.tracks,content.name,content.markers,content.grid,content.master,content.picture,content.buses);
   if(modified){revision=++nextRevision;buttons()}
@@ -817,7 +817,9 @@ function finishTrackName(){
 }
 function choose(i,j){
   finishTrackName();
-  if(i!==trackIndex)editChannel=-1;
+  // History and assistant edits set trackIndex before refreshing. Track
+  // numbers can also change when rows are reordered or removed.
+  if(editChannel&&(!tracks[i]||laneNumber(tracks[i])!==editChannel.lane))editChannel=null;
   if(i!==trackIndex||j!==clipIndex)selection(null);
   trackIndex=i;clipIndex=j;
   Array.from(rows.children).forEach((row,n)=>row.classList.toggle('featured',n===i));
@@ -1026,7 +1028,7 @@ function refresh(){
   invalidatePrints(tracks);
   patch=reconcile(patch,tracks);
   movie.refresh();
-  markers=followCues(tracks,markers);
+  markers=followCues(tracks,markers,{separate:true,selection:extra});
   selection(null);
   if(!tracks.length){resetView();pause()}
   position=Math.min(position,monitorEnd());
@@ -1453,9 +1455,9 @@ function edit(action){
         const offset=position-clip.at;
         const segment=range??{start:offset,end:offset};
         const inserted=origin.frames;
-        if(origin.muted||origin.takes||clip.muted){
-          // A splice into one clip cannot represent two mute states. A
-          // separate interval also keeps copied take folders addressable.
+        if(origin.muted||origin.takes||origin.rack?.length||clip.muted){
+          // A sample splice cannot represent two mute states or a separate
+          // effects rack. Keep copied takes and their settings addressable.
           if(t.sourceFX)throw Error(frozenHint);
           const lane=liftClip(t,clipIndex,segment,inserted);
           const work=tracks.slice();work[trackIndex]=lane;
@@ -1736,8 +1738,9 @@ function applyDelivery(preset){
   if(preset.format==='wav')$('#bits').value=String(preset.depth);
   format.onchange();
 }
-function rememberDelivery(preset){
-  try{storeSettings({...deliverySettings(),last:preset})}catch{status('Exported but could not remember the settings.')}
+function reportDelivery(preset,message){
+  try{storeSettings({...deliverySettings(),last:preset})}catch{message+=' · Could not save export settings.'}
+  status(message);
 }
 const syncPresets=presetControls(readDelivery,applyDelivery,exportWarning);
 
@@ -1789,8 +1792,8 @@ async function exportStems(bits,rate,preset,name){
     }
   }
   const saved=await saveParts('zip',zipStream(entries()),null,undefined,undefined,name);
-  if(saved)rememberDelivery(preset);
-  status(saved?tracks.length+' WAV stems · Peak '+dbText(20*Math.log10(peak))+'FS':'Export cancelled');
+  if(!saved)return status('Export cancelled');
+  reportDelivery(preset,tracks.length+' WAV stems · Peak '+dbText(20*Math.log10(peak))+'FS');
 }
 async function mixdown(intent='mix'){
   $('#media-menu').open=false;
@@ -1800,7 +1803,8 @@ async function mixdown(intent='mix'){
     const {preset,warning}=editedCopy(current(),availableFormats());
     applyDelivery(preset);exportWarning(warning);
   }else if(intent==='again'){
-    const {last}=deliverySettings();
+    const {last,problem}=deliverySettings();
+    if(problem)throw Error(problem);
     if(!last)throw Error('Export audio once to remember your settings.');
     applyDelivery(last);
   }else{
@@ -1831,8 +1835,8 @@ async function mixdown(intent='mix'){
         throw Error('Export cancelled');
     }
     const exported=await saveParts('wav',checked(),wave.size,(n,total)=>status('Rendering WAV · '+Math.floor(n/total*100)+'%'),undefined,name);
-    if(exported)rememberDelivery(preset);
-    return status(exported?'Exported WAV · Peak '+dbText(20*Math.log10(wave.peak))+'FS':'Export cancelled');
+    if(!exported)return status('Export cancelled');
+    return reportDelivery(preset,'Exported WAV · Peak '+dbText(20*Math.log10(wave.peak))+'FS');
   }
   let {bytes,peak}=await render(sources,bits,{master:masterRack,buses,rate,count,...limits});
   if(peak>1 && !(ext==='wav'&&bits==='float') && !await ask('The mix will clip','The peak is '+dbText(20*Math.log10(peak))+' above full scale. Lower the track levels to avoid distortion.','Export anyway'))
@@ -1843,8 +1847,7 @@ async function mixdown(intent='mix'){
     bytes=(await job(request,[bytes])).files[0];
   }
   if(!await saveParts(ext,[new Uint8Array(bytes)],bytes.byteLength,undefined,undefined,name))return status('Export cancelled');
-  rememberDelivery(preset);
-  status((window.__TAURI__?'Exported '+ext.toUpperCase():'WAV download requested')+'  ·  Peak '+dbText(20*Math.log10(peak))+'FS');
+  reportDelivery(preset,(window.__TAURI__?'Exported '+ext.toUpperCase():'WAV download requested')+'  ·  Peak '+dbText(20*Math.log10(peak))+'FS');
 }
 
 function addTake({channels,at,writeFailed,unaligned,estimated,interrupted,outputInterrupted},assignments=[]){
@@ -2504,8 +2507,7 @@ function state(){
   return {title,markers,rate:RATE,seconds:end()/RATE,position:(recording?.frame??position)/RATE,playing:!!playback,
     recording:recordingState==='recording',recordingState,outputInterrupted:!!recording?.outputInterrupted,
     audio:active?.native?'native':active?'web':'idle',grid:projectGrid,masterRack,buses,
-    tracks:tracks.map(({channels,alternate,clips,...t},i)=>({...t,track:i+1,channels:channels.length,
-      clips:clips.map((c,j)=>({clip:j+1,at:c.at/RATE,sourceOffset:c.start/RATE,length:c.frames/RATE,...(c.curve?{gainEnvelope:c.curve}:{})}))}))};
+    tracks:tracks.map(trackState)};
 }
 
 async function operate(name,args){
@@ -2552,11 +2554,20 @@ async function operate(name,args){
       break;
     case 'studio_grid':
       remember();projectGrid={mode:'musical',triplet:false,...args};buttons();paint();break;
+    case 'studio_split':
     case 'studio_split_all':{
+      // The assistant names its target explicitly. A manual multi-selection
+      // must neither expand the cut nor swallow errors from a locked clip.
+      const all=name==='studio_split_all';
       const frame=Math.round(args.seconds*RATE);
-      const result=razor(tracks,frame,trackIndex,clipIndex,true);
+      const result=razor(tracks,frame,all?trackIndex:index,all?clipIndex:args.clip-1,all);
       if(!result.count)throw Error('Choose a time inside a clip.');
-      pause();remember();position=frame;tracks=result.tracks;clipIndex=result.selected;refresh();break;
+      pause();remember();
+      if(!all){
+        extra.clear();
+        trackIndex=index;
+      }
+      position=frame;tracks=result.tracks;clipIndex=result.selected;refresh();break;
     }
     case 'studio_slip':
     case 'studio_crossfade':{
@@ -2584,13 +2595,6 @@ async function operate(name,args){
       remember();
       if(track)track.rack=rack;else masterRack=rack;
       refresh();break;
-    }
-    case 'studio_split':{
-      const c=track.clips[args.clip-1],frame=Math.round(args.seconds*RATE);
-      if(!c||split(c,frame).length!==2)throw Error('Choose a time inside the clip');
-      if(c.locked)throw Error('Unlock this clip before splitting.');
-      pause();choose(index,args.clip-1);seek(frame);cut();
-      break;
     }
     case 'studio_rename':
       remember();track.name=args.name.trim();refresh();break;
@@ -2621,7 +2625,7 @@ async function operate(name,args){
       if(!c)throw Error('Clip does not exist');
       if(c.locked&&name!=='studio_duplicate')throw Error('The clip is locked in time.');
       const l=Math.round((args.left??0)*RATE),r=Math.round((args.right??0)*RATE);
-      const next=name==='studio_trim'
+      const next=name==='studio_duplicate'?duplicateClip(c,Math.round(args.seconds*RATE)):name==='studio_trim'
         ?adjust(adjust(c,'start',l),'end',-r)
         :{...c,at:Math.round(args.seconds*RATE)};
       if(next.frames<1 || next.at+next.frames>RATE*86400 || (name==='studio_trim'&&(!l&&!r||l+r>=c.frames)))

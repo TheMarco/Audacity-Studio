@@ -1,5 +1,15 @@
 // The native host only connects stdin/stdout when the user launches with --mcp.
 // Messages run one at a time in the same editor and undo history as manual edits.
+import {RATE} from './session.js';
+
+// Every command returns this snapshot as both text and structured content.
+// Keep the original, alternate takes and frozen sample buffers out of both.
+export function trackState({channels,alternate,printed,clips,...t},i){
+  return {...t,track:i+1,channels:channels.length,frozen:!!printed,
+    clips:clips.map((c,j)=>({clip:j+1,at:c.at/RATE,sourceOffset:c.start/RATE,length:c.frames/RATE,
+      ...(c.curve?{gainEnvelope:c.curve}:{})}))};
+}
+
 const number=(minimum,maximum)=>({type:'number',minimum,maximum});
 const track={type:'integer',minimum:1,description:'One-based track number from studio_state'};
 const fields={
@@ -21,7 +31,7 @@ const tools=[
   tool('studio_split','Split a clip at an absolute time in seconds, retaining both halves.',{
     track,clip:{type:'integer',minimum:1},seconds:number(0,86400)
   },['track','clip','seconds']),
-  tool('studio_delete','Delete one clip with undo. Deleting the last clip removes its track.',target,['track','clip']),
+  tool('studio_delete','Delete one clip with undo. Deleting the last clip leaves an empty track.',target,['track','clip']),
   tool('studio_marker','Add a named point or region in seconds.',{title:{type:'string',maxLength:4096},start:number(0,86400),end:number(0,86400)},['start','title']),
   tool('studio_gain_point','Set one volume point in clip-relative seconds, with linear level from silent (0) to unity (1).',{...target,seconds:number(0,86400),level:number(0,1)},['track','clip','seconds','level']),
   tool('studio_fades','Set non-destructive linear fades in seconds. Zero for both removes the clip envelope.',{...target,fadeIn:number(0,86400),fadeOut:number(0,86400)},['track','clip','fadeIn','fadeOut']),
@@ -86,7 +96,7 @@ export async function respond(line,editor,native=false){
     case 'initialize':{
       const protocol=msg.params?.protocolVersion;
       return ok({protocolVersion:['2025-03-26','2025-06-18','2025-11-25'].includes(protocol)?protocol:'2025-06-18',
-        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.5.0'}});
+        capabilities:{tools:{}},serverInfo:{name:'audacity-studio-preview',version:'0.5.1'}});
     }
     case 'ping':return ok({});
     case 'tools/list':return ok({tools:offered});

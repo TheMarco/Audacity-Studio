@@ -5,6 +5,9 @@
 #include <map>
 
 namespace au_studio {
+// Group identifiers span all lanes. A copied lane needs its own groups.
+void remapCopiedGroups(TrackList& tracks, WaveTrack& copy);
+
 // Source offsets change when a clip is rendered or several clips become
 // one. Save only the affected spans, since split siblings can share a key.
 class CueRebinding {

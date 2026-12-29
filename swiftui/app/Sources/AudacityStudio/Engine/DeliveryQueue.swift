@@ -20,7 +20,7 @@ struct DeliverySource: Identifiable {
             }.max() ?? 0
         }
         let solo = snapshot.tracks.contains { $0.isWave && $0.solo == true }
-        let audibleEnd = end(waves.filter { solo ? $0.solo == true : $0.mute != true }, audibleOnly: true)
+        let audibleEnd = end(waves.filter { $0.passesMuteAndSolo(anySolo: solo) }, audibleOnly: true)
         let aligned = end(waves)
         var result = audibleEnd > 0 ? [Self(id: "mix", label: "Master", start: 0, end: audibleEnd)] : []
         let sel = snapshot.selection
@@ -58,13 +58,12 @@ struct DeliveryItem: Identifiable {
 
     static func plan(sources: [DeliverySource], presets: [DeliveryPreset], project: String,
                      folder: URL, formats: [ExportFormatModel]) -> [Self] {
-        var used = Set<String>()
+        var names = DeliveryPreset.Filenames(in: folder)
         return sources.flatMap { source in
             presets.map { preset in
                 let ext = formats.first { $0.formatId == preset.format }?.extensions.first ?? preset.format
                 let name = preset.filename(project: project, track: source.label, label: source.label, ext: ext)
-                let url = DeliveryPreset.unique(name, in: folder, used: used)
-                used.insert(url.lastPathComponent.lowercased())
+                let url = names.reserve(name)
                 return Self(source: source, preset: preset, url: url)
             }
         }

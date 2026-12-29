@@ -19,6 +19,17 @@ test('overlapping and separate selections edit each sample once on the requested
   const preview=previewRanges(t,0,ranges);assert.deepEqual(preview.clips.map(c=>c.at),[0,7,18,28]);
   assert.doesNotThrow(()=>projectStream([a]));
 });
+test('special paste cannot make muted audio audible or write silently into a muted clip',()=>{
+  for(const mode of ['insert','mix','overwrite']){
+    const bed=makeTrack('Bed',[fill(100,.25)]),word=makeTrack('Word',[fill(50,.5)]);
+    word.clips[0].muted=true;
+    assert.throws(()=>specialPaste(bed,0,20,word,{mode}),/muted/i);
+    word.clips[0].muted=false;
+    bed.clips[0].muted=true;
+    assert.throws(()=>specialPaste(bed,0,20,word,{mode}),/unmute/i);
+  }
+});
+
 test('special paste makes the time change, mix levels and conversion explicit',()=>{
   const original=makeTrack('Word',[fill(48000,.5)]),bed=makeTrack('Ambience',[fill(24000,.125)]);
   for(const [mode,wanted,length] of [['mix',.625,48000],['overwrite',.125,48000],['insert',.125,72000]]){

@@ -6,19 +6,32 @@ export const defaultPreset={format:'wav',scope:'session',rate:RATE,channels:2,de
 const key='studio.export.v1';
 export function deliverySettings(){
   try {
-    const data=JSON.parse(localStorage.getItem(key));
-    if(data&&Array.isArray(data.presets))return {last:data.last,presets:new Map(data.presets)};
+    const raw=localStorage.getItem(key);
+    if(raw===null)return {presets:new Map()};
+    const data=JSON.parse(raw);
+    if(Array.isArray(data?.presets)&&data.presets.every(entry=>
+      Array.isArray(entry)&&entry.length===2&&typeof entry[0]==='string'&&
+      typeof entry[1]?.format==='string')){
+      const presets=new Map(data.presets);
+      if(presets.size===data.presets.length)return {last:data.last,presets};
+    }
   }catch{}
-  return {presets:new Map()};
+  // Let the export form open with defaults, but never save that fallback
+  // over a collection that couldn't be loaded.
+  return {presets:new Map(),problem:'Could not read saved export presets. No settings were changed.'};
 }
 export function storeSettings(settings){
-  localStorage.setItem(key,JSON.stringify({...settings,presets:[...settings.presets]}));
+  if(settings.problem)throw Error(settings.problem);
+  localStorage.setItem(key,JSON.stringify({last:settings.last,presets:[...settings.presets]}));
 }
 
 export function fileStem(name){
-  const stem=Array.from(String(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').trim().replace(/^\.+|\.+$/g,'')).slice(0,140);
+  let text=String(name).replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').replace(/^[.\s]+|[.\s]+$/g,'');
+  // Windows treats these as device names even with an extension (e.g. AUX.wav).
+  if(/^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i.test(text))text='_'+text;
+  const stem=Array.from(text).slice(0,140);
   while(new TextEncoder().encode(stem.join('')).length>200)stem.pop();
-  return stem.join('')||'Mix';
+  return stem.join('').replace(/[.\s]+$/g,'')||'Mix';
 }
 export function suggested(preset,project,track,label){
   const tokens={project:project.replace(/\.(asdp|aup3|aup4)$/i,''),track,scope:label,rate:preset.rate};
@@ -97,7 +110,9 @@ export function presetControls(get,apply,say){
     }catch(e){say(e.message)}
   };
   el('delivery-remove').onclick=()=>{
-    const data=deliverySettings();data.presets.delete(list.value);storeSettings(data);name.value='';sync();say('Preset removed.');
+    try{
+      const data=deliverySettings();data.presets.delete(list.value);storeSettings(data);name.value='';sync();say('Preset removed.');
+    }catch(e){say(e.message)}
   };
   return sync;
 }

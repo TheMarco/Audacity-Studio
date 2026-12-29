@@ -5,6 +5,51 @@ import StemKit
 @testable import AudacityStudio
 
 final class EditorTests: XCTestCase {
+    func testSoloOverridesStoredTrackMute() {
+        var voice = TrackModel(id: 1, index: 0, name: "Voice", selected: true, colorIndex: 0, kind: "wave")
+        XCTAssertTrue(voice.passesMuteAndSolo(anySolo: false))
+        XCTAssertFalse(voice.passesMuteAndSolo(anySolo: true))
+        voice.mute = true
+        XCTAssertFalse(voice.passesMuteAndSolo(anySolo: false))
+        voice.solo = true
+        XCTAssertTrue(voice.passesMuteAndSolo(anySolo: true))
+    }
+
+    @MainActor
+    func testLinkedHighlightMatchesEditedClipsAcrossGroups() {
+        let store = StudioStore()
+        func part(_ id: Int64, _ group: Int64) -> ClipModel {
+            let start = Double(id)
+            return ClipModel(id: id, name: "Pass", start: start, end: start + 1, duration: 1,
+                             seqStart: start, seqEnd: start + 1, trimLeft: 0, trimRight: 0,
+                             stretchRatio: 1, centShift: 0, colorIndex: 0,
+                             groupId: group, version: 1, envelope: [])
+        }
+        let clips = [part(0, 1), part(1, 1), part(2, 2), part(3, 2), part(4, -1)]
+        let track = TrackModel(id: 12, index: 0, name: "Dialogue", selected: true, colorIndex: 0,
+                               kind: "wave", clips: clips)
+        store.snapshot.tracks = [track]
+        store.selectPart(track, clips[0])
+        store.selectPart(track, clips[2], extending: true)
+        func check(_ expected: [Int64]) {
+            let selected = store.linkedClipIDs
+            XCTAssertEqual(clips.filter { selected.contains(ClipAddress(track, $0)) }.map(\.id), expected)
+            for clip in clips where expected.contains(clip.id) {
+                XCTAssertEqual(store.selectedParts(track, clip).map { $0.clip.id }, expected)
+            }
+        }
+        check([0, 1, 2, 3])
+        store.suspendGroups = true
+        check([0, 2])
+        store.suspendGroups = false
+        store.selectPart(track, clips[4])
+        check([4])
+        store.selectPart(track, clips[0], extending: true)
+        check([0, 1, 4])
+        store.selectOnlyWaveTrack(track.id)
+        check([0, 1])
+    }
+
     @MainActor
     func testShuttleSteps() {
         var speed = 0.0
@@ -232,13 +277,52 @@ final class EditorTests: XCTestCase {
         XCTAssertEqual(name, "a-b Edit 44100.wav")
         try Data().write(to: dir.appendingPathComponent(name))
         XCTAssertEqual(DeliveryPreset.unique(name, in: dir).lastPathComponent, "a-b Edit 44100 2.wav")
+        XCTAssertEqual(value.filename(project: "Song", track: "Part {rate}", label: "{track}", ext: "WAV"),
+                       "Part {rate} {track} 44100.wav")
         XCTAssertNotNil(value.problem(formats: [], projectRate: 48000))
         let wave = ExportFormatModel(formatId: "WAV", description: "WAV", maxChannels: 2, extensions: ["wav"])
         XCTAssertNil(value.problem(formats: [wave], projectRate: 48000))
         let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
-        defer { defaults.removeObject(forKey: "Delivery") }
-        DeliveryPreset.write(["Narration": value], key: "Delivery", to: defaults)
-        XCTAssertEqual(DeliveryPreset.read("Delivery", from: defaults)["Narration"], value)
+        defer { defaults.removeObject(forKey: DeliveryPreset.savedKey) }
+        _ = try DeliveryPreset.updateNamed("Narration", value: value, in: defaults)
+        XCTAssertEqual(DeliveryPreset.read(DeliveryPreset.savedKey, from: defaults)["Narration"], value)
+    }
+
+    func testDeliveryPreservesUnreadableAndUnrelatedPresets() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = DeliveryPreset.savedKey
+        let preset = DeliveryPreset(rate: 44100)
+        let partial = Data(#"{"Voice":"#.utf8)
+        defaults.set(partial, forKey: key)
+        XCTAssertThrowsError(try DeliveryPreset.updateNamed("New", value: preset, in: defaults))
+        preset.rememberLast(in: defaults)
+        XCTAssertEqual(DeliveryPreset.read(DeliveryPreset.lastKey, from: defaults)["last"], preset)
+        XCTAssertEqual(defaults.data(forKey: key), partial)
+        defaults.set("unknown", forKey: key)
+        XCTAssertThrowsError(try DeliveryPreset.updateNamed("Voice", value: nil, in: defaults))
+        XCTAssertEqual(defaults.string(forKey: key), "unknown")
+
+        let voice = DeliveryPreset(channels: 1)
+        defaults.set(try JSONEncoder().encode(["Voice": voice]), forKey: key)
+        XCTAssertEqual(try DeliveryPreset.updateNamed("New", value: preset, in: defaults), ["New": preset, "Voice": voice])
+        _ = try DeliveryPreset.updateNamed("New", value: nil, in: defaults)
+        XCTAssertEqual(DeliveryPreset.read(key, from: defaults), ["Voice": voice])
+    }
+
+    func testQueueReservesGeneratedAndExplicitNames() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data().write(to: dir.appendingPathComponent("Take 4.wav"))
+        let sources = ["Take", "take 2", "TAKE", "Take", "Take 3"].enumerated().map {
+            DeliverySource(id: String($0.offset), label: $0.element, start: 0, end: 1)
+        }
+        let plan = DeliveryItem.plan(sources: sources, presets: [DeliveryPreset(pattern: "{track}")],
+                                     project: "Interview", folder: dir, formats: [])
+        XCTAssertEqual(plan.map(\.url.lastPathComponent),
+                       ["Take.wav", "take 2.wav", "TAKE 3.wav", "Take 5.wav", "Take 3 2.wav"])
     }
 
     @MainActor

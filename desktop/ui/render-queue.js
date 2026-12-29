@@ -25,13 +25,15 @@ export function queueSources({tracks,markers,clip,range,buses=[]}){
 }
 
 export function queuePlan(rows,presets,title,formats){
-  const used=new Set();
+  const used=new Set(),lastSuffix=new Map();
   return rows.flatMap(source=>presets.map(recipe=>{
     if(recipe.format==='aup3')throw Error('Choose audio presets for the render queue.');
     const preset=validatePreset({...recipe,scope:'session'},formats);
     const original=suggested(preset,title,source.label,source.label);
-    let name=original,n=1;
+    const key=original.toLowerCase();
+    let name=original,n=lastSuffix.get(key)??1;
     while(used.has(name.toLowerCase()))name=original.slice(0,-preset.format.length-1)+' '+(++n)+'.'+preset.format;
+    lastSuffix.set(key,n);
     used.add(name.toLowerCase());
     return {source,preset,name,state:'pending'};
   }));

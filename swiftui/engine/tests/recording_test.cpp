@@ -10,7 +10,9 @@
 #include <sqlite3.h>
 
 #include <cmath>
+#include <future>
 #include <iostream>
+#include <thread>
 
 #define CHECK(expr) do { \
     if (!(expr)) { \
@@ -39,6 +41,30 @@ public:
     }
     void StopStream() override {}
     void StopMonitoring() override {}
+
+    bool seekWhileStopping() {
+        // StopStream holds the suspension lock until the device callback
+        // returns. Reproduce that ordering without opening a real device.
+        std::promise<void> stopping, returned;
+        auto done = returned.get_future();
+        bool timedOut = false;
+        std::thread stop([&] {
+            wxMutexLocker lock(mSuspendAudioThread);
+            stopping.set_value();
+            if (done.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+                // Let a regressed, blocking seek exit without doing a refill.
+                timedOut = true;
+                mStreamToken = 0;
+            }
+        });
+        stopping.get_future().wait();
+        const auto result = CallbackDoSeek(3.);
+        returned.set_value();
+        stop.join();
+        // A non-continue result would ask Core Audio to stop a second time
+        // from inside its own callback.
+        return !timedOut && result == paContinue;
+    }
 
     size_t feed(size_t frames) {
         std::vector<float> input(frames), scratch(frames);
@@ -336,6 +362,19 @@ static int checkPunchAndComp(const std::filesystem::path& dir) {
     // Splicing earlier material shifts the saved punch. Replacing a phrase
     // must never silently write over the audio following its new endpoint.
     CHECK(clip->StudioTakes()[0]->StudioAnchor().start==firstFrame);
+    {
+        // 6,000 stereo frames contain 12,000 samples. Take offsets use
+        // frames, so a paste ahead of the punch must shift it only once.
+        auto insert = loaded->CreateClip(0, clip->GetName());
+        insert->InsertSilence(0, .125);
+        CHECK(clip->Paste(first-.25, *insert));
+        CHECK(clip->StudioTakes()[0]->StudioAnchor().start==firstFrame+6000);
+        CHECK(au_take_comp(tid,part,0,"[[0,2]]",0,false));
+        CHECK(sample(*clip,firstFrame+5999)==.375f && sample(*clip,firstFrame+6000)==.25f);
+        CHECK(sample(*clip,firstFrame+29999,1)==.25f && sample(*clip,firstFrame+30000,1)==-.25f);
+        clip->Clear(first-.25, first-.125);
+        CHECK(clip->StudioTakes()[0]->StudioAnchor().start==firstFrame);
+    }
     clip->Clear(first-.25, first-.125);
     CHECK(clip->StudioTakes()[0]->StudioAnchor().start==firstFrame-6000);
     CHECK(au_take_comp(tid,part,0,"[[0,2]]",0,false));
@@ -362,10 +401,37 @@ static int checkPunchAndComp(const std::filesystem::path& dir) {
     CHECK(!au_take_comp(reloadedId,clip->GetId(),0,"[[0,3]]",5,false));
     CHECK(std::string(au_engine_last_error()).find("An edit changed") != std::string::npos);
     CHECK(au_take_extract(reloadedId,clip->GetId(),0,3,true));
+    clip.reset();
+    // Rejoining both halves of a punch should preserve comping. Joining a
+    // trimmed half to a different recording must never overwrite that audio.
+    for (const bool replaceTail : {false, true}) {
+        CHECK(au_project_new(48000) && au_project_open(file.c_str()));
+        loaded = *TrackList::Get(*st.project).Any<WaveTrack>().begin();
+        const auto track = loaded->GetId();
+        const auto seam = first + .25;
+        if (replaceTail) {
+            CHECK(au_clip_trim_right(track, loaded->GetClip(0)->GetId(), seam));
+            auto tail = loaded->CreateClip(seam, loaded->GetClip(0)->GetName());
+            tail->InsertSilence(seam, .5);
+            loaded->InsertInterval(std::move(tail), true);
+        } else {
+            CHECK(au_clip_split_at(track, seam));
+        }
+        CHECK(au_clip_join(track, 0, loaded->GetEndTime()));
+        const auto joined = loaded->GetClip(0);
+        CHECK(loaded->GetNumClips() == 1 && joined->StudioTakes().size() == 1);
+        if (replaceTail) {
+            CHECK(!au_take_comp(track, joined->GetId(), 0, "[[0,2]]", 0, false));
+            CHECK(sample(*joined, firstFrame + 12000) == 0.f);
+        } else {
+            CHECK(au_take_comp(track, joined->GetId(), 0, "[[0,2]]", 0, false));
+            CHECK(sample(*joined, firstFrame + 12000) == .25f);
+        }
+        CHECK(au_take_extract(track, joined->GetId(), 0, 3, false));
+    }
     // The split halves share the same detached archive. Different pitch
     // shifts force both through a render before Join discards the originals.
     // Also start from a still-attached punch and bake a speed change.
-    clip.reset();
     for (int mode : {0,1,2,3}) {
         const bool speed = mode==2;
         CHECK(au_project_new(48000) && au_project_open((mode>=2 ? file : cut).c_str()));
@@ -909,6 +975,7 @@ int main(int argc, char** argv) {
     struct Shutdown {
         ~Shutdown() { au_engine_shutdown(); }
     } shutdown;
+    CHECK(CaptureProbe{}.seekWhileStopping());
     CHECK(checkDropouts() == 0);
     CHECK(checkMonitorClick() == 0);
     CHECK(checkOverdubPause() == 0);

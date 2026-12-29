@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {jobRequest,jobResult,replaceClip,replaceRange,renderedLayout,projectPan,readRenderedProject,importNative,importProject,clipAudio,floatWave,processing} from '../ui/engine.js';
 import {decodeWav} from '../ui/wav.js';
 import {makeTrack,importedTracks,split,pack,unpack,unpackSession,RATE} from '../ui/session.js';
-import {slip} from '../ui/clip-tools.js';
+import {slip,slipTo} from '../ui/clip-tools.js';
+import {trim} from '../ui/arrangement.js';
 import {fades,valueAt} from '../ui/envelope.js';
 
 test('Audacity project balance reproduces the desktop mix and survives a second exchange',()=>{
@@ -148,6 +149,20 @@ test('processing a loop detaches only the edited copy, including partial source 
     assert.deepEqual([...clipAudio(again,c)[0]],i===17?[7,-1,10]:[3,4,5,6]);
   }
   assert.deepEqual([...clipAudio(t,t.clips[17])[0]],[1,2,3,4]);
+});
+
+test('processing a duplicate cannot expose the new audio in the original trim and slip handles',()=>{
+  const t=makeTrack('Original',[Float32Array.of(1,2,3,4,5,6)]);
+  t.clips.push({...t.clips[0],at:12});
+  const edited=replaceClip(t,1,[Float32Array.of(7,8,9)]);
+  const [saved]=unpack(pack([edited]));
+  const [original,copy]=saved.clips;
+  const size=saved.channels[0].length;
+  assert.deepEqual([...clipAudio(saved,trim(original,'end',3,size))[0]],[1,2,3,4,5,6]);
+  assert.equal(slip(original,-3,size).start,0);
+  assert.throws(()=>slipTo(original,1,size),/source recording/);
+  assert.deepEqual([...clipAudio(saved,copy)[0]],[7,8,9]);
+  assert.equal(t.clips[0].last,undefined);
 });
 
 test('length changes preserve slip handles and source order even after moving clips',()=>{
