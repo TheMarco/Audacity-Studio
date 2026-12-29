@@ -1,6 +1,6 @@
 # Local audio tools
 
-AI Audio Tools first shipped with Mac 4.0.10 and Desktop Preview 0.4.4. The installers include the processing worker. Only the models you use need a separate download. [Explore the tools](https://themarco.github.io/Audacity-Studio/#ai-audio) or follow the illustrated steps for [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio).
+AI Audio Tools first shipped with version 4.0.10 on Mac and version 0.4.4 on Windows and Linux. The installers include the processing worker. Only the models you use need a separate download. [Explore the tools](https://themarco.github.io/Audacity-Studio/#ai-audio) or follow the illustrated steps for [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio).
 
 | Action | Mac | Windows and Linux |
 | --- | --- | --- |
@@ -13,7 +13,7 @@ Right-clicking a waveform or clip also opens the tools. Start with a time range 
 
 ## Choose a timing or speech tool
 
-Mac 4.1.0 and Desktop Preview 0.5.0 introduced these editing workflows. In Mac 4.1.1 and Desktop Preview 0.5.1, a marker attached to a word follows the section containing its start after a split. Pin the marker instead if it should stay at a fixed time while you move the recording.
+Version 4.1.0 on Mac and version 0.5.0 on Windows and Linux introduced these editing workflows. In 4.1.1 on Mac and 0.5.1 on Windows and Linux, a marker attached to a word follows the section containing its start after a split. Pin the marker instead if it should stay at a fixed time while you move the recording.
 
 - To align a separate recorder with a camera, choose [Sync by Waveform](https://themarco.github.io/Audacity-Studio/manual/#sync) in Edit. It estimates a single offset and leaves pitch and speed unchanged. Use Neural Quantize for individual beats that need to move.
 - To shorten pauses or remove a repeated line, open [Speech Edits](https://themarco.github.io/Audacity-Studio/manual/#dialogue) in Edit. Use Speech Cleanup for plosives, breaths and sibilance within words you want to keep.
@@ -53,7 +53,7 @@ Audio is processed before playback gain and mixer effects. On Mac, applying rend
 
 Since Mac 4.0.11 the progress bar covers the entire queue. When you split multiple clips from one soloed track and mute the original, Solo follows each clip to its new tracks. If you split the queue with 4.0.10, check Solo on the second and later groups before exporting.
 
-Since 0.4.5, Desktop Preview keeps mono sources mono during local separation. Its CPU worker uses smaller batches to reduce peak memory. If memory is tight, try Standard before Fine-tuned. Allow room for temporary audio as well as the finished tracks. [See the controls for each editor](https://themarco.github.io/Audacity-Studio/manual/#split-stems).
+Since 0.4.5, the Windows and Linux editor keeps mono sources mono during local separation. Its CPU worker uses smaller batches to reduce peak memory. If memory is tight, try Standard before Fine-tuned. Allow room for temporary audio as well as the finished tracks. [See the controls for each editor](https://themarco.github.io/Audacity-Studio/manual/#split-stems).
 
 ## Models and storage
 

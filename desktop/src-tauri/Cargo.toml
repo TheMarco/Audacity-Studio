@@ -4,7 +4,7 @@ version = "0.5.1"
 edition = "2021"
 rust-version = "1.94"
 license = "GPL-3.0-or-later"
-description = "Audacity Studio cross-platform preview"
+description = "Audacity Studio multitrack audio editor"
 
 [features]
 default = ["custom-protocol"]

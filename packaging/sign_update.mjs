@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Sign the final, byte-for-byte GitHub release assets. Never put the private key in the repo.
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
-import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,10 +34,21 @@ const tag = (native ? "v" : "desktop-v") + version;
 if (process.env.RELEASE_TAG && process.env.RELEASE_TAG !== tag) throw Error("Release tag and app version differ.");
 const files = native ? [`Audacity-Studio-${version}-macos-arm64.tar.gz`] : [
   `Audacity-Studio-Preview-${version}-macos-arm64.tar.gz`,
+  `Audacity-Studio_${version}_amd64.AppImage`,
+  `Audacity-Studio_${version}_x64-setup.exe`,
+  `Audacity-Studio_${version}_x64_en-US.msi`,
   `Audacity-Studio-Preview_${version}_amd64.AppImage`,
   `Audacity-Studio-Preview_${version}_x64-setup.exe`,
   `Audacity-Studio-Preview_${version}_x64_en-US.msi`,
 ];
+function writeManifest(path, size, sha256) {
+  const name = basename(path);
+  const message = Buffer.from(`Audacity Studio update v1\n${name}\n${size}\n${sha256}\n`);
+  const signature = sign(null, message, key).toString("base64");
+  writeFileSync(path + ".update.json", JSON.stringify({ size, sha256, signature }) + "\n");
+  console.log("Signed", name);
+}
+
 for (const path of args) {
   const name = basename(path);
   if (!files.includes(name)) throw Error("Unexpected package name or version: " + name);
@@ -49,8 +60,18 @@ for (const path of args) {
   }
   if (!size || size > 1024 ** 3) throw Error("Invalid package size: " + name);
   const sha256 = hash.digest("hex");
-  const message = Buffer.from(`Audacity Studio update v1\n${name}\n${size}\n${sha256}\n`);
-  const signature = sign(null, message, key).toString("base64");
-  writeFileSync(path + ".update.json", JSON.stringify({ size, sha256, signature }) + "\n");
-  console.log("Signed", name);
+  // Updaters through 0.5.1 look up and verify a fixed filename. Sign a
+  // byte-identical copy under that name as well as the new public name.
+  if (!native && name.startsWith("Audacity-Studio_")) {
+    const legacy = join(dirname(path), name.replace("Audacity-Studio_", "Audacity-Studio-Preview_"));
+    if (existsSync(legacy)) {
+      const existing = createHash("sha256");
+      for await (const chunk of createReadStream(legacy)) existing.update(chunk);
+      if (existing.digest("hex") !== sha256) throw Error("Existing updater copy differs: " + legacy);
+    } else {
+      copyFileSync(path, legacy, constants.COPYFILE_EXCL);
+    }
+    if (!args.includes(legacy)) writeManifest(legacy, size, sha256);
+  }
+  writeManifest(path, size, sha256);
 }

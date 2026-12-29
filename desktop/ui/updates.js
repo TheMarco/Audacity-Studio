@@ -1,4 +1,4 @@
-// updates.js — native-only updater UI for Audacity Studio Preview.
+// updates.js — native-only updater UI for Audacity Studio.
 //
 // Independent module: no dependencies, no imports. Talks to the desktop
 // shell exclusively through window.__TAURI__.core.invoke. In a plain
@@ -88,7 +88,7 @@ function setupUpdates(core) {
           ? "Version " + check.latest + " is available."
           : "Version " + check.latest + " is available, but not as an automatic install. Use manual download.";
       } else if (!check.latest) {
-        statusEl.textContent = "No Desktop Preview releases are available yet.";
+        statusEl.textContent = "No Audacity Studio releases are available for this platform yet.";
       } else {
         statusEl.textContent = "You're up to date.";
       }

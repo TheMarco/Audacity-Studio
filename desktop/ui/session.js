@@ -226,7 +226,7 @@ function docParts(tracks,markers=[],grid,master=[],picture,buses=[]) {
 }
 
 function assertDoc(data) {
-  const bad = () => { throw Error('Invalid or incomplete Studio Preview project'); };
+  const bad = () => { throw Error('Invalid or incomplete Audacity Studio project'); };
   if (![1,2,3,4,5,6].includes(data?.version) || data.rate!==RATE || !Array.isArray(data.tracks) ||
       !data.tracks.every(validTrack)||(data.version<6&&data.tracks.some(t=>t.takeSizes))||(data.version<4&&data.tracks.some(t=>t.print))||(data.version<3&&data.tracks.some(t=>!t.clips.length))||(data.version===1&&data.tracks.some(t=>t.sourceFX))) bad();
   const markers=data.markers??[];
@@ -278,7 +278,7 @@ export function pack(tracks,markers=[],grid,master=[],picture,buses=[]) {
 
 export function unpack(buf) { return unpackSession(buf).tracks }
 export function unpackSession(buf) {
-  const bad = () => { throw Error('Invalid or incomplete Studio Preview project'); };
+  const bad = () => { throw Error('Invalid or incomplete Audacity Studio project'); };
   if (!buf || typeof buf.byteLength !== 'number' || buf.byteLength < 8) bad();
   let view;
   try { view = new DataView(buf); } catch { bad(); }
@@ -307,7 +307,7 @@ export function unpackSession(buf) {
 }
 
 export async function readProject(file,onProgress,onSamples) {
-  const bad = () => { throw Error('Invalid or incomplete Studio Preview project'); };
+  const bad = () => { throw Error('Invalid or incomplete Audacity Studio project'); };
   const total = file?.size;
   if (!file || typeof file.slice !== 'function' || !Number.isSafeInteger(total) || total < 8) bad();
   const notify = (done) => {

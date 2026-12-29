@@ -1,10 +1,10 @@
 # Editing and recording in Audacity Studio
 
-These workflows are available in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Desktop Preview 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1). Use the illustrated [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#takes) or [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#takes) for the controls in your edition.
+These workflows are available in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Windows and Linux 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1). Use the illustrated [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#takes) or [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#takes) for the controls in your edition.
 
 ## Start here
 
-On macOS, choose **Find Commands** with **Option + Command + K**. In the Windows and Linux Desktop Preview, use **Ctrl + Shift + P**. Search by task, such as “cut without closing the gap.” Click a shortcut to change it. Check the active selection and transport if an action is unavailable.
+On macOS, choose **Find Commands** with **Option + Command + K**. On Windows and Linux, use **Ctrl + Shift + P**. Search by task, such as “cut without closing the gap.” Click a shortcut to change it. Check the active selection and transport if an action is unavailable.
 
 | What to try | How to use it |
 | --- | --- |
@@ -35,15 +35,15 @@ When Join or an effect such as Normalize renders a pitch or speed change into th
 
 Pasting audio before a stereo punch shifts the take by the inserted duration. You can switch takes after joining both original sections of a punch back together. If part was replaced or removed, copy the detached take to a muted track instead.
 
-In Desktop Preview, **Copy**, **Cut** and **Duplicate** keep the clip’s mute state and recorded takes. **Split Cut** leaves a gap in the selected clip. Other clips that overlap that time range stay intact. Use **Paste** to keep clip effects or mute. **Paste Special** requires an unmuted source and destination.
+On Windows and Linux, **Copy**, **Cut** and **Duplicate** keep the clip’s mute state and recorded takes. **Split Cut** leaves a gap in the selected clip. Other clips that overlap that time range stay intact. Use **Paste** to keep clip effects or mute. **Paste Special** requires an unmuted source and destination.
 
 ## Review the render queue
 
-Check source names and output presets before rendering. Both editors number duplicate names, and Desktop Preview also prefixes Windows device names with an underscore. If saved export presets cannot be read, neither editor replaces them with an empty collection. You can still choose settings manually. In Desktop Preview, check the destination before repeating an export that reported a settings warning.
+Check source names and output presets before rendering. Both editors number duplicate names, and the Windows and Linux editor also prefixes Windows device names with an underscore. If saved export presets cannot be read, neither editor replaces them with an empty collection. You can still choose settings manually. On Windows and Linux, check the destination before repeating an export that reported a settings warning.
 
 ## Move a session between editors
 
-Keep the original project with its alternate passes. Use a Mac Audacity project or a Desktop Preview .asdp session to resume editing in the same editor. Export aligned WAV tracks and a reference mix for a handoff. Import those files at the same start time. A rendered handoff carries audio but leaves editable take choices, plug-in settings and routing in the original project.
+Keep the original project with its alternate passes. Use a Mac Audacity project or an .asdp session on Windows or Linux to resume editing in the same editor. Export aligned WAV tracks and a reference mix for a handoff. Import those files at the same start time. A rendered handoff carries audio but leaves editable take choices, plug-in settings and routing in the original project.
 
 | Task | Mac | Windows and Linux |
 | --- | --- | --- |
@@ -54,6 +54,6 @@ Keep the original project with its alternate passes. Use a Mac Audacity project 
 | Render several files | File → Export → Render Queue | Media → Render queue |
 | Match finished files | Analyze → Match Loudness Across Files | Media → Match loudness across files |
 
-In both queues a stem can include a muted track. Review the source list. Mac queue stems include master processing. Desktop Preview queue stems include their buses and returns and bypass the master rack. A reference mix helps the next editor hear the intended result.
+In both queues a stem can include a muted track. Review the source list. Mac queue stems include master processing. On Windows and Linux, queued stems include their buses and returns and bypass the master rack. A reference mix helps the next editor hear the intended result.
 
-Before recording a live session, check the selected channel on each armed input, monitor on headphones and play back a short test. Audio interface and driver combinations vary, particularly in Desktop Preview.
+Before recording a live session, check the selected channel on each armed input, monitor on headphones and play back a short test. Audio interface and driver combinations vary, particularly on Windows and Linux.

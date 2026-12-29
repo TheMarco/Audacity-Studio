@@ -2,16 +2,16 @@
 
 <p align="center">
   <strong><a href="https://github.com/TheMarco/Audacity-Studio/releases/download/v4.1.1/Audacity-Studio-4.1.1-macos-arm64.dmg">Download for Mac</a></strong>
-  &nbsp; · &nbsp; <strong><a href="https://themarco.github.io/Audacity-Studio/#preview-downloads">Windows &amp; Linux preview</a></strong>
+  &nbsp; · &nbsp; <strong><a href="https://themarco.github.io/Audacity-Studio/#desktop-downloads">Download for Windows &amp; Linux</a></strong>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/">Website</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/film/">Watch the film</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/manual/">Manual</a>
   &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1">Release notes</a>
 </p>
 
-**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. The native Mac app is the stable edition. Windows and Linux users can try [Desktop Preview 0.5.1](https://themarco.github.io/Audacity-Studio/#desktop).
+**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. Download it for Mac, Windows or Linux.
 
-**New in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Desktop Preview 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1)**
+**New in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Windows and Linux 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1)**
 
 On **Mac**, this patch fixes a freeze when you press Stop while scrubbing. Joining clips preserves one-sample gaps and gain changes, even if you split and rejoin at the same cut. Stereo punch recordings stay aligned when you paste audio before them.
 
@@ -77,12 +77,12 @@ Zoom into a quiet waveform or trim a breath at a zero crossing. To remove a whis
 | Edition | Availability |
 | --- | --- |
 | **Mac · 4.1.1** | [Download the signed and notarized DMG](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.1.1/Audacity-Studio-4.1.1-macos-arm64.dmg) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/v4.1.1/Audacity-Studio-4.1.1-macos-arm64.dmg.sha256) · Apple silicon, macOS 14 or later |
-| **Windows x64 · Preview 0.5.1** | [Setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_x64-setup.exe) · [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_x64_en-US.msi) · Requires WebView2 |
-| **Linux x64 · Preview 0.5.1** | [Debian package](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_amd64.deb) · [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_amd64.AppImage) · Tested on Ubuntu 24.04 |
+| **Windows x64 · 0.5.1** | [Setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_x64-setup.exe) · [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_x64_en-US.msi) · Requires WebView2 |
+| **Linux x64 · 0.5.1** | [Debian package](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_amd64.deb) · [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_amd64.AppImage) · Tested on Ubuntu 24.04 |
 
-Choose one x64 package. The preview installers are unsigned. [Release notes](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/SHA256SUMS.txt)
+The Windows and Linux installers are unsigned. Choose one package for your system. [Release notes](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1) · [SHA-256](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/SHA256SUMS.txt)
 
-Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, local stem separation, aligned stem export, AI Audio Tools, AI Studio and 28 local MCP tools. Keep your original projects and save preview sessions as .asdp. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#desktop) · [Preview guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/52559839727)
+Windows and Linux include the Audacity C++ engine, multitrack recording, spectral repair, reversible VST3 processing, local stem separation, aligned stem export, AI Audio Tools, AI Studio and 28 local MCP tools. Keep your original projects and save editable sessions as .asdp files. [Installation and first mix](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#desktop) · [Windows and Linux guide](desktop/README.md) · [Tested build](https://github.com/TheMarco/Audacity-Studio/actions/runs/52559839727)
 
 Open the DMG and drag **Audacity Studio** into **Applications**. If you’re upgrading from 4.0.4 or earlier, save your work and quit Studio first. Starting with 4.0.5, choose **Audacity Studio → Check for Updates…** to manage automatic updates.
 
@@ -90,7 +90,7 @@ Choose the [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platf
 
 ## Under the hood
 
-The [native Mac editor](swiftui/README.md#build--run) uses the Audacity C++ audio engine, SwiftUI and Metal. The [cross-platform preview](desktop/) uses Tauri, a native Rust mixer and CPAL for playback and recording, with Web Audio for compatibility and offline mixdown. Windows and Linux run the same C++ engine in a separate process for formats, Audacity projects, analysis and offline effects. The [website](website/) includes the interactive demo, film and searchable manual.
+The [native Mac editor](swiftui/README.md#build--run) uses the Audacity C++ audio engine, SwiftUI and Metal. The [Windows and Linux editor](desktop/) uses Tauri, a native Rust mixer and CPAL for playback and recording, with Web Audio for compatibility and offline mixdown. Windows and Linux run the same C++ engine in a separate process for formats, Audacity projects, analysis and offline effects. The [website](website/) includes the interactive demo, film and searchable manual.
 
 Audacity Studio is an independent fork of [Audacity 4.0.2](https://github.com/audacity/audacity). Thanks to the Audacity contributors whose work makes Studio possible.
 

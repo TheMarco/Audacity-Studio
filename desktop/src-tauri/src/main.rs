@@ -31,7 +31,7 @@ async fn save_document(app: tauri::AppHandle, request: Request<'_>) -> Result<bo
         {
             ("mp3", "MP3 audio")
         }
-        Some(b"ASDP") => ("asdp", "Studio Preview project"),
+        Some(b"ASDP") => ("asdp", "Audacity Studio project"),
         _ => return Err("Unknown file format".into()),
     };
     let file = app

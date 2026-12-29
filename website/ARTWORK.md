@@ -4,17 +4,17 @@ The headphone artwork was generated with OpenAI ImageGen. The site uses headphon
 
 Manrope is distributed with its SIL Open Font License in assets/fonts/Manrope-LICENSE.txt.
 
-The Windows and Linux overview shows Desktop Preview 0.5.0 playing its built-in Midnight demo in Chromium. The capture uses compatibility playback, a simulated native bridge and the spectrum view of Meters & Scope.
+The Windows and Linux overview shows Audacity Studio for Windows and Linux 0.5.0 playing its built-in Midnight demo in Chromium. The capture uses compatibility playback, a simulated native bridge and the spectrum view of Meters & Scope.
 
 The editor illustrations named “edit-mac” and “edit-desktop” show the Mac 4.1.0 SwiftUI panels in offscreen test windows and the Windows and Linux 0.5.0 shared editor in Chromium. They use generated audio, simulated recording inputs and example captions. The control panels are lossless WebP captures.
 
 ## Local audio tools on the homepage and in the manual
 
-The ten `assets/screens/audio-*.webp` screenshots show the tools included in Mac 4.0.10 and Desktop Preview 0.4.4. The Mac captures use the SwiftUI sheets in an offscreen test window. The Windows and Linux captures use the shared desktop interface in Chromium with an emulated native bridge and the packaged processing worker. The examples use synthetic speech and test pulses. The desktop Rebuild Peaks screen shows a measured +1.08 dBFS result from nine clipped test pulses. The two ComfyUI previews show the results of processing stereo test pulses with the bundled channel split example on a local ComfyUI server. Model storage and acceleration options depend on the computer.
+The ten `assets/screens/audio-*.webp` screenshots show the tools included in Mac 4.0.10 and Audacity Studio for Windows and Linux 0.4.4. The Mac captures use the SwiftUI sheets in an offscreen test window. The Windows and Linux captures use the shared desktop interface in Chromium with an emulated native bridge and the packaged processing worker. The examples use synthetic speech and test pulses. The desktop Rebuild Peaks screen shows a measured +1.08 dBFS result from nine clipped test pulses. The two ComfyUI previews show the results of processing stereo test pulses with the bundled channel split example on a local ComfyUI server. Model storage and acceleration options depend on the computer.
 
 ## Restoration example
 
-The four-second keys phrase in `assets/restore` is an original synthesis, deliberately clipped at full scale and saved as 48 kHz mono 16-bit PCM. Studio’s Audacity engine rendered `repaired-keys.wav` using Nyquist Clip Fix with a 95% threshold and −9 dB gain. The player matches the RMS levels at playback only. The two plots use samples 3,200 through 3,752 of the first note, scaled independently to show the change in shape. The waveform in the manual’s layout diagrams shows the peak envelope of the clipped take. These diagrams illustrate Restore in Mac 4.0.7 and Desktop Preview 0.4.1.
+The four-second keys phrase in `assets/restore` is an original synthesis, deliberately clipped at full scale and saved as 48 kHz mono 16-bit PCM. Studio’s Audacity engine rendered `repaired-keys.wav` using Nyquist Clip Fix with a 95% threshold and −9 dB gain. The player matches the RMS levels at playback only. The two plots use samples 3,200 through 3,752 of the first note, scaled independently to show the change in shape. The waveform in the manual’s layout diagrams shows the peak envelope of the clipped take. These diagrams illustrate Restore in Mac 4.0.7 and Audacity Studio for Windows and Linux 0.4.1.
 
 ## Headphone artwork prompt
 
@@ -29,4 +29,4 @@ The 84-second web film is encoded from the 1080p Evolution master, with English 
 
 Archival excerpts come from [Living Stereo (1958)](https://archive.org/details/LivingSt1958) and [Sound Recording and Reproduction (1943)](https://archive.org/details/SoundRec1943) via the Prelinger Archives. Both archive entries carry public-domain labels. The film uses no archival audio.
 
-The 4.0.11 export example in `assets/screens/mac-export.webp` comes from the native SwiftUI export sheet in an offscreen test window. The Desktop Preview 0.4.5 examples in `desktop-export.webp` and `desktop-recover.webp` show the shared Windows and Linux editor dialogs captured in Chromium with the native bridge simulated. The recovery image shows the dialog without an additional device error. All three are lossless WebP captures.
+The 4.0.11 export example in `assets/screens/mac-export.webp` comes from the native SwiftUI export sheet in an offscreen test window. The Audacity Studio for Windows and Linux 0.4.5 examples in `desktop-export.webp` and `desktop-recover.webp` show the shared Windows and Linux editor dialogs captured in Chromium with the native bridge simulated. The recovery image shows the dialog without an additional device error. All three are lossless WebP captures.

@@ -1,17 +1,17 @@
-# Audacity Studio Desktop Preview 0.5.1
+# Audacity Studio for Windows and Linux 0.5.1
 
-The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/#open-files-from-finder) has a separate interface and project format. This guide covers the Windows and Linux preview. The separate Mac Tauri build exercises the portable interface without the packaged engine.
+Audacity Studio for Windows x64 and Linux x64 pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/#open-files-from-finder) has a separate interface and project format. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
 [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#shortcuts)
 
-## Install the preview
+## Install Audacity Studio
 
 Choose a [Windows or Linux installer](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1). The [0.5.1 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/52559839727) passed the Windows and Linux installer checks. [SHA-256 checksums](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/SHA256SUMS.txt) are available for all four packages.
 
 - **Windows x64** — Run the [setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_x64-setup.exe) or [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_x64_en-US.msi). Use one installer. WebView2 is required.
 - **Linux x64** — On Ubuntu 24.04, install the [.deb](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_amd64.deb) with your package manager, or make the [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/Audacity-Studio-Preview_0.5.1_amd64.AppImage) executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
 
-The preview installers are unsigned. Studio verifies signed update manifests for the EXE, MSI and AppImage. Keep original projects and save test sessions to separate files.
+The Windows and Linux installers are unsigned. Studio verifies signed update manifests for the EXE, MSI and AppImage. Keep original projects and save editable sessions as .asdp files.
 
 ## Try it
 
@@ -105,9 +105,9 @@ Use **Edit → Model Manager…** for local downloads, verification, repair and 
 
 ### Restore audio
 
-**Desktop Preview 0.5.1** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
+**Version 0.5.1** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
 
-**Desktop Preview 0.4.0** has individual tools. Select a clip or range and press **E** for **Effects**. Search for **Clip Fix**, **Click Removal** or **Repair**. Use **Spectrum** (**B**) to capture a noise print or edit a frequency band. [Follow the Windows and Linux instructions](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration).
+**Version 0.4.0** has individual tools. Select a clip or range and press **E** for **Effects**. Search for **Clip Fix**, **Click Removal** or **Repair**. Use **Spectrum** (**B**) to capture a noise print or edit a frequency band. [Follow the Windows and Linux instructions](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration).
 
 - **Clipping** scans for runs of three or more full-scale samples in either channel. Step through the first 256 results without changing the edit range. Include clean audio around a damaged peak. Start with a **Clip threshold** of 95% of the peak level. **Clip Fix** lowers the whole edit range by the chosen headroom (9 dB by default) and estimates the missing peaks. A recording that was turned down after clipping may still sound distorted after a clean scan.
 - **Noise Reduction** learns from a short selection of background noise alone. Choose **Capture Noise Print** with at least 2,048 samples, then select the passage to clean or click **Entire clip**. The print stays available for other clips in this session.
@@ -138,23 +138,23 @@ With ElevenLabs, use **Create voiceover**. If the workspace exposes the lookup t
 
 Scenario tools can offer named team, project, model and workflow choices. Compatible fal tools can offer model search. A provider's reusable prompts, readable resources and common resource templates appear alongside its tools when advertised. Use **Use in…** on a result to prefill text or an HTTPS audio link on another connected service. Review the new form and choose Run to send it.
 
-### Preview limits
+### System requirements and limitations
 
 Native playback caches channels larger than 2 MiB in temporary files with a read-ahead buffer. Recording, native WAV rendering, stem export and project saves use bounded transfers. Keep space available on the temporary drive. The editor still holds decoded audio, completed takes, edits and undo history in memory. Source FX and compressed exports can need additional memory. Changes to the rack or timeline can briefly interrupt playback. The desktop edition does not preserve arbitrary Audacity project structure, plug-in windows or Mac Audio Units. A service that requires a proprietary login, a local command or custom media delivery may need additional integration. Provider tests use simulated replies and do not certify live account access.
 
 ## Software updates
 
-Use **Updates** in the footer to check for new Desktop Preview releases, change the daily check and automatic download settings, or skip a version. Verified updates install when you quit normally. You can cancel a pending update before quitting. If you use a Debian package, update through your package manager or download the new package. Background checks are off during MCP sessions. The full Mac app has a separate release channel.
+Use **Updates** in the footer to check for new versions of Audacity Studio, change the daily check and automatic download settings, or skip a version. Verified updates install when you quit normally. You can cancel a pending update before quitting. If you use a Debian package, update through your package manager or download the new package. Background checks are off during MCP sessions. The native Mac app has a separate release channel.
 
 ## Connect an assistant
 
-Configure a local stdio MCP server in your assistant. Use the installed executable as the command, with one argument, `--mcp`. For example on a Mac with the preview in Applications
+Configure a local stdio MCP server in your assistant. Use the installed executable as the command, with one argument, `--mcp`. On Linux, the Debian package uses the following command.
 
 ```json
 {
   "mcpServers": {
-    "studio-preview": {
-      "command": "/Applications/Audacity Studio Preview.app/Contents/MacOS/audacity-studio-desktop",
+    "audacity-studio": {
+      "command": "/usr/bin/audacity-studio-desktop",
       "args": ["--mcp"]
     }
   }

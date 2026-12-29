@@ -271,10 +271,10 @@ h2{font-size:clamp(43px,4.8vw,72px);line-height:1.065;letter-spacing:-.062em}
 .download .downloads p{font-size:15px;margin-top:4px}
 .download .download-note{font-size:15px;margin-top:36px;text-wrap:balance}
 .downloads .button{min-height:47px;font-size:15px;padding-inline:22px}
-#preview-downloads{border-top:1px solid var(--line);margin-top:34px;padding-top:30px}
-#preview-downloads h3 span{color:#c3a4ff}
-#preview-downloads>p{margin:8px 0 20px;max-width:40em}
-#preview-downloads .package{border-top:1px solid var(--line);padding:18px 0}
+#desktop-downloads{border-top:1px solid var(--line);margin-top:34px;padding-top:30px}
+#desktop-downloads h3 span{color:#c3a4ff}
+#desktop-downloads>p{margin:8px 0 20px;max-width:40em}
+#desktop-downloads .package{border-top:1px solid var(--line);padding:18px 0}
 .formats{display:flex;flex-wrap:wrap;gap:10px}
 .formats svg{color:var(--accent);width:18px}
 .file-info,footer,footer nav,.transport{display:flex;align-items:center}

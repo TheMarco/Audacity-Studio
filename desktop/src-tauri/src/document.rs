@@ -199,7 +199,7 @@ pub async fn document_begin(
     queued: Option<bool>,
 ) -> Result<bool, String> {
     let (label, name, ext) = match kind.as_str() {
-        "asdp" => ("Studio Preview project", "Studio.asdp", "asdp"),
+        "asdp" => ("Audacity Studio project", "Studio.asdp", "asdp"),
         "zip" => ("Zipped WAV stems", "Stems.zip", "zip"),
         "wav" => ("Wave audio", "Studio.wav", "wav"),
         "csv" => ("CSV report", "Report.csv", "csv"),

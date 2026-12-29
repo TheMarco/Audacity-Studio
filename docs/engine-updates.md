@@ -1,6 +1,6 @@
 # Audacity engine updates
 
-The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal interface. The [Windows and Linux previews](../desktop/) use the same C++ engine in a local worker for processing. Their live playback, recording and mixing follow different paths, so a fix can affect different platforms in different ways.
+The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal interface. The [Windows and Linux editors](../desktop/) use the same C++ engine in a local worker for processing. Their live playback, recording and mixing follow different paths, so a fix can affect different platforms in different ways.
 
 ## How fixes reach Studio
 
@@ -10,7 +10,7 @@ The comparison job has read-only access. A separate job maintains the [public re
 
 ### December 23, 2026 · Upstream review
 
-**Released.** [Mac 4.0.8](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.8) and [Desktop Preview 0.4.2](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.2) include the shared engine changes below. The recording recovery controls and Bass and Treble panel apply to the Mac editor. We replayed 322 first-parent commits on Audacity master from the 4.0.2 window through [fe3b398a2](https://github.com/audacity/audacity/commit/fe3b398a2bce240b02d5a8fc5d0090852f99d1a5). Watching import and export, effect services, track editing and recording added 37 candidates to the original 119. The [decision for each of the 156 changes](../.github/engine-watch/history.md) includes work still open. The checkpoint records the end of that review, including deferred work.
+**Released.** [Mac 4.0.8](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.8) and [Windows and Linux 0.4.2](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.2) include the shared engine changes below. The recording recovery controls and Bass and Treble panel apply to the Mac editor. We replayed 322 first-parent commits on Audacity master from the 4.0.2 window through [fe3b398a2](https://github.com/audacity/audacity/commit/fe3b398a2bce240b02d5a8fc5d0090852f99d1a5). Watching import and export, effect services, track editing and recording added 37 candidates to the original 119. The [decision for each of the 156 changes](../.github/engine-watch/history.md) includes work still open. The checkpoint records the end of that review, including deferred work.
 
 - **Plug-in discovery.** Our initial review missed the impact of a [VST3 SDK change](https://github.com/musescore/muse_deps/commit/8df948d2b7aeb68fc960e212085ac85b78d027bb). [Studio’s scanner](../au3/libraries/au3-vst3/VST3EffectsModule.cpp) also followed looping links. It now visits each resolved directory once per scan while retaining support for linked plug-in folders. The SDK pins are unchanged.
 - **Export length.** We adapted [2f46eb1c2](https://github.com/audacity/audacity/commit/2f46eb1c2) to Studio’s exporter. Automatic mix length follows the last audible track. [Project tests](../swiftui/engine/tests/project_test.cpp) check late markers, muted, solo and selected tracks, and explicit ranges that intentionally extend into silence.
@@ -44,7 +44,7 @@ After a split, [attached markers](../swiftui/engine/src/engine_core.cpp) follow 
 
 A separate Mac freeze occurred when two quick seeks were followed by Stop. The device callback waited for the same lock that Stop held while waiting for that callback to finish. [AudioIO](../au3/libraries/au3-audio-io/AudioIO.cpp) now skips a pending seek if Stop already owns the lock. The stopping thread still closes the device and drains recording buffers. The [callback test](../swiftui/engine/tests/recording_test.cpp) forces that ordering without an audio device.
 
-The [4.1.1 build](https://github.com/TheMarco/Audacity-Studio/commit/e1c8f1959f186ab8c56f561a8ec6a308679a1d4e) includes both fixes. [Desktop Preview 0.5.1](https://github.com/TheMarco/Audacity-Studio/actions/runs/52559839727) builds the shared engine from the same revision. The preview uses its own playback and recording paths.
+The [4.1.1 build](https://github.com/TheMarco/Audacity-Studio/commit/e1c8f1959f186ab8c56f561a8ec6a308679a1d4e) includes both fixes. The [Windows and Linux 0.5.1 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/52559839727) uses the shared engine from the same revision. The Windows and Linux editor uses its own playback and recording paths.
 
 ### Mac 4.1.0 · Stop freeze
 
@@ -58,7 +58,7 @@ Studio’s [editing bridge](../swiftui/engine/src/engine_tracks.cpp) checks time
 
 Frozen playback copies inherit the original [track ID](../au3/libraries/au3-track/Track.h) for meters and momentary solo. They play the rendered audio without applying the original effects a second time. These are local Studio changes.
 
-[Mac 4.1.0](https://github.com/TheMarco/Audacity-Studio/commit/898d220f5ca5e8d1ff469f37042e83570555025b) also adds clip processing, paired transitions, punch passes, track routing and automation. The [Desktop Preview 0.5.0 build](https://github.com/TheMarco/Audacity-Studio/commit/62bce1224c2582731208850502c3a505eeebd8d5) includes a Windows compile fix for the transition helper. The preview uses the shared engine for native operations and its own session editor. See [the editing guide](studio-editor.md) for differences in project formats and rendered stems.
+[Mac 4.1.0](https://github.com/TheMarco/Audacity-Studio/commit/898d220f5ca5e8d1ff469f37042e83570555025b) also adds clip processing, paired transitions, punch passes, track routing and automation. The [Windows and Linux 0.5.0 build](https://github.com/TheMarco/Audacity-Studio/commit/62bce1224c2582731208850502c3a505eeebd8d5) includes a Windows compile fix for the transition helper. The Windows and Linux editor uses the shared engine for native operations and its own session editor. See [the editing guide](studio-editor.md) for differences in project formats and rendered stems.
 
 ### December 28, 2026 · Open files from Finder
 
@@ -66,7 +66,7 @@ Frozen playback copies inherit the original [track ID](../au3/libraries/au3-trac
 
 ### December 27, 2026 · Project recovery, recording and edit timing
 
-[Mac 4.0.11](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.11) and [Desktop Preview 0.4.5](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.5) include the [updated shared engine](https://github.com/TheMarco/Audacity-Studio/commit/5f8c7c450f603d3a6f48cb90a9a6ba5b3269b5ad). These are local fixes. The Mac editor uses AudioIO and the Studio recording writer for live capture. Desktop Preview has its own recording path and uses the engine for tasks such as Audacity project exchange.
+[Mac 4.0.11](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.11) and [Windows and Linux 0.4.5](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.5) include the [updated shared engine](https://github.com/TheMarco/Audacity-Studio/commit/5f8c7c450f603d3a6f48cb90a9a6ba5b3269b5ad). These are local fixes. The Mac editor uses AudioIO and the Studio recording writer for live capture. The Windows and Linux editor has its own recording path and uses the engine for tasks such as Audacity project exchange.
 
 - **Interrupted compaction.** When closing a project, [ProjectFileIO](../au3/libraries/au3-project-file-io/ProjectFileIO.cpp) chooses a new pair of temporary and backup names if an earlier copy or its SQLite recovery files are still present. This leaves the previous files available for recovery.
 - **Overdub timing.** [AudioIO](../au3/libraries/au3-audio-io/AudioIO.cpp) accounts for the round trip from playback to input when pausing and resuming an overdub. This keeps sound already in flight and avoids recording a gap when playback resumes.

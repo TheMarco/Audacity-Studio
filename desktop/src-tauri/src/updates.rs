@@ -44,9 +44,8 @@ fn canonical(version: &str) -> Option<(u32, u32, u32)> {
     (version == format!("{a}.{b}.{c}")).then_some((a, b, c))
 }
 
-// The preview uses a distinct tag family. GitHub marks these as prereleases
-// so they never displace the full Mac application at /releases/latest.
-fn latest_preview(list: &[Value]) -> Option<(&str, &Value)> {
+// Windows and Linux share desktop-v tags. The native Mac updater uses /releases/latest.
+fn latest_desktop(list: &[Value]) -> Option<(&str, &Value)> {
     list.iter()
         .filter_map(|r| {
             if r["draft"] != false {
@@ -142,13 +141,13 @@ pub(super) async fn check_for_updates(app: AppHandle) -> Result<Value, String> {
             .timeout(Duration::from_secs(20))
             .build()
             .get(API)
-            .set("User-Agent", &format!("Audacity-Studio-Preview/{CURRENT}"))
+            .set("User-Agent", &format!("Audacity-Studio-Desktop/{CURRENT}"))
             .call()
             .map_err(|_| "Couldn't reach GitHub Releases. Try again later.")?;
         let releases: Vec<Value> =
             serde_json::from_reader(response.into_reader().take(8 * 1024 * 1024))
                 .map_err(|_| "Invalid response from GitHub Releases.")?;
-        let release = latest_preview(&releases);
+        let release = latest_desktop(&releases);
         let latest = release.map(|(v, _)| v);
         let installable = release.is_some_and(|(v, r)| {
             r["assets"]
@@ -225,7 +224,7 @@ fn target(app: &AppHandle, version: &str) -> Option<Target> {
             return None;
         }
         Some(Target {
-            name: format!("Audacity-Studio-Preview_{version}_amd64.AppImage"),
+            name: format!("Audacity-Studio_{version}_amd64.AppImage"),
             installed,
         })
     }
@@ -241,7 +240,7 @@ fn target(app: &AppHandle, version: &str) -> Option<Target> {
             _ => return None,
         };
         Some(Target {
-            name: format!("Audacity-Studio-Preview_{version}_x64{suffix}"),
+            name: format!("Audacity-Studio_{version}_x64{suffix}"),
             installed: exe,
         })
     }
@@ -370,7 +369,7 @@ fn prepare(
     let get = |name: &str| {
         agent
             .get(&format!("{RELEASES}/desktop-v{version}/{name}"))
-            .set("User-Agent", &format!("Audacity-Studio-Preview/{CURRENT}"))
+            .set("User-Agent", &format!("Audacity-Studio-Desktop/{CURRENT}"))
             .call()
             .map(|r| r.into_reader())
             .map_err(|e| format!("Cannot download update: {e}"))
@@ -389,7 +388,7 @@ fn prepare(
         return Err("Download cancelled.".into());
     }
     let mut builder = tempfile::Builder::new();
-    builder.prefix(".studio-preview-update-");
+    builder.prefix(".studio-desktop-update-");
     #[cfg(unix)]
     let directory = {
         use std::os::unix::fs::PermissionsExt;
@@ -723,8 +722,8 @@ mod tests {
             {"tag_name":"desktop-v0.13.0-rc1","draft":false}
         ]);
         let releases = list.as_array().unwrap();
-        assert!(latest_preview(&releases[..1]).is_none());
-        assert_eq!(latest_preview(releases).unwrap().0, "0.10.0");
+        assert!(latest_desktop(&releases[..1]).is_none());
+        assert_eq!(latest_desktop(releases).unwrap().0, "0.10.0");
     }
 
     #[test]
@@ -733,7 +732,7 @@ mod tests {
         let public = STANDARD.encode(key.public_key().as_ref());
         let bytes = b"sample";
         let digest = format!("{:x}", Sha256::digest(bytes));
-        let name = "Audacity-Studio-Preview_9.1.0_amd64.AppImage";
+        let name = "Audacity-Studio_9.1.0_amd64.AppImage";
         let signature =
             key.sign(format!("Audacity Studio update v1\n{name}\n6\n{digest}\n").as_bytes());
         let mut manifest = Manifest {
@@ -744,10 +743,10 @@ mod tests {
         manifest.verify(name, &public).unwrap();
         assert!(manifest.verify(name, PUBLIC_KEY).is_err());
         assert!(manifest
-            .verify("Audacity-Studio-Preview_10.0.0_amd64.AppImage", &public)
+            .verify("Audacity-Studio_10.0.0_amd64.AppImage", &public)
             .is_err());
         assert!(manifest
-            .verify("Audacity-Studio-Preview_9.1.0_x64-setup.exe", &public)
+            .verify("Audacity-Studio_9.1.0_x64-setup.exe", &public)
             .is_err());
 
         let copy = |data: &[u8], cancelled| {
