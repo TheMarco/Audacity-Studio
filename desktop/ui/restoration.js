@@ -29,6 +29,7 @@ function createPanel(){
   d.innerHTML=`
     <div class="restore-heading">
       <h2 id="restore-title">Restore Audio</h2><span class="source-name"></span>
+      <button class="review-cleanup raised">Review sounds…</button>
       <button class="local-cleanup raised" title="Clean speech without capturing a noise print" hidden>AI Audio Tools…</button>
       <button class="close" aria-label="Close" title="Close">×</button>
     </div>
@@ -336,6 +337,7 @@ export function editRestoration(track,clip,initial,session,hasLocalTools=false){
       observer.disconnect();stop();d.close();d.remove();resolve(result);
     }
     $('.close').onclick=$('.cancel').onclick=()=>finish(null);
+    $('.review-cleanup').onclick=()=>finish({tool:'review',range});
     $('.local-cleanup').hidden=!hasLocalTools;
     $('.local-cleanup').onclick=()=>finish({tool:'speech',range});
     d.oncancel=e=>{e.preventDefault();finish(null)};

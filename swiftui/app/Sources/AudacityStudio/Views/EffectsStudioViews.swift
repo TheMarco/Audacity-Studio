@@ -1238,6 +1238,68 @@ struct ExportStudioSheetView: View {
     @State private var channels: Int = 2
     @State private var exportMode: Int = 0 // 0=Full Mix, 1=Selection Only, 2=Multiple by Tracks, 3=Multiple by Markers
     @State private var exportError: String? = nil
+    @State private var pattern = "{project} - {scope}"
+    @State private var presetName = ""
+    @State private var presets = DeliveryPreset.read(DeliveryPreset.savedKey)
+    @State private var setupComplete = false
+
+    private var preset: DeliveryPreset {
+        DeliveryPreset(format: selectedFormat, rate: outputRate, depth: outputDepth, channels: channels,
+                       scope: exportMode, pattern: pattern)
+    }
+
+    private var name: String { presetName.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var problem: String? {
+        if exportMode == 1 && !store.snapshot.selection.hasTimeRange { return "Select a time range for this preset." }
+        if exportMode == 4 && store.selectedTrack == nil { return "Choose a track first." }
+        return preset.problem(formats: store.exportFormats, projectRate: store.snapshot.sampleRate)
+    }
+
+    private func apply(_ value: DeliveryPreset) {
+        exportError = value.problem(formats: store.exportFormats, projectRate: store.snapshot.sampleRate)
+        guard exportError == nil, (0...4).contains(value.scope) else { return }
+        selectedFormat = value.format
+        bitDepth = value.depth
+        sampleRate = value.rate
+        channels = value.channels
+        exportMode = value.scope
+        pattern = value.pattern
+    }
+
+    private func remember(_ folder: URL) {
+        DeliveryPreset.write(["last": preset], key: DeliveryPreset.lastKey)
+        UserDefaults.standard.set(folder, forKey: DeliveryPreset.folderKey)
+    }
+
+    private var suggestedName: String {
+        let ext = store.exportFormats.first(where: { $0.formatId == selectedFormat })?.extensions.first ?? selectedFormat
+        let track = store.selectedTrack?.name ?? "Track"
+        let label = exportMode == 1 ? "Selection" : (exportMode == 4 ? track : "Mix")
+        return preset.filename(project: store.snapshot.projectName, track: track, label: label, ext: ext)
+    }
+
+    private var presetsRow: some View {
+        HStack {
+            Menu("Presets") {
+                ForEach(presets.keys.sorted(), id: \.self) { key in
+                    Button(key) {
+                        if let value = presets[key] { presetName = key; apply(value) }
+                    }
+                }
+            }.fixedSize().disabled(presets.isEmpty)
+            TextField("Preset name", text: $presetName)
+            Button(presets[name] == nil ? "Save" : "Update") {
+                presets[name] = preset
+                DeliveryPreset.write(presets, key: DeliveryPreset.savedKey)
+            }.disabled(name.isEmpty || problem != nil)
+            Button {
+                presets.removeValue(forKey: name)
+                DeliveryPreset.write(presets, key: DeliveryPreset.savedKey)
+                presetName = ""
+            } label: { Image(systemName: "trash") }.disabled(presets[name] == nil).help("Remove named preset")
+        }
+    }
 
     private var exportRates: [Double] {
         store.exportFormats.first { $0.formatId == selectedFormat }?
@@ -1260,7 +1322,7 @@ struct ExportStudioSheetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Export Audio", systemImage: "square.and.arrow.up.fill")
+            Label(exportMode == 4 ? "Save Edited Audio As" : "Export Audio", systemImage: "square.and.arrow.up.fill")
                 .font(.system(size: 15, weight: .bold))
 
             if let err = exportError {
@@ -1276,9 +1338,11 @@ struct ExportStudioSheetView: View {
                 .background(StudioTheme.recordRed.opacity(0.28), in: RoundedRectangle(cornerRadius: 6))
             }
 
+            presetsRow
             Form {
                 Picker("Export Mode", selection: $exportMode) {
                     Text("Entire Multitrack Mixdown").tag(0)
+                    Text("Edited track · \(store.selectedTrack?.name ?? "Choose track")").tag(4)
                     Text(store.snapshot.selection.hasTimeRange ? "Time Selection Only" : "Time Selection Only (No Selection)").tag(1)
                     Text("Export Multiple — One File per Audible Track").tag(2)
                     Text("Export Multiple — Split by Markers / Labels").tag(3)
@@ -1313,6 +1377,16 @@ struct ExportStudioSheetView: View {
                 }
             }
             .formStyle(.grouped)
+            .frame(minHeight: 220)
+            if exportMode != 2 && exportMode != 3 {
+                TextField("File name", text: $pattern)
+                Text("{project}   {track}   {scope}   {rate}    ·    \(suggestedName)").font(.caption).lineLimit(2)
+                if exportMode == 4 {
+                    Text("Only this track from its first to last clip, with level, pan, clip mutes, track and master effects. Track mute and solo are ignored. Your project stays open.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if let problem { Text(problem).font(.caption).foregroundStyle(StudioTheme.soloYellow) }
 
             if store.exportFormats.isEmpty {
                 Text("No export formats are available. Restart Audacity Studio and try again.")
@@ -1337,8 +1411,7 @@ struct ExportStudioSheetView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(StudioTheme.auditionCyan)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!store.exportFormats.contains { $0.formatId == selectedFormat }
-                              || (exportMode == 1 && !store.snapshot.selection.hasTimeRange))
+                    .disabled(problem != nil)
             }
         }
         .padding(16)
@@ -1346,7 +1419,24 @@ struct ExportStudioSheetView: View {
         .frame(minHeight: 360)
         .background(StudioTheme.bgPanel)
         .onAppear {
+            guard !setupComplete else { return }
+            setupComplete = true
+            let intent = store.deliveryIntent
+            store.deliveryIntent = .mix
             sampleRate = store.snapshot.sampleRate
+            if intent == .editedCopy, let track = store.selectedTrack {
+                let (value, warning) = DeliveryPreset.edited(track, formats: store.exportFormats, projectRate: sampleRate)
+                apply(value)
+                if let warning { exportError = warning }
+                return
+            }
+            if intent == .repeatLast {
+                if let value = DeliveryPreset.read(DeliveryPreset.lastKey)["last"] {
+                    apply(value)
+                    if problem == nil && exportError == nil { DispatchQueue.main.async { performExport() } }
+                } else { exportError = "Export audio once to remember your settings." }
+                return
+            }
             if !store.exportFormats.contains(where: { $0.formatId == selectedFormat }),
                let first = store.exportFormats.first {
                 selectedFormat = first.formatId
@@ -1372,6 +1462,7 @@ struct ExportStudioSheetView: View {
                     }
                 }
                 if ok {
+                    remember(dir)
                     store.statusMessage = "Exported multiple \(selectedFormat) files to \(dir.lastPathComponent)"
                     dismiss()
                 } else {
@@ -1381,9 +1472,15 @@ struct ExportStudioSheetView: View {
                 }
             }
         } else {
-            let ext = store.exportFormats.first(where: { $0.formatId == selectedFormat })?.extensions.first ?? selectedFormat.lowercased()
             let panel = NSSavePanel()
-            panel.nameFieldStringValue = "Mixdown.\(ext)"
+            let folder = UserDefaults.standard.url(forKey: DeliveryPreset.folderKey)
+            panel.directoryURL = folder
+            panel.nameFieldStringValue = folder.map { DeliveryPreset.unique(suggestedName, in: $0).lastPathComponent } ?? suggestedName
+            let suffix = (suggestedName as NSString).pathExtension
+            if let type = UTType(filenameExtension: suffix) { panel.allowedContentTypes = [type] }
+            panel.message = exportMode == 1
+                ? String(format: "Selected mix · %.3f to %.3f s", store.snapshot.selection.t0, store.snapshot.selection.t1)
+                : exportMode == 4 ? "Edited audio · \(store.selectedTrack?.name ?? "")" : "Entire mix"
             if panel.runModal() == .OK, let url = panel.url {
                 let sel = store.snapshot.selection
                 let selOnly = exportMode == 1
@@ -1393,10 +1490,14 @@ struct ExportStudioSheetView: View {
                 }
                 let ok = url.path.withCString { p in
                     selectedFormat.withCString { f in
-                        au_export_audio(p, f, rate, Int32(channels), selOnly, sel.t0, sel.t1, options)
+                        if exportMode == 4 {
+                            return au_export_track(store.selectedTrack?.id ?? -1, p, f, rate, Int32(channels), false, 0, 0, options)
+                        }
+                        return au_export_audio(p, f, rate, Int32(channels), selOnly, sel.t0, sel.t1, options)
                     }
                 }
                 if ok {
+                    remember(url.deletingLastPathComponent())
                     store.statusMessage = "Exported \(url.lastPathComponent)"
                     dismiss()
                 } else {

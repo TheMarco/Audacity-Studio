@@ -86,22 +86,25 @@ impl Converter {
 
     // At EOF the last HALF input frames are still inside the sinc filter.
     // Supply zero lookahead, but emit only the real duration of the take.
-    pub(super) fn finish(mut self, mut emit: impl FnMut(Pair)) {
-        // The next output is 'need' inputs away from a full kernel. Express
-        // its distance to EOF in phase units, then round to output frames.
+    pub(super) fn tail_frames(&self) -> usize {
         let whole = (HALF + 1).saturating_sub(self.need);
         let pending = (whole * self.taps.len()).saturating_sub(self.phase);
         if pending == 0 {
-            return;
+            0
+        } else {
+            ((pending + self.step / 2) / self.step).max(1)
         }
-        let frames = ((pending + self.step / 2) / self.step).max(1);
-        for _ in 0..frames {
-            while self.need > 0 {
-                self.put([0.; 2]);
-            }
-            if let Some(pair) = self.take() {
-                emit(pair);
-            }
+    }
+    pub(super) fn take_tail(&mut self) -> Pair {
+        while self.need > 0 {
+            self.put([0.; 2]);
+        }
+        self.take().expect("lookahead filled")
+    }
+    #[cfg(test)]
+    pub(super) fn finish(mut self, mut emit: impl FnMut(Pair)) {
+        for _ in 0..self.tail_frames() {
+            emit(self.take_tail())
         }
     }
 }

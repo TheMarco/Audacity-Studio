@@ -170,6 +170,7 @@ LabelTrack::LabelTrack(const LabelTrack& orig, ProtectedCreationArg&& a)
         LabelStruct l { original.selectedRegion, original.title };
         l.SetId(LabelStruct::NewID());
         l.SetSelected(original.GetSelected());
+        l.cue = original.cue;
         mLabels.push_back(l);
     }
 }
@@ -806,6 +807,7 @@ bool LabelTrack::HandleXMLTag(const std::string_view& tag, const AttributesList&
     if (tag == "label") {
         SelectedRegion selectedRegion;
         wxString title;
+        LabelStruct::StudioCue cue;
         bool selected = false;
 
         // loop through attrs, which is a null-terminated list of
@@ -819,6 +821,17 @@ bool LabelTrack::HandleXMLTag(const std::string_view& tag, const AttributesList&
             // Bug 1905 no longer applies, as valueView has no limits anyway
             else if (attr == "title") {
                 title = value.ToWString();
+            } else if (attr == "studiokind") {
+                long kind;
+                if (value.TryGet(kind) && kind >= 0 && kind <= 4) cue.kind = static_cast<int>(kind);
+            } else if (attr == "studiopin") {
+                value.TryGet(cue.pinned);
+            } else if (attr == "studiocue") {
+                cue.source = value.ToWString();
+            } else if (attr == "studiooffset") {
+                value.TryGet(cue.offset);
+            } else if (attr == "studiospan") {
+                value.TryGet(cue.duration);
             } else if (attr == "isSelected") {
                 value.TryGet(selected);
             }
@@ -833,6 +846,7 @@ bool LabelTrack::HandleXMLTag(const std::string_view& tag, const AttributesList&
 
         LabelStruct l { selectedRegion, title };
         l.SetSelected(selected);
+        l.cue = std::move(cue);
         mLabels.push_back(l);
 
         return true;
@@ -883,6 +897,14 @@ void LabelTrack::WriteXML(XMLWriter& xmlFile) const
         .WriteXMLAttributes(xmlFile, "t", "t1");
         // PRL: to do: write other selection fields
         xmlFile.WriteAttr(wxT("title"), labelStruct.title);
+        const auto& cue = labelStruct.cue;
+        if (cue.kind) xmlFile.WriteAttr("studiokind", cue.kind);
+        if (cue.pinned) xmlFile.WriteAttr("studiopin", true);
+        if (!cue.source.empty()) {
+            xmlFile.WriteAttr("studiocue", cue.source);
+            xmlFile.WriteAttr("studiooffset", cue.offset, 15);
+            xmlFile.WriteAttr("studiospan", cue.duration, 15);
+        }
         xmlFile.WriteAttr(wxT("isSelected"), labelStruct.GetSelected());
         xmlFile.EndTag(wxT("label"));
     }
@@ -1147,10 +1169,10 @@ int64_t LabelTrack::AddLabel(const SelectedRegion& selectedRegion,
 {
     LabelStruct l { selectedRegion, title };
 
-    int len = mLabels.size();
-    int pos = 0;
-
-    while (pos < len && mLabels[pos].getT0() < selectedRegion.t0()) {
+    // Appending a transcript in time order should be linear overall.
+    int pos = mLabels.empty() || mLabels.back().getT0() < selectedRegion.t0()
+              ? static_cast<int>(mLabels.size()) : 0;
+    while (pos < static_cast<int>(mLabels.size()) && mLabels[pos].getT0() < selectedRegion.t0()) {
         pos++;
     }
 

@@ -50,6 +50,8 @@ struct BottomDockView: View {
                     switch store.activeBottomTab {
                     case .mixer:
                         MultitrackMixerView(store: store, dockHeight: dockHeight)
+                    case .picture:
+                        PictureDock(store: store)
                     case .analysis:
                         PrecisionAnalysisDockView(store: store, telemetry: store.telemetry)
                     }
@@ -110,7 +112,7 @@ private struct StudioStatusRibbon: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(active ? .isSelected : [])
-                    .help(tab == .mixer ? "Toggle Mixer (⌘3)" : "Toggle Meters & Scope (⌘4)")
+                    .help(tab == .mixer ? "Toggle Mixer (⌘3)" : tab == .picture ? "Toggle reference picture" : "Toggle Meters & Scope (⌘4)")
                 }
             }
             .padding(2)
@@ -136,7 +138,14 @@ private struct StudioStatusRibbon: View {
                 .background(StudioTheme.bgVoid.opacity(0.65), in: RoundedRectangle(cornerRadius: 5))
                 .help("In \(store.formatTime(selection.t0)) · Out \(store.formatTime(selection.t1))")
             }
-            if !selection.hasTimeRange || width >= 1030 {
+            if telemetry.countInSeconds > 0 {
+                Label("Count-in  \(telemetry.countInSeconds) s", systemImage: "metronome")
+                    .font(StudioTheme.valueFont).monospacedDigit().foregroundStyle(StudioTheme.auditionCyan)
+                    .fixedSize().layoutPriority(2)
+            } else if !telemetry.punchStatus.isEmpty {
+                Label(telemetry.punchStatus, systemImage: "record.circle.fill")
+                    .font(StudioTheme.valueFont).foregroundStyle(StudioTheme.recordRed).fixedSize().layoutPriority(2)
+            } else if !selection.hasTimeRange || width >= 1030 {
                 Text(store.statusMessage)
                     .font(StudioTheme.captionFont)
                     .foregroundStyle(StudioTheme.textSecondary)
@@ -147,10 +156,10 @@ private struct StudioStatusRibbon: View {
             Spacer(minLength: 8)
 
             HStack(spacing: 6) {
-                Text("Speed")
+                Text(telemetry.shuttle == 0 ? "Speed" : "JKL")
                     .font(StudioTheme.badgeFont)
                     .foregroundStyle(StudioTheme.textSecondary)
-                Text(String(format: "%.2f×", telemetry.speed))
+                Text(telemetry.shuttle == 0 ? String(format: "%.2f×", telemetry.speed) : String(format: "%+.0f×", telemetry.shuttle))
                     .font(StudioTheme.valueFont)
                     .monospacedDigit()
                     .foregroundStyle(telemetry.speed == 1 ? StudioTheme.textSecondary : StudioTheme.auditionCyan)
@@ -167,7 +176,7 @@ private struct StudioStatusRibbon: View {
                     valueFormatter: { String(format: "%.2f×", $0) },
                     compact: true, adjustmentName: "Playback speed", step: 0.05, jumpOnClick: true
                 )
-                .frame(width: 72)
+                .frame(width: 72).disabled(telemetry.shuttle != 0)
             }
             .fixedSize()
             .help("Playback speed · Press Space to listen. Double-click the slider for normal speed.")
@@ -347,6 +356,8 @@ private struct MixerChannelStripView: View {
                     .lineLimit(1)
                     .padding(.vertical, 4)
                     .padding(.horizontal, 6)
+                    .draggable(store.trackDragPrefix + String(track.id)) { Text(track.name).padding(8) }
+                    .help("Drag the name to reorder tracks")
             }
             .frame(maxWidth: .infinity)
             .background(StudioTheme.bgHeader)
@@ -408,10 +419,9 @@ private struct MixerChannelStripView: View {
                 )
                 HStack(spacing: 2.5) {
                     miniBtn("M", active: track.mute ?? false, color: StudioTheme.muteOrange) { store.toggleMute(track.id) }
-                    miniBtn("S", active: track.solo ?? false, color: StudioTheme.soloYellow, darkText: true) { store.toggleSolo(track.id) }
+                    SoloControl(store: store, track: track)
                     miniBtn("R", active: store.armedTrackIds.contains(track.id), color: StudioTheme.recordRed) {
-                        if store.armedTrackIds.contains(track.id) { store.armedTrackIds.remove(track.id) }
-                        else { store.armedTrackIds = [track.id] }
+                        store.toggleArm(track)
                     }
                 }
             }
@@ -445,6 +455,8 @@ private struct MixerChannelStripView: View {
                 .background(StudioTheme.bgVoid.opacity(0.7))
         }
         .frame(width: 124, height: dockHeight)
+        .modifier(TrackDropTarget(store: store, track: track))
+        .contextMenu { TrackOrderControls(store: store, track: track) }
         .background(isSelected ? StudioTheme.bgElevated.opacity(0.65) : StudioTheme.bgPanel)
         .contentShape(Rectangle())
         .onTapGesture { store.selectOnlyWaveTrack(track.id) }
@@ -581,6 +593,7 @@ private struct MasterChannelStripView: View {
             .padding(.horizontal, 10)
             .frame(maxHeight: .infinity)
 
+            MonitorSwitches(store: store)
             Text(String(format: "%+.1f dB", store.snapshot.masterGainDb))
                 .font(StudioTheme.valueFont.weight(.semibold))
                 .monospacedDigit()

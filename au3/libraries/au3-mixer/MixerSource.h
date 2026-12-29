@@ -23,6 +23,17 @@
 class SampleTrack;
 class WideSampleSequence;
 
+// Optional source processor. Created independently for each playback or
+// mixdown, outside the render loop. Leaves raw reads and offline edits alone.
+struct MIXER_API SourceInsert {
+    using Factory = std::unique_ptr<SourceInsert>(*)(const WideSampleSequence&);
+    static void Register(Factory factory);
+    virtual ~SourceInsert() = default;
+    virtual void Process(float* const* data, size_t channels, sampleCount position,
+                         size_t frames, bool reverse) = 0;
+    virtual void Reset() = 0;
+};
+
 //! Fetches from tracks, applies envelopes; can resample, and warp time, even
 //! backwards, as for scrubbing.
 /*!
@@ -92,6 +103,7 @@ private:
     void ZeroFill(size_t produced, size_t max, float& floatBuffer);
 
     const std::shared_ptr<const WideSampleSequence> mpSeq;
+    std::unique_ptr<SourceInsert> mInsert;
     size_t i;
 
     const size_t mnChannels;

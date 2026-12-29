@@ -21,6 +21,19 @@
 #define stackAllocate(T, count) static_cast<T*>(alloca(count * sizeof(T)))
 
 namespace {
+StudioBusMixer::Factory busFactory {};
+}
+
+void StudioBusMixer::Register(Factory factory) { busFactory = factory; }
+
+std::unique_ptr<StudioBusMixer> StudioBusMixer::Create(const AudacityProject& project, const Inputs& inputs,
+                                                       double rate, double start, double end, bool live)
+{
+    if (!busFactory) return {};
+    return busFactory(project, inputs, rate, start, end, live);
+}
+
+namespace {
 void MixBuffers(unsigned numChannels,
                 const unsigned char* channelFlags, const float* volumes,
                 const float& src, AudioGraph::Buffers& dests, int len)
@@ -83,6 +96,8 @@ std::optional<size_t> DownmixStage::Acquire(Buffers& data, size_t maxToProcess)
         data.ClearBuffer(c, maxToProcess);
     }
 
+    size_t busIndex = 0;
+    if (mBuses) mBuses->Begin(maxToProcess);
     for (auto& downmixSource : mDownmixSources) {
         auto oResult = downmixSource->GetDownstream().Acquire(mFloatBuffers, maxToProcess);
         // One of MixVariableRates or MixSameRate assigns into mTemp[*][*]
@@ -97,7 +112,12 @@ std::optional<size_t> DownmixStage::Acquire(Buffers& data, size_t maxToProcess)
         // Insert effect stages here!  Passing them all channels of the track
 
         const auto limit = std::min<size_t>(downmixSource->NChannels(), maxChannels);
-        for (size_t j = 0; j < limit; ++j) {
+        if (mBuses) {
+            mBuses->Add(busIndex++, reinterpret_cast<const float*>(mFloatBuffers.GetReadPosition(0)),
+                        limit > 1 ? reinterpret_cast<const float*>(mFloatBuffers.GetReadPosition(1)) : nullptr,
+                        result);
+        }
+        else for (size_t j = 0; j < limit; ++j) {
             const auto pFloat = (const float*)mFloatBuffers.GetReadPosition(j);
             if (mApplyVolume != ApplyVolume::Discard) {
                 for (size_t c = 0; c < mNumChannels; ++c) {
@@ -122,6 +142,8 @@ std::optional<size_t> DownmixStage::Acquire(Buffers& data, size_t maxToProcess)
     // MB: this doesn't take warping into account, replaced with code based on mSamplePos
     //mT += (maxOut / mRate);
 
+    if (mBuses)
+        mBuses->Finish(&data.GetWritePosition(0), mNumChannels > 1 ? &data.GetWritePosition(1) : nullptr, maxOut);
     assert(maxOut <= maxToProcess);
     return maxOut;
 }

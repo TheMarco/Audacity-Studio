@@ -6,6 +6,266 @@ import StemKit
 
 final class EditorTests: XCTestCase {
     @MainActor
+    func testShuttleSteps() {
+        var speed = 0.0
+        for (d,s) in [(1,1.0),(1,2.0),(1,3.0),(1,3.0),(-1,-1.0),(-1,-2.0),(0,0.0)] {
+            speed = StudioStore.shuttleStep(d, current: speed)
+            XCTAssertEqual(speed,s)
+        }
+    }
+
+    func testTakePhrases() {
+        let split = TakeFolder.choose(3,from:100,until:55,length:100,over:[[0,1]])
+        XCTAssertEqual(split,[[0,1],[55,3]])
+        let pick = TakeFolder.choose(2,from:15,until:80,length:100,over:split)
+        XCTAssertEqual(pick,[[0,1],[15,2],[80,3]])
+        XCTAssertEqual(TakeFolder.choose(1,from:15,until:80,length:100,over:pick),[[0,1],[80,3]])
+        XCTAssertEqual(TakeFolder.choose(0,from:-30,until:112,length:100,over:pick),[[0,0]])
+        XCTAssertEqual(TakeFolder.choose(0,from:90,until:90,length:100,over:pick),pick)
+    }
+
+    func testRipplePreviewKeepsPinsAndClipCuesSeparate() {
+        let cues = [
+            LabelModel(cueKind: 1, cueMode: 1, id: 1, t0: 60, t1: 60, title: "Chapter"),
+            LabelModel(cueKind: 2, cueMode: 2, id: 2, t0: 1.6, t1: 1.65, title: "Clip note"),
+            LabelModel(cueKind: 3, id: 3, t0: 1.2, t1: 1.5, title: "Caption"),
+            LabelModel(cueKind: 3, id: 4, t0: 1.9, t1: 2.2, title: "Partial"),
+            LabelModel(id: 5, t0: 1, t1: 1, title: "At join"),
+            LabelModel(id: 6, t0: 4, t1: 4, title: "After")
+        ]
+        let preview = TimelineCueImpact(cues, start: 1, end: 2)
+        XCTAssertEqual(preview.shifted, 2)
+        XCTAssertEqual(preview.removed, 1)
+        XCTAssertFalse(RippleAction.split.closesGaps)
+        XCTAssertFalse(RippleAction.lift.closesGaps)
+    }
+
+    func testTemplateRoutingWithoutAutomation() throws {
+        let source = #"{"output":2,"sends":[{"bus":1,"pre":true,"gain":-6}]}"#
+        let decoder = JSONDecoder()
+        let route = try decoder.decode(TrackRoute.self, from: Data(source.utf8))
+        XCTAssertEqual(route.output, 2)
+        XCTAssertEqual(route.sends, [TrackRoute.Send(bus: 1, pre: true, gain: -6)])
+        XCTAssertTrue(route.pan.isEmpty && route.trim.isEmpty && route.space.isEmpty)
+        XCTAssertEqual(try decoder.decode(TrackRoute.self, from: JSONEncoder().encode(route)), route)
+    }
+
+    func testMixAutomationPass() {
+        let base = [[0.0, -1.0], [4.0, 1.0]]
+        var pass = AutomationPass()
+        for i in 0...200 {
+            pass.push(time: 1 + Double(i) * 0.01, value: Double(i) / 100 - 1)
+        }
+        XCTAssertEqual(pass.samples.count, 2)
+        let points = pass.commit(over: base, release: 3, parameter: .pan, fallback: 0)
+        for (t, expected) in [(0.5,-0.75),(1.0,-1.0),(2.0,0.0),(3.0,1.0),(3.08,0.54),(3.8,0.9)] {
+            XCTAssertEqual(MixerParameter.pan.value(points, at: t, fallback: 0), expected, accuracy: 0.0001)
+        }
+        let latch = pass.commit(over: base, release: 3.5, parameter: .pan, fallback: 0)
+        XCTAssertEqual(MixerParameter.pan.value(latch, at: 3.4, fallback: 0), 1)
+    }
+
+    func testLongTranscriptPhraseSearch() {
+        let sentence = ["and","I","will","see","what","happens","then","too"]
+        var words = [TimelineCue]()
+        for n in 0..<48_000 {
+            let t = Double(n)/5
+            words.append(TimelineCue(title:"[Host] " + sentence[n%8],start:t,end:t+0.16,kind:3))
+        }
+        let hits = SpeechTranscript.matches(words,query:"I will see what happens then")
+        XCTAssertEqual(hits.count, 6000)
+        XCTAssertEqual(hits.last?.start,words[47_993].start)
+        XCTAssertEqual(hits.last?.end,words[47_998].end)
+    }
+
+    func testCancelledTranscriptLookupDiscardsOlderResult() async {
+        let words = (0..<800).map { TimelineCue(title:"repeat",start:Double($0),end:Double($0+1),kind:3) }
+        let stale = Task.detached {
+            while !Task.isCancelled { await Task.yield() }
+            return SpeechTranscript.matches(words,query:"repeat")
+        }
+        stale.cancel()
+        let hits = await stale.value
+        XCTAssertTrue(hits.isEmpty)
+        XCTAssertEqual(SpeechTranscript.matches(words,query:"repeat").count,words.count)
+    }
+
+    func testLongTranscriptRendersOnlyVisibleCues() {
+        var words = [LabelModel]()
+        for n in 0..<48_000 {
+            let t = Double(n)/5
+            words.append(LabelModel(cueKind:3, id:Int64(n), t0:t, t1:t+0.16, title:"Word \(n)"))
+        }
+        let overview = VisibleCue.layout(words,viewport:0...960,scale:0.1)
+        XCTAssertLessThanOrEqual(overview.count, 11)
+        XCTAssertEqual(overview.reduce(0) { $0 + $1.count },48_000)
+        let end = 9600.0*650
+        let detail = VisibleCue.layout(words,viewport:(end-960)...end,scale:650)
+        XCTAssertTrue(detail.allSatisfy { $0.count == 1 })
+        XCTAssertEqual(detail.last?.title, "Word 47999")
+        XCTAssertTrue(zip(detail, detail.dropFirst()).allSatisfy { $0.x+$0.width <= $1.x })
+    }
+
+    func testWaveformSyncChoosesSharedChannelAndFindsMixedRates() throws {
+        let quiet = [Float](repeating:0,count:48_000)
+        var left = quiet, right = quiet, mic = [Float](repeating:0,count:44_100)
+        var seed: UInt32 = 777
+        for i in left.indices {
+            seed = seed &* 1_664_525 &+ 1_013_904_223
+            left[i] = Float(seed)/Float(UInt32.max) - 0.5
+        }
+        right[12_000] = 0.08
+        mic[11_025+1_323] = 0.1
+        let match = try WaveMatch.matchChannels([left,right],48000,[mic],44100)
+        XCTAssertEqual(match.offset,-0.03,accuracy:0.000001)
+        XCTAssertEqual(match.anchor,0.25,accuracy:0.000001)
+        XCTAssertGreaterThan(match.confidence,0.8)
+        var alternate = quiet
+        alternate[6_000] = 0.4
+        XCTAssertThrowsError(try WaveMatch.matchChannels([right,alternate],48000,[right],48000))
+        XCTAssertEqual(WaveMatch.windows(90).map { $0.0 }, [0,72,36])
+    }
+
+    func testDriftAndDuckRegeneration() {
+        let first = WaveMatch(offset:0.327,confidence:0.95,inverted:false)
+        let last = WaveMatch(offset:0.336,confidence:0.9,inverted:false)
+        XCTAssertNil(WaveMatch.assess([first,last]).match)
+        XCTAssertEqual(WaveMatch.assess([first,first]).match?.offset,0.327)
+        var duck = DuckSettings()
+        duck.voices = ["Mic"]
+        XCTAssertTrue(duck.includes(key:nil,name:"Mic"))
+        duck.voiceKeys = ["unique"]
+        XCTAssertFalse(duck.includes(key:nil,name:"Mic"))
+        XCTAssertTrue(duck.includes(key:"unique",name:"Guest"))
+        XCTAssertFalse(duck.includes(key:"other",name:"Mic"))
+        duck.detect(SpeechReading(level:[Float](repeating:0,count:100)+[Float](repeating:0.1,count:50)))
+        XCTAssertEqual(duck.points[1].time,1.0)
+        duck.detect(SpeechReading(level:[Float](repeating:0,count:200)+[Float](repeating:0.1,count:50)))
+        XCTAssertTrue(duck.points.allSatisfy { $0.time > 1.7 })
+        duck.dips[0].enabled=false
+        XCTAssertTrue(duck.points.isEmpty)
+    }
+
+    func testSpeechReviewKeepsQuietRepliesAndFindsSecondPhrase() throws {
+        var scan = SpeechReading(level: Array(repeating: 0, count: 500))
+        let phrase = [Float](repeating: 0.22, count: 48000)
+        scan.add(phrase, start: 0, rate: 48000)
+        scan.add(phrase, start: 4, rate: 48000)
+        scan.add(Array(repeating: 0.009, count: 4410), start: 2.5, rate: 44100)
+        let cuts = scan.pauses(threshold: -44, minimum: 0.6, retain: 0.2)
+        XCTAssertEqual(cuts.count, 2)
+        XCTAssertEqual(cuts[0].end, 2.4, accuracy: 0.0001)
+        XCTAssertEqual(cuts[1].start, 2.7, accuracy: 0.0001)
+        let raw = #"{"words":[{"word":"take","speaker":"Guest","start":0,"end":0.3},{"word":"two","speaker":"Guest","start":0.3,"end":0.7},{"word":"take","start":2.5,"end":2.8},{"word":"two","start":2.8,"end":3}]}"#
+        let hits = SpeechTranscript.matches(try SpeechTranscript.parse(Data(raw.utf8)), query: "Take TWO")
+        XCTAssertEqual(hits.map(\.start), [0,2.5])
+        XCTAssertTrue(hits[0].title.hasPrefix("[Guest]"))
+        XCTAssertThrowsError(try SpeechTranscript.parse(Data("Untimed text".utf8)))
+        let captions = try SpeechTranscript.parse(Data("WEBVTT\r\n\r\n00:01.200 --> 00:02.500\r\n<v Alex>Hello\r\nthere\r\n".utf8))
+        XCTAssertEqual(captions.first?.title,"[Alex] Hello there")
+        XCTAssertEqual(captions.first?.start,1.2)
+        let mixed = #"[{"speaker":0,"text":"Once","start":0,"end":0.1},{"speaker_id":0,"text":"more","start":0.1,"end":0.4},{"text":"now","start":0.4,"end":0.6}]"#
+        let speech = try SpeechTranscript.parse(Data(mixed.utf8))
+        XCTAssertEqual(SpeechTranscript.matches(speech,query:"once   MORE").first?.title,"[0] Once more")
+        XCTAssertTrue(SpeechTranscript.matches(speech,query:"more now").isEmpty)
+    }
+
+    @MainActor
+    func testCommandSearchConflictAndReset() throws {
+        let name = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        let board = CommandBoard(defaults: prefs)
+        let row = StudioCommand(id: "split-cut", group: "Edit", title: "Split Cut Selection",
+                                key: StudioBinding("x", [.command,.option]), run: {})
+        board.rows = [row, StudioCommand(id: "other", group: "Edit", title: "Split", key: StudioBinding("s"), run: {})]
+        XCTAssertTrue(row.contains("cut without closing the gap"))
+        XCTAssertNotNil(board.update(row, to: StudioBinding("s")))
+        XCTAssertNil(board.update(row, to: StudioBinding("q")))
+        XCTAssertEqual(CommandBoard(defaults: prefs).shortcut(row)?.value, "Q")
+        board.reset()
+        XCTAssertEqual(CommandBoard(defaults: prefs).shortcut(row), row.key)
+        let jump = StudioCommand(id: "start", group: "Transport", title: "Jump to Start",
+                                 key: StudioBinding("j"), run: {})
+        let reverse = StudioCommand(id: "backward", group: "Transport", title: "Shuttle Backward",
+                                    key: StudioBinding("j"), run: {})
+        board.rows = [jump]
+        XCTAssertNil(board.update(jump, to: StudioBinding("q")))
+        XCTAssertTrue(board.replacesCurrentDefault(StudioBinding("j")))
+        board.rows = [reverse]
+        XCTAssertFalse(board.replacesCurrentDefault(StudioBinding("j")))
+        XCTAssertNil(board.update(reverse, to: StudioBinding("d")))
+        XCTAssertTrue(board.replacesCurrentDefault(StudioBinding("j")))
+        XCTAssertNil(board.update(jump, to: nil))
+        board.rows = [jump]
+        XCTAssertFalse(board.replacesCurrentDefault(StudioBinding("j")))
+    }
+
+    func testUnreadableChainsCannotReplaceOrDeleteSavedEffects() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Effect Chains.json")
+        let rack = SavedRack(active: true, slots: [.init(pluginId: "eq", name: "EQ", active: false, settings: "{}")])
+        var library = EffectChainLibrary(file: file)
+        try library.store("Voice", rack: rack)
+        let saved = try Data(contentsOf: file)
+        let bad = Data("{unfinished".utf8)
+        try bad.write(to: file)
+        var broken = EffectChainLibrary(file: file)
+        XCTAssertNotNil(broken.problem)
+        XCTAssertThrowsError(try broken.store("Replacement", rack: rack))
+        XCTAssertThrowsError(try library.store("Voice", rack: nil))
+        XCTAssertEqual(try Data(contentsOf: file), bad)
+        try saved.write(to: file)
+        broken.reload()
+        XCTAssertNil(broken.problem)
+        try broken.store("Bed", rack: rack)
+        XCTAssertEqual(EffectChainLibrary(file: file).entries, ["Voice": rack, "Bed": rack])
+    }
+
+    func testDeliveryResolvesFilenameAndCodec() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let value = DeliveryPreset(rate: 44100, channels: 1, scope: 1, pattern: "{track} {scope} {rate}")
+        let name = value.filename(project: "Song", track: "a/b", label: "Edit", ext: "WAV")
+        XCTAssertEqual(name, "a-b Edit 44100.wav")
+        try Data().write(to: dir.appendingPathComponent(name))
+        XCTAssertEqual(DeliveryPreset.unique(name, in: dir).lastPathComponent, "a-b Edit 44100 2.wav")
+        XCTAssertNotNil(value.problem(formats: [], projectRate: 48000))
+        let wave = ExportFormatModel(formatId: "WAV", description: "WAV", maxChannels: 2, extensions: ["wav"])
+        XCTAssertNil(value.problem(formats: [wave], projectRate: 48000))
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
+        defer { defaults.removeObject(forKey: "Delivery") }
+        DeliveryPreset.write(["Narration": value], key: "Delivery", to: defaults)
+        XCTAssertEqual(DeliveryPreset.read("Delivery", from: defaults)["Narration"], value)
+    }
+
+    @MainActor
+    func testRecentMediaPreservesPinsWhenRelocated() throws {
+        let suite = "RecentMedia-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let library = RecentLibrary(defaults)
+        library.remember(URL(fileURLWithPath: "/one/Episode.aup3"), project: true)
+        library.remember(URL(fileURLWithPath: "/two/Episode.aup3"), project: true)
+        let item = try XCTUnwrap(library.matches("one", projects: true).first)
+        library.pin(item)
+        let reopened = RecentLibrary(defaults)
+        let first = try XCTUnwrap(reopened.matches("", projects: true).first)
+        XCTAssertEqual(first.id, item.id)
+        XCTAssertFalse(reopened.relocate(first, to: URL(fileURLWithPath: "/three/Episode.wav")))
+        XCTAssertEqual(reopened.matches("", projects: true).first, first)
+        XCTAssertTrue(reopened.relocate(first, to: URL(fileURLWithPath: "/three/Episode.aup3")))
+        reopened.remember(URL(fileURLWithPath: "/one/Room.wav"), project: false)
+        XCTAssertEqual(reopened.matches("", projects: false).count, 1)
+        reopened.clear()
+        XCTAssertEqual(reopened.items.count, 1)
+        XCTAssertEqual(reopened.items.first?.folder, "/three")
+        XCTAssertEqual(reopened.items.first?.pinned, true)
+    }
+
+    @MainActor
     func testRecordingLocksAudioHistoryButLeavesTextUndoAvailable() throws {
         _ = NSApplication.shared
         let store = StudioStore()
@@ -373,12 +633,113 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(au_engine_init(root.appendingPathComponent("share").path))
         defer { au_engine_shutdown() }
         let store = StudioStore()
+        do {
+            let name = UUID().uuidString
+            let preferences = try XCTUnwrap(UserDefaults(suiteName: name))
+            defer { preferences.removePersistentDomain(forName: name) }
+            let first = StudioStore(workspaceDefaults: preferences)
+            let chosen = MetronomeSettings(enabled: false, recordingOnly: true, bars: 1, level: -16)
+            first.applyMetronome(chosen)
+            let restored = StudioStore(workspaceDefaults: preferences)
+            restored.loadMetronome()
+            XCTAssertEqual(restored.metronome, chosen)
+            XCTAssertEqual(chosen.countDuration(tempo: 120, beats: 4, unit: 4), 2)
+            XCTAssertEqual(chosen.countDuration(tempo: 120, beats: 6, unit: 8), 1.5)
+            var transport = AUTransportSnapshot()
+            transport.count_in_seconds = 1.2
+            transport.recording = true
+            restored.updateRecordingState(transport)
+            XCTAssertEqual(restored.telemetry.countInSeconds, 2)
+            transport.recording = false
+            restored.updateRecordingState(transport)
+            XCTAssertEqual(restored.telemetry.countInSeconds, 0)
+            restored.applyMetronome(.init())
+        }
         // An idle server must not attempt to open a Keychain on first launch.
         XCTAssertTrue(store.localMCPServer.authToken.isEmpty)
         store.reloadCatalogs()
         XCTAssertEqual(store.effects.first { $0.id == "builtin:Tone" }?.effectType, 1)
         XCTAssertEqual(store.effects.first { $0.id == "builtin:Amplify" }?.effectType, 2)
         XCTAssertEqual(store.effects.first { $0.id == "nyquist:rms" }?.effectType, 3)
+        do {
+            XCTAssertTrue(au_project_new(48000))
+            _ = au_track_add_wave("First", 1, 48000)
+            _ = au_track_add_wave("Pair", 2, 48000)
+            _ = au_track_add_wave("Last", 1, 48000)
+            store.refreshSnapshot()
+            let lanes = store.snapshot.tracks
+            for lane in lanes { store.toggleArm(lane) }
+            let patch = store.armedInputs
+            XCTAssertEqual(patch.map(\.first), [0,1,3])
+            XCTAssertTrue(InputAssignment.ready(patch, inputs: 4, tracks: lanes))
+            XCTAssertFalse(InputAssignment.ready(patch, inputs: 3, tracks: lanes))
+            store.setRecordInputs(patch)
+            store.toggleArm(lanes[1])
+            XCTAssertEqual(store.armedInputs.map(\.first), [0,3])
+            store.toggleArm(lanes[1])
+            XCTAssertEqual(store.armedInputs.map(\.first), [0,3,1])
+            store.setRecordInputs([])
+            XCTAssertTrue(au_project_new(48000))
+            _ = au_track_add_wave("Dialogue", 1, 48000)
+            store.refreshSnapshot()
+            let before = store.snapshot.historyIndex
+            var plan = MixPlan(store.snapshot)
+            plan.addBus(room: false)
+            plan.addBus(room: true)
+            plan.tracks[0].route.output = 1
+            plan.tracks[0].route.sends = [.init(bus: 2)]
+            plan.tracks[0].route.pan = [[0,-1],[2,1]]
+            plan.tracks[0].route.space = [[0,0],[1,0.25]]
+            XCTAssertTrue(au_mix_configure(try XCTUnwrap(plan.json), false, 0, 0))
+            store.refreshSnapshot()
+            XCTAssertEqual(store.snapshot.historyIndex, before + 1)
+            XCTAssertEqual(MixPlan(store.snapshot), plan)
+            plan.buses[0].output = 2
+            XCTAssertTrue(plan.leadsTo(1, 2))
+            plan.buses[1].output = 1
+            XCTAssertFalse(plan.valid)
+            plan.removeBus(1)
+            XCTAssertTrue(plan.valid)
+            XCTAssertEqual(plan.tracks[0].route.output, 0)
+            XCTAssertTrue(au_history_undo())
+            store.refreshSnapshot()
+            XCTAssertTrue(MixPlan(store.snapshot).buses.isEmpty)
+            XCTAssertEqual(MixPlan(store.snapshot).tracks[0].route, TrackRoute())
+            XCTAssertTrue(au_project_new(48000))
+            let tid = au_track_add_wave("Review", 1, 48000)
+            XCTAssertTrue(au_effect_apply_targeted("builtin:Tone",tid,0,2,-1,-1,#"{"Amplitude":0.01}"#))
+            store.refreshSnapshot()
+            let t = try XCTUnwrap(store.snapshot.tracks.first)
+            let c = try XCTUnwrap(t.clips?.first)
+            let r = try XCTUnwrap(AudioRegion(track:t,clip:c,projectRate:48000,from:0,to:2))
+            var fixture = [Float](repeating:0,count:96000)
+            fixture[12000] = 0.8
+            fixture[34000] = -0.8
+            for i in 65000..<65012 { fixture[i] = 1 }
+            try ClipPatch.apply([ClipPatch(r,first:0,samples:fixture)],title:"Review fixture")
+            store.refreshSnapshot()
+            let track = try XCTUnwrap(store.snapshot.tracks.first)
+            let (list,_) = try await RepairReview.scan(track,rate:48000,selection:nil,sensitivity:0.5) { _ in }
+            let chosen = list.filter { $0.event.first != 34000 && ($0.event.kind == .click || $0.event.kind == .clip) }
+            XCTAssertEqual(chosen.map(\.event.first),[12000,65000])
+            XCTAssertTrue(chosen.allSatisfy { $0.cue.kind == 4 })
+            let guarded = try await RepairReview.render(chosen,strength:1,ignoring:[chosen[0]])
+            XCTAssertEqual(guarded.count,1)
+            XCTAssertLessThanOrEqual(guarded[0].first,65000)
+            XCTAssertGreaterThan(guarded[0].first,12000)
+            let patches = try await RepairReview.render(chosen,strength:1)
+            XCTAssertEqual(patches.count,2)
+            try ClipPatch.apply(patches,title:"Repair two defects")
+            let edited = try r.read(0,frames:r.frames).0
+            XCTAssertEqual(edited[12000],0)
+            XCTAssertEqual(edited[34000],fixture[34000])
+            XCTAssertNotEqual(edited[65005],fixture[65005])
+            XCTAssertTrue(au_history_undo())
+            store.refreshSnapshot()
+            let restored = try XCTUnwrap(store.snapshot.tracks.first)
+            let original = try XCTUnwrap(AudioRegion(track:restored,clip:try XCTUnwrap(restored.clips?.first),projectRate:48000,from:0,to:2))
+            XCTAssertEqual(try original.read(0,frames:r.frames).0,fixture)
+        }
         if ProcessInfo.processInfo.environment["STUDIO_TEST_NATIVE_AU"] == "1" {
             _ = NSApplication.shared
             let unit = try XCTUnwrap(store.effects.first {
@@ -394,6 +755,89 @@ final class EditorTests: XCTestCase {
             au_plugin_ui_destroy_view(view)
             XCTAssertTrue(au_history_redo())
             XCTAssertTrue(au_project_new(48000))
+        }
+        do {
+            XCTAssertTrue(au_project_new(48000))
+            store.resetWorkspaceUIState()
+            store.rackTargetMaster = false
+            let first = au_document_current()
+            let recent = dir.appendingPathComponent("Recent.aup3")
+            XCTAssertGreaterThanOrEqual(au_track_add_wave("Recent voice",1,48000),0)
+            XCTAssertTrue(au_project_save_as(recent.path))
+            XCTAssertTrue(au_project_new(48000))
+            let source = au_track_add_wave("Reading", 1, 48000)
+            XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", source, 0, 2, -1, -1, "{}"))
+            XCTAssertTrue(au_track_set_selected(source, true))
+            XCTAssertTrue(au_selection_set(0.25, 0.75, -1, -1))
+            XCTAssertTrue(au_edit_copy(0.25, 0.75))
+            XCTAssertTrue(store.refreshSnapshot())
+            store.switchEditorMode(.waveform)
+            store.waveformViewStartFrac = 0.125
+            store.waveformViewEndFrac = 0.5
+            store.mediaPool = [MediaPoolItem(url: dir.appendingPathComponent("Reading.wav"))]
+            XCTAssertTrue(store.openInTab(recent))
+            XCTAssertTrue(store.mediaPool.isEmpty)
+            XCTAssertEqual(store.snapshot.tracks.first?.name, "Recent voice")
+            XCTAssertTrue(store.activateDocument(first, discard: true))
+            XCTAssertEqual(store.mediaPool.first?.url.lastPathComponent, "Reading.wav")
+            XCTAssertEqual(store.selectedTrackId, source)
+            XCTAssertEqual(store.snapshot.selection.t0, 0.25)
+            XCTAssertTrue(store.snapshot.dirty)
+            store.pasteToNew()
+            let second = store.currentDocument
+            XCTAssertNotEqual(second, first)
+            XCTAssertEqual(store.snapshot.duration, 0.5, accuracy: 0.00005)
+            XCTAssertEqual(store.waveformTimeZoom, 1)
+            store.waveformViewEndFrac = 0.25
+            XCTAssertTrue(store.activateDocument(first))
+            XCTAssertEqual(store.waveformViewStartFrac, 0.125)
+            XCTAssertEqual(store.snapshot.selection.t0, 0.25)
+            // A gap, or an explicit deselection, must survive switching away.
+            // Re-selecting the first clip here would target a different edit.
+            store.selectedClipId = nil
+            store.suspendGroups = true
+            store.rackTargetMaster = true
+            store.selectionAnchor = 0.75
+            XCTAssertTrue(store.activateDocument(second))
+            XCTAssertFalse(store.suspendGroups)
+            XCTAssertFalse(store.rackTargetMaster)
+            XCTAssertTrue(store.activateDocument(first))
+            XCTAssertEqual(store.selectedTrackId, source)
+            XCTAssertNil(store.selectedClipId)
+            XCTAssertTrue(store.suspendGroups)
+            XCTAssertTrue(store.rackTargetMaster)
+            XCTAssertEqual(store.selectionAnchor, 0.75)
+            XCTAssertTrue(store.setTrackSelected(source, selected: false))
+            XCTAssertTrue(store.activateDocument(second))
+            XCTAssertTrue(store.activateDocument(first))
+            XCTAssertNil(store.selectedTrackId)
+            XCTAssertFalse(store.snapshot.tracks.contains(where: { $0.selected }))
+            store.selectOnlyWaveTrack(source)
+            store.documentShelf.folder = dir.appendingPathComponent("versions")
+            try store.documentShelf.save(store, name: "Natural", template: false, intro: nil)
+            let entry = try XCTUnwrap(store.documentShelf.entries().first)
+            XCTAssertEqual(entry.name, "Natural")
+            let clipEnd = MatchedPlayer.end(start:0.25,selectionEnd:0.75,current:store.snapshot.duration,
+                                            saved:entry.duration)
+            XCTAssertEqual(clipEnd,0.75)
+            let original = try MatchedPlayer(start:0.25,end:clipEnd,mono:false)
+            let folded = try MatchedPlayer(start:0.25,end:clipEnd,mono:true)
+            XCTAssertEqual(original.player.duration,0.5,accuracy:1.0/48000)
+            XCTAssertEqual(folded.player.duration,original.player.duration,accuracy:1.0/48000)
+            XCTAssertEqual(folded.rms,original.rms,accuracy:0.000001)
+            let dimmed = MatchedPlayer.levels(original.rms,original.rms*2,dim:true)
+            XCTAssertEqual(dimmed.0,0.1)
+            XCTAssertEqual(dimmed.1,0.05)
+            try store.documentShelf.remove(entry)
+            XCTAssertTrue(try store.documentShelf.entries().isEmpty)
+            XCTAssertTrue(store.activateDocument(second, discard: true))
+            XCTAssertEqual(store.waveformTimeZoom, 4)
+            XCTAssertTrue(au_history_undo())
+            XCTAssertTrue(store.refreshSnapshot())
+            XCTAssertTrue(store.snapshot.tracks.isEmpty)
+            XCTAssertTrue(au_project_new(48000))
+            store.resetWorkspaceUIState()
+            store.switchEditorMode(.multitrack)
         }
         let lowPass = store.getEffectParams(pluginId: "nyquist:lowpass")
         XCTAssertEqual(lowPass.params?.first?.numericText, true)
@@ -457,11 +901,76 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(options.allSatisfy { $0.extensions.first?.isEmpty == false })
         XCTAssertEqual(Set(options.map(\.formatId)).count, options.count)
         XCTAssertTrue(au_project_new(48000))
+        for i in 0..<6 {
+            let id = au_track_add_wave("Stem \(i+1)", 1, 48000)
+            XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", id, 0, i == 0 ? 1 : 0.5, -1, -1, "{\"Amplitude\":0.08}"))
+        }
+        let notes = au_track_add_label("Chapters")
+        XCTAssertGreaterThanOrEqual(au_label_add(notes, 0, 0, "One"), 0)
+        XCTAssertGreaterThanOrEqual(au_label_add(notes, 0.5, 0.5, "Two"), 0)
+        XCTAssertTrue(store.refreshSnapshot())
+        var annotated = store.snapshot
+        let labels = try XCTUnwrap(annotated.tracks.last?.labels)
+        var chapters = labels.map { m in var cue = m; cue.cueKind = 1; return cue }
+        for kind in [0, 2, 3, 4] {
+            var aside = labels[0]
+            aside.t0 = 0.25
+            aside.t1 = kind == 0 ? 0.25 : 0.4
+            aside.cueKind = kind
+            chapters.append(aside)
+        }
+        annotated.tracks[6].labels = chapters
+        let sources = DeliverySource.sources(in: annotated).filter { $0.id != "selection" }
+        XCTAssertEqual(sources.suffix(2).map(\.end), [0.5, 1])
+        annotated.tracks[0].clips?[0].muted = true
+        XCTAssertEqual(DeliverySource.sources(in: annotated).first?.end, 0.5)
+        var queue = DeliveryItem.plan(sources: sources, presets: [DeliveryPreset()], project: "Print",
+                                     folder: dir, formats: options)
+        XCTAssertEqual(queue.count, 9)
+        XCTAssertEqual(Set(queue.map(\.url)).count, 9)
+        let blocked = queue[3].url
+        let sentinel = Data("existing".utf8)
+        try sentinel.write(to: blocked)
+        for i in queue.indices { queue[i].render() }
+        XCTAssertEqual(queue.filter(\.complete).count, 8)
+        XCTAssertEqual(try Data(contentsOf: blocked), sentinel)
+        let initialCopies = try queue.map { try Data(contentsOf: $0.url) }
+        queue[3].url = DeliveryPreset.unique(blocked.lastPathComponent, in: dir)
+        for i in queue.indices { queue[i].render() }
+        XCTAssertTrue(queue.allSatisfy(\.complete))
+        for i in queue.indices where i != 3 {
+            XCTAssertEqual(try Data(contentsOf: queue[i].url), initialCopies[i])
+        }
+        let sizes = try queue.filter { $0.source.track != nil }.map { try Data(contentsOf: $0.url).count }
+        XCTAssertEqual(Set(sizes).count, 1)
+        XCTAssertTrue(au_project_new(48000))
         let first = au_track_add_wave("First", 1, 48000)
         let second = au_track_add_wave("Second", 1, 48000)
         for id in [first, second] {
             XCTAssertTrue(au_effect_apply_targeted("builtin:Tone", id, 0, 1, -1, -1, "{}"))
         }
+        XCTAssertTrue(store.refreshSnapshot())
+        let firstLane = try XCTUnwrap(store.snapshot.tracks.first { $0.id == first })
+        let part = try XCTUnwrap(firstLane.clips?.first)
+        store.renameClip(firstLane, part, to: "Vocal pickup")
+        store.setClipColor(firstLane, part, to: 2)
+        store.setTrackColor(first, colorIndex: 6)
+        XCTAssertEqual(store.snapshot.tracks.first?.clips?.first?.colorIndex, 2)
+        store.setClipColor(firstLane, part, to: -1)
+        XCTAssertEqual(store.snapshot.tracks.first?.clips?.first?.colorIndex, 6)
+        store.selectOnlyWaveTrack(first)
+        store.reorderTrack(first, to: 1)
+        XCTAssertEqual(store.snapshot.tracks.last?.id, first)
+        XCTAssertEqual(store.selectedTrackId, first)
+        store.reorderTrack(first, to: 0)
+        store.nudgeUnit = .ten
+        store.nudge(firstLane, part, by: 1)
+        XCTAssertEqual(store.selectedClip?.start ?? -1, 0.01, accuracy: 1e-9)
+        store.placeClip(firstLane, try XCTUnwrap(store.selectedClip), at: 0)
+        store.setSoloTracks([first, second])
+        XCTAssertEqual(Set(store.soloedTracks), [first, second])
+        store.setSoloTracks([])
+        XCTAssertTrue(store.soloedTracks.isEmpty)
         XCTAssertTrue(au_track_set_selected(first, false))
         XCTAssertTrue(au_track_set_selected(second, true))
         let file = dir.appendingPathComponent("Session.aup3").path
@@ -470,6 +979,8 @@ final class EditorTests: XCTestCase {
         XCTAssertTrue(au_project_open(file))
         XCTAssertTrue(store.refreshSnapshot())
         let target = try XCTUnwrap(store.snapshot.tracks.last)
+        XCTAssertEqual(store.snapshot.tracks.first?.clips?.first?.name, "Vocal pickup")
+        XCTAssertEqual(store.snapshot.tracks.first?.clips?.first?.inheritsTrackColor, true)
         XCTAssertTrue(target.selected)
         XCTAssertEqual(store.selectedTrackId, target.id)
         XCTAssertEqual(store.selectedClipId, target.clips?.first?.id)

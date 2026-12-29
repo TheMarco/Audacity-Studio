@@ -185,16 +185,26 @@ private struct ToolbarTransportCenterView: View {
                 .disabled(telemetry.recordingPending)
                 ProIconButton(
                     systemName: "record.circle.fill",
-                    isActive: telemetry.recording,
+                    isActive: telemetry.recording && telemetry.countInSeconds == 0,
                     activeColor: StudioTheme.recordRed,
                     inactiveColor: StudioTheme.recordRed,
                     size: 30,
                     iconSize: 15,
-                    helpText: "Record (⇧⌘R)"
+                    helpText: "Record (⇧⌘R) · Right-click for inputs and metronome"
                 ) {
                     store.toggleRecord()
                 }
                 .disabled(telemetry.recordingPending)
+                .contextMenu {
+                    Button("Punch Recording & Loop Takes…") { store.activeSheet = .punchRecording }
+                        .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake)
+                    Button("Choose Takes…") { store.activeSheet = .takeEditor }
+                        .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake || (store.selectedClip?.takeFolders ?? 0) == 0)
+                    Button("Metronome & Count-In…") { store.activeSheet = .metronome }
+                        .disabled(telemetry.hasRecordingTake)
+                    Button("Recording Inputs…") { store.activeSheet = .recordingInputs }
+                        .disabled(telemetry.hasRecordingTake)
+                }
                 ProIconButton(
                     systemName: "repeat",
                     isActive: store.loopEnabled,

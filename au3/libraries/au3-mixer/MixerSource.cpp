@@ -20,6 +20,15 @@
 #include <cmath>
 
 namespace {
+SourceInsert::Factory insertFactory = nullptr;
+}
+
+void SourceInsert::Register(Factory factory)
+{
+    insertFactory = factory;
+}
+
+namespace {
 template<typename T, typename F> std::vector<T>
 initVector(size_t dim1, const F& f)
 {
@@ -146,6 +155,9 @@ size_t MixerSource::MixVariableRates(
                     }
                 }
 
+                if (mInsert) {
+                    mInsert->Process(dst, nChannels, pos, getLen, backwards);
+                }
                 if (backwards) {
                     pos -= getLen;
                 } else {
@@ -275,6 +287,9 @@ size_t MixerSource::MixSameRate(unsigned nChannels, const size_t maxOut,
         }
     }
 
+    if (mInsert) {
+        mInsert->Process(floatBuffers, nChannels, pos, slen, backwards);
+    }
     if (backwards) {
         pos -= slen;
     } else {
@@ -299,6 +314,7 @@ MixerSource::MixerSource(
     double rate, const MixerOptions::Warp& options, bool highQuality,
     bool mayThrow, std::shared_ptr<TimesAndSpeed> pTimesAndSpeed)
     : mpSeq{seq}
+    , mInsert{insertFactory ? insertFactory(*seq) : nullptr}
     , mnChannels{mpSeq->NChannels()}
     , mRate{rate}
     , mEnvelope{options.envelope}
@@ -434,6 +450,7 @@ bool MixerSource::Terminates() const
 void MixerSource::Reposition(double time, bool skipping)
 {
     ResetOutputLength(time);
+    if (mInsert) mInsert->Reset();
     mLastProduced = 0;
     mSamplePos = GetSequence().TimeToLongSamples(time);
     mQueueStart = 0;

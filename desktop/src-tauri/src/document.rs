@@ -10,13 +10,49 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
-pub struct Documents(Mutex<Option<Pending>>);
+pub struct Documents(Mutex<Option<Pending>>, Mutex<Option<PathBuf>>);
+
+#[tauri::command]
+pub async fn delivery_folder(
+    app: tauri::AppHandle,
+    docs: tauri::State<'_, Documents>,
+    close: bool,
+) -> Result<Option<String>, String> {
+    let folder = if close {
+        None
+    } else {
+        let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(None);
+        };
+        Some(folder.into_path().map_err(err)?)
+    };
+    let label = folder.as_ref().map(|d| d.display().to_string());
+    *docs.1.lock().map_err(err)? = folder;
+    Ok(label)
+}
+
+fn queue_file(folder: &Path, name: &str, ext: &str, size: Option<u64>) -> Result<Pending, String> {
+    if name.contains(['/', '\\', ':'])
+        || !name.ends_with(&format!(".{ext}"))
+        || name.len() > 220
+        || name.trim().is_empty()
+    {
+        return Err("Check the output filename.".into());
+    }
+    let mut pending = Pending::new(folder.join(name), size)?;
+    pending.verify = Some(Sha256::new());
+    if pending.original.is_some() {
+        return Err("File already exists. Change the name or choose another folder.".into());
+    }
+    Ok(pending)
+}
 struct Pending {
     file: tempfile::NamedTempFile,
     path: PathBuf,
     original: Option<Version>,
     expected: Option<u64>,
     written: u64,
+    verify: Option<Sha256>,
 }
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -113,6 +149,7 @@ impl Pending {
             original,
             expected,
             written: 0,
+            verify: None,
         })
     }
     fn append(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -121,6 +158,9 @@ impl Pending {
             return Err("Too many bytes in save".into());
         }
         self.file.write_all(bytes).map_err(err)?;
+        if let Some(hash) = &mut self.verify {
+            hash.update(bytes);
+        }
         self.written = n;
         Ok(())
     }
@@ -129,6 +169,13 @@ impl Pending {
             return Err("Incomplete save. The original file is unchanged.".into());
         }
         self.file.as_file().sync_all().map_err(err)?;
+        if let Some(expected) = self.verify {
+            let mut actual = Sha256::new();
+            std::io::copy(&mut self.file.reopen().map_err(err)?, &mut actual).map_err(err)?;
+            if actual.finalize() != expected.finalize() {
+                return Err("The saved copy did not match the rendered audio.".into());
+            }
+        }
         if destination(&self.path)? != self.original {
             return Err(
                 "The destination changed during saving. Choose a new name and try again.".into(),
@@ -148,21 +195,50 @@ pub async fn document_begin(
     docs: tauri::State<'_, Documents>,
     kind: String,
     size: Option<u64>,
+    suggested_name: Option<String>,
+    queued: Option<bool>,
 ) -> Result<bool, String> {
     let (label, name, ext) = match kind.as_str() {
         "asdp" => ("Studio Preview project", "Studio.asdp", "asdp"),
         "zip" => ("Zipped WAV stems", "Stems.zip", "zip"),
         "wav" => ("Wave audio", "Studio.wav", "wav"),
+        "csv" => ("CSV report", "Report.csv", "csv"),
+        "mp3" => ("MP3 audio", "Studio.mp3", "mp3"),
+        "flac" => ("FLAC audio", "Studio.flac", "flac"),
         "webm" => ("WebM recording", "Recording.webm", "webm"),
         "m4a" => ("MPEG-4 recording", "Recording.m4a", "m4a"),
         "ogg" => ("Ogg recording", "Recording.ogg", "ogg"),
         _ => return Err("Unknown file format".into()),
     };
+    if queued == Some(true) {
+        let mut slot = docs.0.lock().map_err(err)?;
+        if slot.is_some() {
+            return Err("Another export is in progress".into());
+        }
+        let dir = docs.1.lock().map_err(err)?;
+        let folder = dir.as_ref().ok_or("Choose a destination for the queue.")?;
+        *slot = Some(queue_file(
+            folder,
+            suggested_name.as_deref().unwrap_or(name),
+            ext,
+            size,
+        )?);
+        return Ok(true);
+    }
     let Some(file) = app
         .dialog()
         .file()
         .add_filter(label, &[ext])
-        .set_file_name(name)
+        .set_file_name(
+            suggested_name
+                .as_deref()
+                .filter(|n| {
+                    !n.contains(['/', '\\', ':'])
+                        && n.ends_with(&format!(".{ext}"))
+                        && n.len() <= 220
+                })
+                .unwrap_or(name),
+        )
         .blocking_save_file()
     else {
         return Ok(false);
@@ -190,19 +266,37 @@ pub async fn document_write(
         .append(bytes)
 }
 #[tauri::command]
-pub async fn document_end(docs: tauri::State<'_, Documents>, commit: bool) -> Result<(), String> {
+pub async fn document_end(
+    app: tauri::AppHandle,
+    library: tauri::State<'_, crate::recent::Library>,
+    docs: tauri::State<'_, Documents>,
+    commit: bool,
+) -> Result<(), String> {
     let slot = docs.0.lock().map_err(err)?.take();
     if commit {
         let pending = slot.ok_or("No active save")?;
+        let path = pending.path.clone();
         tauri::async_runtime::spawn_blocking(move || pending.finish())
             .await
             .map_err(err)??;
+        library.saved(&app, path);
     }
     Ok(())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn queue_leaves_existing_outputs_intact() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        let mut first = queue_file(path, "Mix.wav", "wav", Some(3)).unwrap();
+        first.append(b"one").unwrap();
+        first.finish().unwrap();
+        assert!(queue_file(path, "Mix.wav", "wav", None).is_err());
+        assert!(queue_file(path, "bad/path.wav", "wav", None).is_err());
+        assert_eq!(std::fs::read(path.join("Mix.wav")).unwrap(), b"one");
+    }
     #[test]
     fn picker_preserves_names_and_does_not_grant_replacement_by_adding_an_extension() {
         let tmp = tempfile::tempdir().unwrap();

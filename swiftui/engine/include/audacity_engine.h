@@ -24,7 +24,7 @@ void au_engine_shutdown(void);
 /// Pump QtCore/AU3 deferred main-thread events (call periodically on main thread).
 void au_engine_pump_events(void);
 
-/// Returns last error message (thread-local / static buffer, do not free).
+/// Last error on this thread, valid until its next error. Do not free.
 const char* au_engine_last_error(void);
 
 /// Free any JSON / string returned by `au_*` functions returning `char*`.
@@ -44,6 +44,13 @@ bool  au_devices_rescan(void);
 // ============================================================================
 
 bool  au_project_new(double sample_rate);
+// Interactive documents retain their own AU3 project, undo manager and file lock.
+int64_t au_document_current(void);
+int64_t au_document_new(double sample_rate);
+bool au_document_activate(int64_t document, bool discard_current);
+// Keep all audio for versions, or just the specified reusable track (-1 for none).
+bool au_document_snapshot(const char* new_path, bool all_audio, int64_t reusable_track);
+bool au_document_open_copy(const char* path);
 /// 0 for no autosave, 1 for autosave only, 2 for both versions, -1 on read failure.
 int   au_project_recovery_options(const char* path);
 /// With an autosave, edit a private, unsaved copy. Open defaults to the autosave.
@@ -52,6 +59,8 @@ bool  au_project_open(const char* path);
 bool  au_project_save(void);
 bool  au_project_save_as(const char* path);
 char* au_project_info_json(void);
+// Local media reference and timecode for the silent picture monitor.
+bool  au_project_set_picture(const char* json);
 bool  au_project_set_rate(double sample_rate);
 bool  au_project_set_tempo(double bpm);
 bool  au_project_set_time_signature(int upper, int lower);
@@ -62,8 +71,18 @@ char* au_state_snapshot_json(void);
 
 /// Import audio file (WAV, AIFF, FLAC, MP3, OGG, Opus, WavPack, FFmpeg M4A/MP4/etc.)
 bool  au_import_file(const char* path, int64_t target_track_id, double insert_time);
+/// Restore ordered cuts and clip metadata on a freshly rendered 48 kHz lane.
+bool  au_restore_rendered_layout(int64_t track, const char* clips_json);
+/// Interchange worker only. Render the selected strip without its editable
+/// clip mutes, clip processors and (optionally) speech ducking. Restores them
+/// immediately, including on failed exports.
+bool au_export_editable_track(int64_t track, const char* path, double end, const char* options, bool separate_duck);
 /// Import 1-24 mono/stereo files as stems: decode all first, then attach one
 /// wave track per file named `names[i]` with all clips aligned to insert_time.
+// Decode all sources before insertion. Stack creates a lane per file,
+// sequence appends to one lane. Source bounds apply to single-file trims.
+bool au_import_audio_set(const char* const* paths, const char* const* names, int count,
+                         int64_t target, double at, bool sequence, double source_in, double source_out);
 bool  au_import_stems(const char* const* paths, const char* const* names, int count, double insert_time);
 /// Read just the visible clip, including pitch, stretch and envelope, before
 /// track / master processing. Pass two null buffers to query the frame count.
@@ -106,6 +125,10 @@ bool  au_export_audio(const char* path, const char* format_id, double sample_rat
                       bool selection_only, double t0, double t1, const char* options_json);
 bool  au_export_audio_ex(const char* path, const char* format_id, double sample_rate, int channels,
                          bool use_time_range, bool selected_tracks_only, double t0, double t1, const char* options_json);
+// Export one track, regardless of track mute/solo. Clip mutes, track and master FX are printed.
+// A false use_time_range trims the leading gap and excludes other tracks.
+bool  au_export_track(int64_t track_id, const char* path, const char* format_id, double sample_rate,
+                      int channels, bool use_time_range, double t0, double t1, const char* options_json);
 bool  au_export_multiple_by_tracks(const char* dir_path, const char* format_id, double sample_rate, const char* options_json);
 bool  au_export_multiple_by_labels(const char* dir_path, const char* format_id, double sample_rate, const char* options_json);
 bool  au_export_multiple_by_labels_ex(const char* dir_path, const char* format_id, double sample_rate, int channels, const char* options_json);
@@ -126,15 +149,39 @@ int64_t au_track_duplicate(int64_t track_id);
 bool    au_track_move(int64_t track_id, int new_index);
 bool    au_track_rename(int64_t track_id, const char* name);
 bool    au_track_set_color(int64_t track_id, int color_index);
+typedef struct AUGainPoint { double time, value; } AUGainPoint;
+// A non-empty preview range auditions a copy. Empty points clear only ducking.
+// Render in small, cancellable steps on the host thread. The last step
+// publishes the cache. Release the job on every path, including Cancel.
+typedef struct AUFreezeJob AUFreezeJob;
+AUFreezeJob* au_freeze_begin(int64_t track, double tail);
+double au_freeze_step(AUFreezeJob* job); // negative on failure, 1 when done
+void au_freeze_dispose(AUFreezeJob* job);
+// A negative tail removes the cache. Otherwise reserve up to 120 s.
+bool au_track_freeze(int64_t track, double tail);
+bool au_track_set_tail(int64_t track, double seconds);
+// Single undoable routing/automation pass. Preview snapshots a temporary
+// graph into the playback stream and leaves the project untouched.
+bool au_mix_configure(const char* plan, bool preview, double from, double until);
+bool au_bus_control(int bus, double db, bool mute, bool solo);
+double au_bus_meter(int bus);
+bool au_mix_touch(int64_t track, int parameter, double value, bool active);
+// Lossless source for editable music ducking during AUP3 interchange.
+char* au_track_duck_points_json(int64_t track);
+bool au_track_duck(int64_t track, const AUGainPoint* points, int count, const char* settings, double from, double until);
 bool    au_track_set_gain_db(int64_t track_id, float gain_db);
 bool    au_track_set_pan(int64_t track_id, float pan);
 bool    au_track_set_mute(int64_t track_id, bool muted);
 bool    au_track_set_solo(int64_t track_id, bool soloed);
+// Replace the complete solo set atomically. Pass NULL, 0 to clear it.
+bool    au_track_set_solos(const int64_t* track_ids, int count);
 bool    au_track_set_selected(int64_t track_id, bool selected);
 bool    au_track_mix_to_mono(int64_t track_id);
 bool    au_track_split_stereo(int64_t track_id);
 bool    au_track_swap_channels(int64_t track_id);
 bool    au_track_make_stereo(int64_t left_track_id, int64_t right_track_id);
+// On success returns the stereo track id. Keeping originals also mutes them.
+int64_t au_track_pair_stereo(int64_t left_track_id, int64_t right_track_id, bool keep_originals);
 bool    au_track_resample(int64_t track_id, double new_rate);
 /// Renders audible nonempty tracks, optionally restricted to the selection.
 /// Replacement removes only the tracks included in the mix.
@@ -148,7 +195,15 @@ float   au_master_get_gain_db(void);
 // Clips (Audition Multitrack Tools: Move, Trim, Slip, Razor, Fades, Crossfade, Stretch)
 // ============================================================================
 
+typedef struct AUAlignment { double offset, confidence; bool inverted; double anchor; } AUAlignment;
+// Match at most 18 seconds at a time. Offset is moving start minus reference start.
+bool au_match_audio(const float* ref, int ref_count, int ref_rate, const float* moving,
+                    int count, int rate, AUAlignment* out);
+bool au_preview_clip_position(int64_t track, int64_t clip, double position, double from, double until,
+                              int64_t reference_track, int64_t reference_clip);
 bool    au_clip_move(int64_t track_id, int64_t clip_id, double new_play_start, int64_t dest_track_id);
+// Duration includes the original. Convert keeps every repeat as an independent clip.
+bool    au_clip_loop(int64_t track_id, int64_t clip_id, double duration, bool convert);
 bool    au_clip_trim_left(int64_t track_id, int64_t clip_id, double new_play_start);
 bool    au_clip_trim_right(int64_t track_id, int64_t clip_id, double new_play_end);
 bool    au_clip_slip(int64_t track_id, int64_t clip_id, double delta_seconds);
@@ -158,6 +213,20 @@ bool    au_clip_join(int64_t track_id, double t0, double t1);
 bool    au_clip_delete(int64_t track_id, int64_t clip_id, bool ripple);
 int64_t au_clip_duplicate(int64_t track_id, int64_t clip_id, double dest_time);
 bool    au_clip_rename(int64_t track_id, int64_t clip_id, const char* name);
+// -1 removes the clip override and follows the track color.
+typedef struct AUClipRef { int64_t track_id, clip_id; } AUClipRef;
+typedef struct AUTimeRange { double start, end; } AUTimeRange;
+// Group, Ungroup, Move, Duplicate, Trim Left, Trim Right or Split.
+// Amount is a signed offset in seconds, or absolute project time for Split.
+bool au_fit_bed(const AUClipRef* clips, int count, double duration, double seam, bool preview);
+bool au_arrange_clips(const AUClipRef* clips, int count, const char* operation, double amount);
+// Ordered, non-overlapping intervals. Mode 0 ripples, 1 splits, 2 closes
+// empty space only, 3 removes audio without shifting downstream clips.
+bool au_arrange_ranges(const int64_t* tracks, int count, const AUTimeRange* ranges, int range_count,
+                       int mode, bool move_markers);
+// Clip processing is applied after the clip envelope, before the track rack.
+bool    au_clip_rack(int64_t track_id, int64_t clip_id, const char* settings, bool preview);
+bool    au_clip_set_flags(int64_t track_id, int64_t clip_id, bool muted, bool time_locked);
 bool    au_clip_set_color(int64_t track_id, int64_t clip_id, int color_index);
 bool    au_clip_set_stretch_ratio(int64_t track_id, int64_t clip_id, double ratio);
 bool    au_clip_set_pitch_cents(int64_t track_id, int64_t clip_id, int cents);
@@ -169,6 +238,9 @@ bool    au_clip_apply_fade_out(int64_t track_id, int64_t clip_id, double duratio
 
 /// Crossfade two adjacent/overlapping clips or a selected time range across a clip boundary
 bool    au_clip_crossfade(int64_t track_id, double t0, double t1, bool equal_power);
+/// Supply an output path for a non-mutating audition or null to commit.
+bool au_transition(int64_t track, int64_t left, int64_t right, int64_t replacing,
+                   double t0, double t1, int fade_out, int fade_in, const char* preview);
 
 // ============================================================================
 // Range Editing, Selection & Clipboard
@@ -180,6 +252,13 @@ bool   au_selection_set(double t0, double t1, double f0, double f1);
 bool   au_edit_cut(double t0, double t1, bool split_cut);
 bool   au_edit_copy(double t0, double t1);
 bool   au_edit_paste(double t0);
+typedef struct AUClipboardInfo { int tracks, channels; double rate, duration; } AUClipboardInfo;
+bool au_clipboard_info(AUClipboardInfo* out);
+/// Paste into one focused track. 0 inserts, 1 overwrites and 2 mixes in place.
+bool au_paste_special(int64_t track_id, double at, int mode, double source_gain, double bed_gain, bool convert);
+/// Apply one linear gain to ordered, disjoint ranges. -1 selects both channels.
+bool au_transport_preview_ranges(int64_t track_id, const AUTimeRange* ranges, int count);
+bool au_ranges_gain(int64_t track_id, const AUTimeRange* ranges, int count, int channel, double gain);
 bool   au_edit_paste_replacing(double t0, double t1);
 bool   au_edit_delete(double t0, double t1, bool ripple);
 bool   au_edit_silence(double t0, double t1);
@@ -202,6 +281,14 @@ bool au_envelope_sample_curve(int64_t track_id, int64_t clip_id, double t0, doub
 // Labels / Markers (AU3 LabelTrack)
 // ============================================================================
 
+// mode 0 follows timeline ripple, 1 pins time, 2 follows the audio under the cue, -1 preserves it.
+bool au_label_properties(int64_t lane, int64_t id, int kind, int mode, int64_t track, int64_t clip);
+typedef struct AUCue { double t0, t1; const char* title; int kind; } AUCue;
+bool au_label_add_set(const char* name, const AUCue* cues, int count);
+// Attach to the clip containing the cue on track >= 0. A missing anchor
+// retains its time as a pin, so rendered handoffs never discard a note.
+typedef struct AUCueBinding { int64_t track; bool pinned; } AUCueBinding;
+bool au_label_add_set_bound(const char* name, const AUCue* cues, const AUCueBinding* bindings, int count);
 int64_t au_label_add(int64_t label_track_id, double t0, double t1, const char* title);
 bool    au_label_update(int64_t label_track_id, int64_t label_id, double t0, double t1, const char* title);
 bool    au_label_delete(int64_t label_track_id, int64_t label_id);
@@ -234,6 +321,7 @@ typedef struct AUTransportSnapshot {
     double   loop_start;
     double   loop_end;
     double   speed;
+    double   shuttle; // signed multiple while shuttling, zero in normal playback
     bool     playing;
     bool     paused;
     bool     recording;
@@ -242,6 +330,8 @@ typedef struct AUTransportSnapshot {
     bool     recording_pending; // Capture stopped. A write failed and the take is still held for retry.
     bool     recovery_failed;   // The current project recovery data could not be updated.
     bool     recording_interrupted; // Input ended without Stop. Check recording_pending before retrying.
+    int      punch_pass, punch_passes; // 0 for lead-in, passes + 1 for tail
+    double   count_in_seconds; // device time left before capture starts
 } AUTransportSnapshot;
 
 typedef struct AUChannelMeterData {
@@ -266,7 +356,16 @@ typedef struct AUMeterSnapshot {
     AUTrackMeterData   tracks[AU_MAX_TRACK_METERS];
 } AUMeterSnapshot;
 
+// Preview controls never enter project state or the offline mixer.
+void  au_monitor_output(bool mono, bool dim, int64_t isolated_track_id);
+// Audition a ripple deletion on copies of selected tracks with short handles.
+bool  au_transport_preview_cut(double t0, double t1, double handle);
+bool au_preview_edit(const int64_t* lanes, int count, const AUTimeRange* cuts, int cut_count, double from, double until);
+bool  au_transport_shuttle(double signed_speed);
 bool  au_transport_play(double start_time, double end_time, bool loop);
+// A visible reference movie can extend the monitor, never the audio mix.
+// A signed nonzero shuttle speed starts at the current transport position.
+bool  au_transport_monitor_picture(double start_time, double end_time, bool loop, double picture_end, double shuttle);
 bool  au_transport_pause(bool paused);
 bool  au_transport_stop(void);
 // Only discards a stopped take whose final write failed. Never stops live capture.
@@ -275,6 +374,30 @@ bool  au_transport_seek(double time_sec);
 bool  au_transport_set_speed(double speed);
 bool  au_transport_set_loop(bool enabled, double t0, double t1);
 bool  au_transport_record(double start_time, bool overdub, bool new_track, int channels);
+// Zero-based hardware channel. A stereo lane consumes two adjacent inputs.
+// Use -1 to create a lane. All destinations share one device, clock and undo.
+typedef struct AURecordingInput {
+    int64_t track_id;
+    int first_channel;
+    int channels;
+} AURecordingInput;
+// Applies to the next playback or recording. Live device output only.
+bool au_metronome_configure(bool enabled, bool record_only, int count_in_bars, double level_db);
+bool au_transport_record_inputs(double start_time, bool overdub, const AURecordingInput* inputs, int count);
+// A bounded capture replaces nothing until au_take_comp(..., false).
+// Times are project seconds. An input is zero-based. Passes share one clock.
+typedef struct AUPunchSpec {
+    int64_t track_id, clip_id;
+    double from, until, lead, tail;
+    int passes, first_channel, channels;
+} AUPunchSpec;
+bool au_transport_punch(AUPunchSpec spec);
+// Folders are indexed per clip. Source 0 is the original, 1...passes
+// are alternate recordings. The edit list contains [startFrame, source].
+char* au_take_folders_json(int64_t track_id, int64_t clip_id);
+bool au_take_peaks(int64_t track_id, int64_t clip_id, int folder, int source, float* peaks, int width);
+bool au_take_comp(int64_t track_id, int64_t clip_id, int folder, const char* cuts_json, double join_ms, bool preview);
+bool au_take_extract(int64_t track_id, int64_t clip_id, int folder, int source, bool handles);
 bool  au_transport_record_targeted(double start_time, bool overdub, bool new_track, int channels, int64_t target_track_id);
 bool  au_transport_start_monitoring(void);
 bool  au_transport_stop_monitoring(void);
@@ -348,7 +471,13 @@ int   au_analyze_find_clipping(double t0, double t1, int start_threshold, int st
 /// Never changes project history, markers, selection, or audio.
 char* au_track_clipping_json(int64_t track_id, double t0, double t1);
 
-/// Offline ITU-R BS.1770-4 Loudness & 4x True Peak analysis over [t0, t1] (or full mix if t1 <= t0).
+/// Planar mono/stereo followed by an optional mono query. Render edits a scratch buffer in place.
+char* au_audio_review(const char* request, float* audio, int samples);
+/// Scan a file. An optional destination writes a new 24-bit WAV, reopens it and reports measured levels.
+char* au_measure_audio_json(const char* source, const char* destination, double target, double ceiling);
+char* au_track_statistics_json(int64_t track_id, double begin, double end);
+char* au_clip_statistics_json(int64_t track_id, int64_t clip_id, int first, int frames);
+/// Offline ITU-R BS.1770-4 loudness and 4x true peak over [t0, t1] (full mix if t1 <= t0).
 char* au_analyze_loudness_json(double t0, double t1, bool selected_tracks_only);
 
 /// Normalize tracks over [t0, t1] (or full duration if t1 <= t0) to target Integrated LUFS
@@ -371,6 +500,8 @@ bool  au_effect_save_preset(const char* plugin_id, const char* preset_name);
 
 /// Execute effect / generator / analyzer destructively on selected tracks (or explicit track_id >= 0).
 bool  au_effect_apply(const char* plugin_id, double t0, double t1, double f0, double f1, const char* params_json);
+/// Process an isolated stereo channel. Reject any change in duration.
+bool  au_effect_apply_channel(const char* plugin_id, int64_t track_id, int channel, double t0, double t1, double f0, double f1, const char* params_json);
 bool  au_effect_apply_targeted(const char* plugin_id, int64_t track_id, double t0, double t1, double f0, double f1, const char* params_json);
 /// Last informational message output by an Analyzer / Nyquist effect (do not free).
 const char* au_effect_last_message(void);
@@ -384,6 +515,8 @@ bool  au_noise_reduction_has_profile(void);
 char* au_nyquist_run_prompt(const char* code, double t0, double t1, double f0, double f1);
 
 /// Real-Time Effects Rack (track_id == -1 targets Master Bus!)
+char* au_rtfx_chain_json(int64_t track_id);
+bool au_rtfx_apply_chain(int64_t track_id, const char* json, bool append);
 int64_t au_rtfx_add(int64_t track_id, const char* plugin_id);
 bool    au_rtfx_remove(int64_t track_id, int slot_index);
 bool    au_rtfx_move(int64_t track_id, int from_index, int to_index);

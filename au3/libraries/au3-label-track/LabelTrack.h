@@ -88,6 +88,13 @@ public:
 public:
     SelectedRegion selectedRegion;
     wxString title; /// Text of the label.
+    struct StudioCue {
+        int kind = 0;
+        bool pinned = false;
+        wxString source;
+        double offset = 0;
+        double duration = 0;
+    } cue;
     mutable int width{}; /// width of the text in pixels.
 
 // Working storage for on-screen layout.

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {jobRequest,jobResult,replaceClip,replaceRange,renderedLayout,projectPan,importNative,importProject,clipAudio,floatWave,processing} from '../ui/engine.js';
+import {jobRequest,jobResult,replaceClip,replaceRange,renderedLayout,projectPan,readRenderedProject,importNative,importProject,clipAudio,floatWave,processing} from '../ui/engine.js';
 import {decodeWav} from '../ui/wav.js';
-import {makeTrack,importedTracks,split,pack,unpack,RATE} from '../ui/session.js';
+import {makeTrack,importedTracks,split,pack,unpack,unpackSession,RATE} from '../ui/session.js';
 import {slip} from '../ui/clip-tools.js';
 import {fades,valueAt} from '../ui/envelope.js';
 
@@ -198,4 +198,44 @@ test('project cuts preserve frame order while overlaps and ringing tails fall ba
   assert.deepEqual(renderedLayout(pcm,[{at:1,frames:4},parts[1]]),[]);
   pcm[0][3]=.00001;
   assert.deepEqual(renderedLayout(pcm,parts),[]);
+});
+
+test('AUP3 handoff keeps blank lanes in order, linked edits, hidden audio, routing and cues in a session',()=>{
+  const bus={id:1,name:'Dialogue',output:0,mute:true,solo:false,gain:-3};
+  const common={gainDb:-1,pan:0,solo:false,mute:false,colorIndex:1};
+  const opening={name:'Opener',sourceName:'Scene 5',start:0,end:3/RATE,groupId:7,colorIndex:3,timeLocked:true};
+  const second={name:'Retake',start:4/RATE,end:6/RATE,muted:true,cueSource:'key',colorIndex:1,inheritsTrackColor:false};
+  const state={tempo:96,beats:3,unit:4,buses:JSON.stringify([bus]),
+    markers:[{title:'Scene',t0:0,t1:1,cueKind:1,cueMode:1},
+      {title:'Breath',t0:4/RATE,t1:5/RATE,cueKind:2,cueMode:2,cueSource:'key'}],
+    tracks:[{...common,name:'Host',route:'{"output":1,"sends":[]}',clips:[opening,second],editableMute:true},
+      {...common,name:'Score',empty:true,channels:2},
+      {...common,name:'Guest',clips:[opening]}]};
+  const files=[floatWave([Float32Array.of(.1,.2,.3,0,.4,.5)]),floatWave([Float32Array.of(.2,.4,.6)])];
+  const {tracks,grid,markers,buses}=readRenderedProject(state,files);
+  const result=unpackSession(pack(tracks,markers,grid,[],undefined,buses));
+  const [host,score,guest]=result.tracks;
+  assert.deepEqual(result.tracks.map(t=>t.name),['Host','Score','Guest']);
+  assert.equal(host.clips[0].locked,true);
+  assert.equal(host.clips[0].color,3);
+  assert.equal(host.clips[0].sourceName,'Scene 5');
+  assert.equal(host.clips[0].group,7);
+  assert.equal(guest.clips[0].group,7);
+  assert.equal(host.clips[1].muted,true);
+  assert.equal(host.clips[1].first,4);
+  assert.equal(host.channels[0][5],.5);
+  assert.equal(score.channels.length,2);
+  assert.deepEqual(score.clips,[]);
+  assert.equal(score.channels[0].length,0);
+  assert.equal(result.grid.bpm,96);
+  assert.equal(result.grid.beats,3);
+  assert.deepEqual(result.buses,[bus]);
+  assert.deepEqual(host.route,{output:1,sends:[],pan:[],trim:[],space:[]});
+  assert.deepEqual(result.markers[0],{title:'Scene',t0:0,t1:1,kind:1,pinned:true});
+  assert.equal(host.clips[1].color,1);
+  assert.equal(result.markers[1].anchor.key,host.clips[1].cueKey);
+  assert.equal(result.markers[1].anchor.source,0);
+  assert.throws(()=>readRenderedProject(state,files.slice(0,1)),/missing audio/);
+  const spill=floatWave([Float32Array.of(.1,.2,.3,.01,.4,.5)]);
+  assert.throws(()=>readRenderedProject(state,[spill,files[1]]),/muted clips/);
 });

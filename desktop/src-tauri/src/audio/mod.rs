@@ -1,4 +1,5 @@
 mod bounce;
+mod click;
 use bounce::Bounce;
 mod mix;
 mod resample;
@@ -39,6 +40,8 @@ pub struct Plan {
     until: u64,
     tracks: Vec<Strip>,
     #[serde(default)]
+    buses: Vec<mix::BusPlan>,
+    #[serde(default)]
     master: Vec<[f64; 5]>,
     #[serde(default)]
     options: Options,
@@ -54,12 +57,46 @@ struct Options {
     rate: u32,
     #[serde(rename = "inputChannel")]
     input_channel: u16,
+    #[serde(rename = "captureSources")]
+    capture_sources: Vec<u16>,
+    #[serde(rename = "captureLimit")]
+    capture_limit: u64,
+    punch: Option<PassClock>,
     #[serde(rename = "outputChannel")]
     output_channel: u16,
     stereo: bool,
     monitor: bool,
+    fold: bool,
+    dim: bool,
     correction: i32,
+    shuttle: i8,
+    click: Option<click::Plan>,
 }
+// The backing audio has already been repeated in the guide. Read its
+// automation and the headphone click at the original project positions.
+#[derive(Clone, Copy, Deserialize)]
+struct PassClock {
+    from: u64,
+    frames: u64,
+    passes: u64,
+}
+impl PassClock {
+    fn valid(self, plan: &Plan) -> bool {
+        let max = u64::from(RATE) * 86400;
+        plan.record
+            && (1..=16).contains(&self.passes)
+            && (1..=max).contains(&self.frames)
+            && self.from >= plan.frame
+            && self.from <= max
+            && self.from + self.frames * self.passes <= plan.until
+            && plan.until <= max
+    }
+    fn position(self, frame: u64) -> u64 {
+        let pass = (frame.saturating_sub(self.from) / self.frames).min(self.passes - 1);
+        frame - pass * self.frames
+    }
+}
+
 #[derive(Default)]
 struct Timing {
     waiting_for_input: AtomicBool,
@@ -126,22 +163,53 @@ fn frames(d: Duration) -> i64 {
 }
 struct State {
     timing: Timing,
+    click: Option<click::Click>,
+    capture_limit: u64,
+    completed: AtomicBool,
     strips: Vec<Arc<Control>>,
     samples: Vec<[Value; 2]>,
     input_peak: Value,
+    input_meters: Vec<Value>,
     stop: AtomicBool,
     failed: AtomicBool,
+    fold: AtomicBool,
+    dim: AtomicBool,
 }
 impl State {
     fn new(strips: Vec<Arc<Control>>) -> Self {
         Self {
             timing: Default::default(),
+            click: None,
+            capture_limit: 0,
+            completed: AtomicBool::new(false),
             strips,
             samples: (0..SCOPE).map(|_| Default::default()).collect(),
             input_peak: Default::default(),
+            input_meters: vec![],
             stop: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            fold: AtomicBool::new(false),
+            dim: AtomicBool::new(false),
         }
+    }
+    fn count_frames(&self) -> u64 {
+        self.click.as_ref().map_or(0, |click| click.count)
+    }
+    fn input_offset(&self, correction: i32) -> i64 {
+        self.timing.input.load(Acquire)
+            - self.timing.output.load(Acquire)
+            - i64::from(correction) * 48
+            - self.count_frames() as i64
+    }
+    fn capture_complete(&self, received: u64, correction: i32) -> bool {
+        self.capture_limit != 0
+            && self
+                .timing
+                .frames
+                .load(Acquire)
+                .max(self.timing.input_only.load(Acquire))
+                >= self.capture_limit + self.count_frames()
+            && received.saturating_add_signed(self.input_offset(correction)) >= self.capture_limit
     }
     fn snapshot(&self) -> Response {
         let input_only = self.timing.input_only.load(Acquire);
@@ -149,7 +217,9 @@ impl State {
         let mut b = Vec::with_capacity((4 + SCOPE * 2 + self.strips.len()) * 4);
         b.extend(end.to_le_bytes());
         b.extend(self.input_peak.take().to_le_bytes());
-        let flags = self.failed.load(Relaxed) as u32 | (u32::from(input_only != 0) << 1);
+        let flags = self.failed.load(Relaxed) as u32
+            | (u32::from(input_only != 0) << 1)
+            | (u32::from(self.completed.load(Acquire)) << 2);
         b.extend(flags.to_le_bytes());
         for i in 0..SCOPE {
             let pair = &self.samples[(end as usize + i) % SCOPE];
@@ -159,6 +229,9 @@ impl State {
         }
         for c in &self.strips {
             b.extend(c.peak.take().to_le_bytes())
+        }
+        for input in &self.input_meters {
+            b.extend(input.take().to_le_bytes());
         }
         Response::new(b)
     }
@@ -265,7 +338,11 @@ fn choose(
     } else {
         p.output_channel
     };
-    let min_ch = offset.checked_add(if input && !p.stereo { 1 } else { 2 })?;
+    let min_ch = if input && !p.capture_sources.is_empty() {
+        p.capture_sources.iter().max()?.checked_add(1)?
+    } else {
+        offset.checked_add(if input && !p.stereo { 1 } else { 2 })?
+    };
     let mut rates = RATES;
     rates.sort_by_key(|&r| Some(r) != default);
     for rate in rates {
@@ -353,6 +430,8 @@ impl Output {
         if let Feed::Live(m) = &mut self.feed {
             m.begin()
         }
+        let fold = state.fold.load(Acquire);
+        let dim = state.dim.load(Acquire);
         for data in out.chunks_exact_mut(n) {
             let converted = loop {
                 if let Some(src) = &mut self.converter {
@@ -360,12 +439,16 @@ impl Output {
                         break sample;
                     }
                 }
-                let mut pair = match &mut self.feed {
-                    Feed::Live(m) => m.next(),
-                    Feed::Buffered(rx) => rx.pop().unwrap_or_else(|_| {
-                        state.failed.store(true, Release);
-                        [0.; 2]
-                    }),
+                let mut pair = if self.cursor < state.count_frames() {
+                    [0.; 2]
+                } else {
+                    match &mut self.feed {
+                        Feed::Live(m) => m.next(),
+                        Feed::Buffered(rx) => rx.pop().unwrap_or_else(|_| {
+                            state.failed.store(true, Release);
+                            [0.; 2]
+                        }),
+                    }
                 };
                 if let Some(sample) = self.monitoring.as_mut().and_then(|c| c.pop().ok()) {
                     pair[0] += sample[0];
@@ -376,6 +459,20 @@ impl Output {
                         *x = 0.
                     }
                     state.samples[self.cursor as usize % SCOPE][i].set(*x);
+                }
+                // Monitor the post-meter output. Offline renders and the
+                // input queue never pass through this transform.
+                if let Some(click) = &state.click {
+                    let pulse = click.sample(self.cursor);
+                    pair[0] += pulse;
+                    pair[1] += pulse;
+                }
+                if fold {
+                    pair = [0.5 * pair[0] + 0.5 * pair[1]; 2];
+                }
+                if dim {
+                    pair[0] *= 0.1;
+                    pair[1] *= 0.1;
                 }
                 self.cursor += 1;
                 if let Some(src) = &mut self.converter {
@@ -427,30 +524,76 @@ impl Output {
         .map_err(err)
     }
 }
+fn validate_inputs(options: &Options) -> Result<Vec<usize>> {
+    if options.capture_sources.is_empty() {
+        let from = options.input_channel as usize;
+        return Ok((from..from + if options.stereo { 2 } else { 1 }).collect());
+    }
+    let mut sources = vec![];
+    for &channel in &options.capture_sources {
+        let ch = usize::from(channel);
+        if ch >= 32 || sources.contains(&ch) {
+            return Err("Choose each input only once, within channels 1 to 32.".into());
+        }
+        sources.push(ch);
+    }
+    Ok(sources)
+}
+fn input_converters(rate: u32, channels: usize) -> Vec<Converter> {
+    // Same phase, kernel and source clock for every pair in a callback.
+    (0..channels.div_ceil(2))
+        .filter_map(|_| Converter::new(rate, RATE))
+        .collect()
+}
 struct Input {
-    converter: Option<Converter>,
-    offset: usize,
+    converters: Vec<Converter>,
+    sources: Vec<usize>,
     state: Arc<State>,
     epoch: Instant,
     recording: Producer<Pair>,
     monitoring: Option<Producer<Pair>>,
     first: bool,
-    stereo: bool,
 }
 impl Drop for Input {
     fn drop(&mut self) {
-        // The stream owns this callback. On Stop or device interruption it
-        // is dropped before Take::finish reads the last queued frames.
-        if let Some(src) = self.converter.take() {
-            src.finish(|frame| {
-                if self.recording.push(frame).is_err() {
-                    self.state.failed.store(true, Release);
-                }
-            });
+        let count = self
+            .converters
+            .first()
+            .map(Converter::tail_frames)
+            .unwrap_or(0);
+        let mut row = [[0.; 2]; 16];
+        for _ in 0..count {
+            for (src, out) in self.converters.iter_mut().zip(&mut row) {
+                *out = src.take_tail();
+            }
+            if self
+                .recording
+                .push_entire_slice(&row[..self.converters.len()])
+                .is_err()
+            {
+                self.state.failed.store(true, Release);
+                break;
+            }
         }
     }
 }
 impl Input {
+    fn send(&mut self, row: &[Pair]) -> bool {
+        // Publish complete frames atomically, including the last odd input.
+        if self.recording.push_entire_slice(row).is_err() {
+            self.state.failed.store(true, Release);
+            return false;
+        }
+        if let Some(tx) = &mut self.monitoring {
+            let mut pair = [0.; 2];
+            for sample in row {
+                pair[0] += sample[0] / row.len() as f32;
+                pair[1] += sample[1] / row.len() as f32;
+            }
+            let _ = tx.push(pair);
+        }
+        true
+    }
     fn callback<T: Sample>(&mut self, data: &[T], n: usize, delay: Duration)
     where
         f32: FromSample<T>,
@@ -463,33 +606,47 @@ impl Input {
                 .store(frames(self.epoch.elapsed()) - frames(delay), Release);
             self.state.timing.waiting_for_input.store(false, Release);
         }
-        let mut peak: f32 = 0.;
+        let mut peaks = [0f32; 32];
+        let width = self.sources.len().div_ceil(2);
+        let mut row = [[0.; 2]; 16];
         'input: for s in data.chunks_exact(n) {
-            let l = s[self.offset].to_sample::<f32>();
-            let r = if self.stereo {
-                s[self.offset + 1].to_sample::<f32>()
-            } else {
-                l
-            };
-            peak = peak.max(l.abs()).max(r.abs());
-            let mut direct = Some([l, r]);
-            if let Some(src) = &mut self.converter {
-                src.put([l, r])
+            for (i, &ch) in self.sources.iter().enumerate() {
+                let sample = s[ch].to_sample::<f32>();
+                peaks[i] = peaks[i].max(sample.abs());
+                row[i / 2][i % 2] = sample;
             }
-            while let Some(pair) = match &mut self.converter {
-                Some(src) => src.take(),
-                None => direct.take(),
-            } {
-                if self.recording.push(pair).is_err() {
-                    self.state.failed.store(true, Release);
-                    break 'input;
+            if self.sources.len() % 2 == 1 {
+                row[width - 1][1] = row[width - 1][0];
+            }
+            if self.converters.is_empty() {
+                if !self.send(&row[..width]) {
+                    break;
                 }
-                if let Some(tx) = &mut self.monitoring {
-                    let _ = tx.push(pair);
+                continue;
+            }
+            for (src, &pair) in self.converters.iter_mut().zip(&row) {
+                src.put(pair);
+            }
+            while let Some(first) = self.converters[0].take() {
+                row[0] = first;
+                for (src, sample) in self.converters[1..].iter_mut().zip(&mut row[1..]) {
+                    let Some(value) = src.take() else {
+                        self.state.failed.store(true, Release);
+                        break 'input;
+                    };
+                    *sample = value;
+                }
+                if !self.send(&row[..width]) {
+                    break 'input;
                 }
             }
         }
-        self.state.input_peak.peak(peak);
+        for (i, &peak) in peaks[..self.sources.len()].iter().enumerate() {
+            self.state.input_peak.peak(peak);
+            if let Some(target) = self.state.input_meters.get(i) {
+                target.peak(peak);
+            }
+        }
     }
     fn stream<T: SizedSample>(mut self, d: &Device, c: &StreamConfig) -> Result<Stream>
     where
@@ -539,13 +696,20 @@ struct Take {
     write_failed: bool,
 }
 impl Take {
+    #[cfg(test)]
     fn new(stereo: bool) -> Result<(Self, Producer<Pair>)> {
-        let (tx, rx) = RingBuffer::new(RATE as usize * 3);
+        Self::with_channels(if stereo { 2 } else { 1 })
+    }
+    fn with_channels(channels: usize) -> Result<(Self, Producer<Pair>)> {
+        if !(1..=32).contains(&channels) {
+            return Err("Choose 1 to 32 inputs.".into());
+        }
+        let (tx, rx) = RingBuffer::new(RATE as usize * 3 * channels.div_ceil(2));
         Ok((
             Self {
                 rx,
                 file: BufWriter::with_capacity(65536, tempfile::tempfile().map_err(err)?),
-                channels: if stereo { 2 } else { 1 },
+                channels,
                 frame_count: 0,
                 write_failed: false,
             },
@@ -553,36 +717,45 @@ impl Take {
         ))
     }
     fn drain(&mut self, state: &State) {
-        // Keep the next frame in the ring until the buffered writer has room
-        // for both channels. A failed flush may have written only part of a frame.
-        while let Ok(pair) = self.rx.peek() {
-            let frame = pair.map(f32::to_le_bytes);
-            if self
-                .file
-                .write_all(&frame.as_flattened()[..4 * self.channels])
-                .is_err()
-            {
+        // A partially written flush leaves its suffix in BufWriter.
+        // Do not pop any input of the next frame until all inputs fit.
+        let width = self.channels.div_ceil(2);
+        let mut frame = [0u8; 128];
+        while let Ok(chunk) = self.rx.read_chunk(width) {
+            let (a, b) = chunk.as_slices();
+            for (pair, bytes) in a.iter().chain(b).zip(frame.chunks_exact_mut(8)) {
+                bytes.copy_from_slice(pair.map(f32::to_le_bytes).as_flattened());
+            }
+            if self.file.write_all(&frame[..4 * self.channels]).is_err() {
                 self.write_failed = true;
                 state.failed.store(true, Release);
                 break;
             }
-            let _ = self.rx.pop();
+            chunk.commit_all();
             self.frame_count += 1;
         }
     }
     fn finish(mut self, state: &State, correction: i32) -> Result<Recording> {
         // Leave the prefix in its temporary file. Only the unflushed bytes
         // and final callbacks need RAM, even when the disk has filled up.
-        let queued = self.rx.slots();
+        let width = self.channels.div_ceil(2);
+        let queued = self.rx.slots() / width;
         let frames = self.frame_count + queued;
         if frames == 0 {
             return Err("No input received. Check the microphone and audio device.".into());
         }
         let t = &state.timing;
-        let offset = t.input.load(Acquire) - t.output.load(Acquire) - i64::from(correction) * 48;
+        let offset = state.input_offset(correction);
         // An interrupted output clock or a correction longer than the take
         // must not discard every input sample.
         let unaligned = t.frames.load(Acquire) == 0 || (-offset).max(0) as usize >= frames;
+        if unaligned
+            && state.count_frames() > 0
+            && t.input_only.load(Acquire) == 0
+            && !state.failed.load(Acquire)
+        {
+            return Err("Recording stopped during the count-in.".into());
+        }
         let offset = if unaligned { 0 } else { offset };
         let skip = (-offset).max(0) as usize;
         let stride = self.channels * 4;
@@ -596,14 +769,27 @@ impl Take {
             | (u32::from(t.input_only.load(Acquire) != 0) << 4);
         tail.reserve(queued * stride);
         for _ in 0..queued {
-            let pair = self.rx.pop().map_err(err)?;
-            tail.extend_from_slice(&pair.map(f32::to_le_bytes).as_flattened()[..stride]);
+            for i in 0..width {
+                let pair = self.rx.pop().map_err(err)?;
+                tail.extend_from_slice(
+                    &pair.map(f32::to_le_bytes).as_flattened()[..(stride - 8 * i).min(8)],
+                );
+            }
         }
         Ok(Recording {
             info: RecordingInfo {
                 channels: self.channels,
                 delay: offset.max(0) as u32,
-                frames: frames - skip,
+                frames: if state.capture_limit != 0
+                    && !unaligned
+                    && offset < state.capture_limit as i64
+                {
+                    // Keep a complete final frame even when the device period
+                    // straddles the end. Exclude any following device blocks.
+                    (frames - skip).min(state.capture_limit as usize - offset.max(0) as usize)
+                } else {
+                    frames - skip
+                },
                 flags,
             },
             file,
@@ -673,13 +859,14 @@ fn stream(
     let output_spec = device(false, &plan.options)?;
     let hardware_rate = output_spec.1.sample_rate.0;
     let mut input_rate = 0;
+    let speed = u32::from(plan.options.shuttle.unsigned_abs()).max(1);
     let ahead_frames = match plan.options.buffer {
         0 => 8192,
         size => (size as usize * 4 * RATE as usize / hardware_rate as usize).max(2048),
     };
-    let (feed, mut ahead) = Ahead::prepare(mixer, ahead_frames)?;
+    let (feed, mut ahead) = Ahead::prepare(mixer, ahead_frames * speed as usize)?;
     let output = Output {
-        converter: Converter::new(RATE, hardware_rate),
+        converter: Converter::new(RATE * speed, hardware_rate),
         hardware_rate,
         hardware_frames: 0,
         offset: plan.options.output_channel as usize,
@@ -694,18 +881,18 @@ fn stream(
     let out = open_stream!(output, output_spec);
     let mut capture = None;
     if plan.record {
-        let (take, recording) = Take::new(plan.options.stereo)?;
+        let sources = validate_inputs(&plan.options)?;
+        let (take, recording) = Take::with_channels(sources.len())?;
         let input_spec = device(true, &plan.options)?;
         input_rate = input_spec.1.sample_rate.0;
         let input = Input {
-            converter: Converter::new(input_rate, RATE),
-            offset: plan.options.input_channel as usize,
+            converters: input_converters(input_rate, sources.len()),
+            sources,
             recording,
             state: state.clone(),
             epoch,
             monitoring: tx.take(),
             first: true,
-            stereo: plan.options.stereo,
         };
         let source = open_stream!(input, input_spec);
         source.play().map_err(err)?;
@@ -743,6 +930,10 @@ fn stream(
             if take.write_failed {
                 break;
             }
+            if state.capture_complete(take.frame_count as u64, plan.options.correction) {
+                state.completed.store(true, Release);
+                break;
+            }
             // The output clock can keep ticking after an input driver stops
             // calling us without reporting an error. Count delivered frames,
             // including silence. Allow extra time for the first callback.
@@ -766,6 +957,13 @@ fn stream(
     drop(out);
     if let Some((source, take)) = capture {
         drop(source);
+        let t = &state.timing;
+        if t.frames.load(Acquire) < state.count_frames()
+            && t.input_only.load(Acquire) == 0
+            && !state.failed.load(Acquire)
+        {
+            return Ok(None);
+        }
         take.finish(&state, plan.options.correction).map(Some)
     } else {
         Ok(None)
@@ -895,7 +1093,28 @@ pub async fn audio_start(audio: tauri::State<'_, Audio>, mut plan: Plan) -> Resu
         return Err("Finish opening the last recording first".into());
     }
     let mixer = Mixer::new(&mut plan, &b.sources)?;
-    let state = Arc::new(State::new(mixer.controls.clone()));
+    let mut shared_state = State::new(mixer.controls.clone());
+    if plan.options.shuttle == 0 {
+        shared_state.click = plan
+            .options
+            .click
+            .as_ref()
+            .map(|p| p.prepare(plan.frame, plan.record, plan.options.punch))
+            .transpose()?;
+    }
+    if plan.record {
+        if plan.options.capture_limit > u64::from(RATE) * 86400 {
+            return Err("Keep the recording within 24 hours.".into());
+        }
+        shared_state.capture_limit = plan.options.capture_limit;
+        validate_inputs(&plan.options)?;
+        shared_state.input_meters = (0..plan.options.capture_sources.len())
+            .map(|_| Value::default())
+            .collect();
+    }
+    let state = Arc::new(shared_state);
+    state.fold.store(plan.options.fold, Release);
+    state.dim.store(plan.options.dim, Release);
     let shared = state.clone();
     let (tx, rx) = mpsc::channel();
     let worker = thread::Builder::new()
@@ -932,8 +1151,14 @@ pub fn audio_adjust(
 ) -> Result<()> {
     let b = audio.0.lock().map_err(err)?;
     if let Some(a) = &b.active {
-        if let Some(c) = a.state.strips.get(index) {
-            c.set(&key, value)?;
+        match key.as_str() {
+            "fold" => a.state.fold.store(value > 0., Release),
+            "dim" => a.state.dim.store(value > 0., Release),
+            _ => {
+                if let Some(c) = a.state.strips.get(index) {
+                    c.set(&key, value)?;
+                }
+            }
         }
     }
     Ok(())
@@ -983,6 +1208,50 @@ mod tests {
         let m = Mixer::new(&mut p, &sources).unwrap();
         (p, m)
     }
+    #[test]
+    fn room_reflections_survive_past_the_source() {
+        let mut a = track(&[1, 2]);
+        a["room"] = json!({"mix":0.5,"decay":1.5});
+        let (_, mut m) = setup(json!([a]), 0, 48000, vec![0.4; 8]);
+        m.begin();
+        let samples: Vec<_> = (0..48000).map(|_| m.next()).collect();
+        assert_eq!(samples[0], [0.2, -0.1]);
+        assert_eq!(samples[1116], [0., 0.]);
+        assert_eq!(samples[1117], [0.05, -0.025]);
+        assert!(samples[2234][0] > 0.);
+    }
+
+    #[test]
+    fn clip_inserts_end_at_the_split_and_precede_track_effects() {
+        let mut a = track(&[1, 2]);
+        a["rack"] = json!([[2., 0., 0., 0., 0.]]);
+        a["clips"] = json!([
+            {"at":0,"start":0,"frames":4,"rack":[[0.25,0.,0.,0.,0.]]},
+            {"at":4,"start":4,"frames":4}
+        ]);
+        let (_, mut m) = setup(json!([a]), 2, 8, vec![0.4; 8]);
+        m.begin();
+        for i in 2..8 {
+            let [l, r] = m.next();
+            let gain = if i < 4 { 0.5 } else { 2.0 };
+            assert!((l - 0.4 * gain).abs() < 1e-6 && (r + 0.2 * gain).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn duck_is_a_separate_timeline_multiplier_and_seeks_into_the_ramp() {
+        let mut a = track(&[1, 2]);
+        a["clips"][0]["curve"] = json!([[0, 1], [1, 0]]);
+        a["duck"] = json!({"points":[[0,1],[4./48000.,0.2],[6./48000.,1]]});
+        let (_, mut m) = setup(json!([a]), 2, 8, vec![0.4; 8]);
+        m.begin();
+        for (i, level) in [0.6, 0.4, 0.2, 0.6, 1., 1.].iter().enumerate() {
+            let [l, r] = m.next();
+            let gain = (6 - i) as f32 / 8. * level;
+            assert!((l - 0.4 * gain).abs() < 1e-6 && (r + 0.2 * gain).abs() < 1e-6);
+        }
+    }
+
     #[test]
     fn seek_into_fade_overlap_solo_and_exclusive_range_end() {
         let mut a = track(&[1, 2]);
@@ -1083,6 +1352,130 @@ mod tests {
         assert!(t.estimated.load(Acquire));
     }
     #[test]
+    fn count_in_skips_only_the_prefix_and_never_reaches_the_mix() {
+        let (_, mixer) = setup(json!([track(&[1, 2])]), 0, 32, vec![0.2; 8]);
+        let mut state = State::new(mixer.controls.clone());
+        let config: click::Plan = serde_json::from_value(json!({
+            "beats":4, "unit":4,"bpm":120., "bars":1,"level":-12., "continuous":true
+        }))
+        .unwrap();
+        let playback = config.prepare(12, false, None).unwrap();
+        assert_eq!(playback.count, 0);
+        assert_eq!(playback.sample(0), 0.);
+        assert!(playback.sample(24000) > 0.15);
+        let plan = PassClock {
+            from: 12000,
+            frames: 19200,
+            passes: 3,
+        };
+        let repeat = config.prepare(0, true, Some(plan)).unwrap();
+        let pulse = |frame| repeat.sample(repeat.count + frame);
+        assert!(pulse(24012) > 0.15);
+        assert_eq!(pulse(43212), pulse(24012));
+        assert_eq!(pulse(62412), pulse(24012));
+        assert_eq!(pulse(48012), 0.);
+        assert_eq!(pulse(81612), 0.);
+        assert_eq!(pulse(86412), pulse(24012));
+        state.click = Some(config.prepare(0, true, None).unwrap());
+        assert_eq!(state.count_frames(), 96000);
+        let state = Arc::new(state);
+        let mut out = Output {
+            converter: None,
+            offset: 0,
+            hardware_rate: RATE,
+            hardware_frames: 0,
+            state: state.clone(),
+            epoch: Instant::now(),
+            feed: Feed::Live(mixer),
+            monitoring: None,
+            cursor: 0,
+        };
+        let mut samples = vec![0f32; 2 * 96032];
+        for block in samples.chunks_mut(254) {
+            out.callback(block, 2, Duration::ZERO);
+        }
+        assert!(samples[16] > 0.24 && samples[16] == samples[17]);
+        assert!(samples[48024] > 0.15 && samples[48024] < 0.16);
+        assert_eq!(samples[2 * 95999], 0.);
+        assert_eq!(samples[192000], 0.2);
+        assert_eq!(samples[192001], -0.2);
+        assert_eq!(samples[192008], 0.2 + samples[8]);
+        assert_eq!(samples[192016], samples[16]);
+        for i in 0..8 {
+            let measured = &state.samples[(96000 + i) % SCOPE];
+            assert_eq!(measured[0].get(), 0.2);
+            assert_eq!(measured[1].get(), -0.2);
+        }
+        // The ADC begins 220 frames before the DAC. Compensation must not
+        // cut any additional frames off a count-in plus silent input.
+        state.timing.input.store(120, Release);
+        state.timing.output.store(340, Release);
+        let (mut take, mut tx) = Take::new(false).unwrap();
+        for i in 0..96252 {
+            tx.push([if i < 96220 { 0.8 } else { 0. }, 0.]).unwrap();
+        }
+        take.drain(&state);
+        let mut recorded = take.finish(&state, 0).unwrap();
+        assert_eq!(recorded.info.frames, 32);
+        assert_eq!(recorded.info.delay, 0);
+        assert_eq!(recorded.read(0, 32).unwrap(), vec![0u8; 128]);
+    }
+    #[test]
+    fn bounded_capture_waits_for_both_clocks_and_trims_the_device_block() {
+        let mut state = State::new(vec![]);
+        state.capture_limit = 3261;
+        state.timing.input.store(120, Release);
+        state.timing.output.store(300, Release);
+        state.timing.frames.store(3260, Release);
+        assert!(!state.capture_complete(3441, 0));
+        state.timing.frames.store(3261, Release);
+        assert!(!state.capture_complete(3440, 0));
+        assert!(state.capture_complete(3441, 0));
+        let (mut take, mut tx) = Take::new(true).unwrap();
+        for i in 0..4096 {
+            tx.push([i as f32, -(i as f32)]).unwrap();
+        }
+        take.drain(&state);
+        let mut result = take.finish(&state, 0).unwrap();
+        assert_eq!(result.info.frames, 3261);
+        assert_eq!(
+            result.read(0, 1).unwrap(),
+            [180f32, -180.].map(f32::to_le_bytes).as_flattened()
+        );
+        assert_eq!(
+            result.read(3260, 1).unwrap(),
+            [3440f32, -3440.].map(f32::to_le_bytes).as_flattened()
+        );
+    }
+    #[test]
+    fn device_fold_and_dim_leave_meters_and_render_unchanged() {
+        let (plan, mixer) = setup(json!([track(&[1, 2])]), 0, 8, vec![0.2; 8]);
+        let state = Arc::new(State::new(mixer.controls.clone()));
+        let mut out = Output {
+            converter: None,
+            offset: 0,
+            hardware_rate: RATE,
+            hardware_frames: 0,
+            state: state.clone(),
+            epoch: Instant::now(),
+            feed: Feed::Live(mixer),
+            monitoring: None,
+            cursor: 0,
+        };
+        let mut buf = [0f32; 4];
+        state.fold.store(true, Release);
+        out.callback(&mut buf, 2, Duration::ZERO);
+        assert_eq!(buf, [0.; 4]);
+        assert_eq!(state.samples[0][0].get(), 0.2);
+        assert_eq!(state.samples[0][1].get(), -0.2);
+        state.fold.store(false, Release);
+        state.dim.store(true, Release);
+        out.callback(&mut buf, 2, Duration::ZERO);
+        assert!((buf[0] - 0.02).abs() < 1e-6 && (buf[1] + 0.02).abs() < 1e-6);
+        assert!(!plan.options.dim && !plan.options.fold);
+    }
+
+    #[test]
     fn timed_stereo_capture_and_monitor_are_independent_of_playback() {
         let (_, mixer) = setup(json!([track(&[1, 2])]), 3, 8, vec![0.4; 8]);
         let state = Arc::new(State::new(mixer.controls.clone()));
@@ -1090,14 +1483,13 @@ mod tests {
         let (tx, rx) = RingBuffer::new(10);
         let epoch = Instant::now();
         let mut input = Input {
-            converter: None,
-            offset: 0,
+            converters: vec![],
+            sources: vec![0, 1],
             state: state.clone(),
             epoch,
             recording,
             monitoring: Some(tx),
             first: true,
-            stereo: true,
         };
         let mut out = Output {
             converter: None,
@@ -1284,6 +1676,107 @@ mod tests {
         assert!(choose(&devices, true, &p, None).is_none());
     }
     #[test]
+    fn capture_group_reorders_every_input_and_recovers_all_frames_together() {
+        for failed in [false, true] {
+            let mut raw = State::new(vec![]);
+            raw.input_meters = (0..4).map(|_| Value::default()).collect();
+            raw.timing.frames.store(1, Release);
+            let state = Arc::new(raw);
+            let (mut take, recording) = Take::with_channels(4).unwrap();
+            let sources = validate_inputs(&Options {
+                capture_sources: vec![2, 0, 3, 1],
+                ..Default::default()
+            })
+            .unwrap();
+            let mut input = Input {
+                state: state.clone(),
+                sources: sources.clone(),
+                converters: vec![],
+                recording,
+                epoch: Instant::now(),
+                monitoring: None,
+                first: true,
+            };
+            let n = if failed {
+                3013
+            } else if std::env::var_os("STUDIO_LONG_CAPTURE").is_some() {
+                1800 * RATE as usize
+            } else {
+                144053
+            };
+            let fault = tempfile::NamedTempFile::new().unwrap();
+            if failed {
+                take.file =
+                    BufWriter::with_capacity(128, std::fs::File::open(fault.path()).unwrap());
+            }
+            let signal = |at: usize, ch: usize| {
+                if at == 0 || at == n - 1 || at % 48000 == ch * 127 + 3 {
+                    (ch + 1) as f32 / 8.
+                } else {
+                    0.
+                }
+            };
+            let mut pcm = vec![0.; 4044];
+            for pos in (0..n).step_by(1011) {
+                let frames = (n - pos).min(1011);
+                for (i, s) in pcm[..frames * 4].iter_mut().enumerate() {
+                    *s = signal(pos + i / 4, i % 4);
+                }
+                input.callback(&pcm[..frames * 4], 4, Duration::ZERO);
+                take.drain(&state);
+            }
+            drop(input);
+            assert_eq!(state.failed.load(Acquire), failed);
+            for (i, &source) in sources.iter().enumerate() {
+                assert_eq!(state.input_meters[i].take(), signal(0, source));
+            }
+            state.timing.input.store(0, Release);
+            let mut result = take.finish(&state, 0).unwrap();
+            assert_eq!(result.info.channels, 4);
+            assert_eq!(result.info.frames, n);
+            assert_eq!(result.info.flags, if failed { 3 } else { 0 });
+            for pos in (0..n).step_by(32749) {
+                let body = result.read(pos, (n - pos).min(32749)).unwrap();
+                for (i, data) in body.chunks_exact(4).enumerate() {
+                    assert_eq!(data, signal(pos + i / 4, sources[i % 4]).to_le_bytes());
+                }
+            }
+            println!("Verified 4 channels of {n} frames with write failure {failed}");
+        }
+        assert!(validate_inputs(&Options {
+            capture_sources: vec![1, 1],
+            ..Default::default()
+        })
+        .is_err());
+    }
+
+    #[test]
+    fn odd_channel_resampling_flushes_a_common_last_frame() {
+        let state = Arc::new(State::new(vec![]));
+        let (take, recording) = Take::with_channels(3).unwrap();
+        let mut input = Input {
+            state: state.clone(),
+            sources: vec![2, 1, 0],
+            converters: input_converters(44100, 3),
+            recording,
+            epoch: Instant::now(),
+            monitoring: None,
+            first: true,
+        };
+        for _ in 0..100 {
+            input.callback(&[0.125f32, 0.25, 0.375].repeat(441), 3, Duration::ZERO);
+        }
+        drop(input);
+        let mut result = take.finish(&state, 0).unwrap();
+        assert_eq!(result.info.frames, RATE as usize);
+        let row = result.read(24000, 1).unwrap();
+        assert_eq!(row.len(), 12);
+        for (v, s) in [0.375f32, 0.25, 0.125].iter().zip(row.chunks_exact(4)) {
+            assert!((f32::from_le_bytes(s.try_into().unwrap()) - *v).abs() < 0.00001);
+        }
+    }
+
+    #[test]
     fn routes_input_three_and_live_output_three_four_with_different_rates() {
         let (_, mixer) = setup(json!([]), 0, 0, vec![0.; 8]);
         let state = Arc::new(State::new(vec![]));
@@ -1296,9 +1789,8 @@ mod tests {
             recording,
             monitoring: Some(tx),
             first: true,
-            stereo: false,
-            converter: Converter::new(44100, RATE),
-            offset: 2,
+            converters: input_converters(44100, 1),
+            sources: vec![2],
         };
         let mut out = Output {
             state: state.clone(),
@@ -1363,7 +1855,7 @@ mod tests {
     }
     #[test]
     fn disk_bounce_preserves_gaps_headers_and_samples_across_blocks() {
-        for rate in [44100, 48000, 88200, 96000] {
+        for rate in super::bounce::WAV_RATES {
             for bits in [16, 24, 32] {
                 let frames = rate as usize * 3;
                 let stride = bits as usize / 4;
@@ -1391,8 +1883,10 @@ mod tests {
                     }
                 };
                 assert_eq!(value(128), 0.);
-                for i in [65535, 65536, 65537, 131072] {
-                    assert!((value(i) - 0.125).abs() < 1e-5)
+                for i in [rate as usize, 65535, 65536, 65537, 131072] {
+                    if i + 256 < frames {
+                        assert!((value(i) - 0.125).abs() < 1e-5, "{rate} Hz, {bits} bits at frame {i}");
+                    }
                 }
             }
         }

@@ -242,3 +242,111 @@ extern "C" char* au_analyze_spectrum_json(double t0, double t1, int fft_size, in
         return jsonToCString(doc);
     } AU_CATCH_ALL_RET(dupCString("{}"))
 }
+
+// GCC by normalized time-domain energy, then a bounded sample-rate search.
+// Comparing the first and final windows separately is the caller's drift test.
+extern "C" bool au_match_audio(const float* ref, int refCount, int refRate, const float* moving,
+                               int count, int rate, AUAlignment* out) {
+    try {
+        constexpr int hz = 6000;
+        if (!ref || !moving || !out || refRate < 8000 || rate < 8000 || refRate > 192000 || rate > 192000
+            || refCount < refRate/5 || count < rate/5 || refCount > refRate*18 || count > rate*18) return false;
+        const auto n = static_cast<int>(std::min(double(refCount)/refRate, double(count)/rate)*hz);
+        int size = 16;
+        while (size < n*2) size *= 2;
+        std::vector<float> data(size), a(size), ai(size), b(size), bi(size);
+        std::vector<double> energyA(n+1), energyB(n+1);
+        auto transform = [&](const float* src, int count, int sourceRate, std::vector<float>& r,
+                             std::vector<float>& im, std::vector<double>& sum) {
+            const double mean = std::accumulate(src,src+count,0.)/count;
+            double previous = 0, carry = 0;
+            for (int i=0; i<n; ++i) {
+                const int first = static_cast<int>(int64_t(i)*sourceRate/hz);
+                const int end = static_cast<int>(int64_t(i+1)*sourceRate/hz);
+                // Splitting the contribution between bins keeps short clicks
+                // recognizable even when they straddle a 6 kHz boundary.
+                double avg = carry;
+                carry = 0;
+                for (int j=first; j<end; ++j) {
+                    const double sample = (src[j]-mean)/(end-first);
+                    const double weight = (j-first+.5)/(end-first);
+                    avg += sample*(1-weight);
+                    carry += sample*weight;
+                }
+                if (i==n-1) avg += carry;
+                data[i] = float(avg - .95*previous);
+                previous = avg;
+                sum[i+1] = sum[i]+double(data[i])*data[i];
+            }
+            FFT(size,false,data.data(),nullptr,r.data(),im.data());
+            return mean;
+        };
+        const double meanA=transform(ref,refCount,refRate,a,ai,energyA);
+        const double meanB=transform(moving,count,rate,b,bi,energyB);
+        for (int i=0; i<size; ++i) {
+            const auto real = a[i]*b[i] + ai[i]*bi[i];
+            ai[i] = ai[i]*b[i] - a[i]*bi[i];
+            a[i] = real;
+        }
+        FFT(size,true,a.data(),ai.data(),data.data(),bi.data());
+        const int maxLag = std::min(hz*12, n*3/4);
+        auto strength = [&](int lag) {
+            const int x = std::max(0,lag), y = std::max(0,-lag);
+            const double e1 = energyA[n-y]-energyA[x], e2 = energyB[n-x]-energyB[y];
+            if (e1 < energyA[n]*0.07 || e2 < energyB[n]*0.07 || !(e1*e2>1e-14)) return 0.;
+            const double coverage=std::sqrt(e1/energyA[n]*e2/energyB[n]);
+            return std::clamp(double(data[lag<0?size+lag:lag])/std::sqrt(e1*e2),-1.,1.)*(.5+.5*coverage);
+        };
+        int winner=0;
+        double best=0,runner=0;
+        for (int i=-maxLag; i<=maxLag; ++i) {
+            const auto v = strength(i);
+            if (std::abs(v)>std::abs(best)) { best=v; winner=i; }
+        }
+        for (int i=-maxLag; i<=maxLag; ++i)
+            if (std::abs(i-winner)>hz/50) runner=std::max(runner,std::abs(strength(i)));
+        const auto coarse = int(std::round(double(winner)*rate/hz));
+        int aligned=coarse;
+        double refined=0;
+        const int radius = (rate + hz - 1)/hz + 2;
+        // A fixed stride can miss a one-sample slate entirely. Pick the
+        // strongest sample in each interval before refining the offset.
+        const int stride = std::max(1,count/36000);
+        std::vector<int> peaks;
+        peaks.reserve((count+stride-1)/stride);
+        for (int i=0; i<count; i+=stride) {
+            int pick=i;
+            for (int j=i+1; j<std::min(i+stride,count); ++j)
+                if (std::abs(moving[j]-meanB)>std::abs(moving[pick]-meanB)) pick=j;
+            peaks.push_back(pick);
+        }
+        for (int lag=coarse-radius; lag<=coarse+radius; ++lag) {
+            double ab=0,aa=0,bb=0;
+            for (int j : peaks) {
+                if (j+lag<0) continue;
+                const double u = double(j+lag)*refRate/rate;
+                const int i = int(u);
+                if (i>=refCount) break;
+                const double x = ref[i] + (ref[std::min(i+1,refCount-1)]-ref[i])*(u-i) - meanA;
+                const double y = moving[j]-meanB;
+                aa+=x*x; bb+=y*y; ab+=x*y;
+            }
+            const auto value = aa*bb>1e-14 ? ab/std::sqrt(aa*bb) : 0;
+            if (std::abs(value)>std::abs(refined)) { refined=value; aligned=lag; }
+        }
+        const auto confidence = std::min(1.,std::max(std::abs(refined),std::abs(best))) *
+            std::clamp((std::abs(best)-runner)/.18,0.,1.);
+        // Centre the audition on shared audio, not an arbitrary silent
+        // lead-in at the beginning of the chosen window.
+        double strongest=0, anchor=0;
+        for (const int j : peaks) {
+            if (j+aligned<0) continue;
+            const int i=int(std::llround(double(j+aligned)*refRate/rate));
+            if (i>=refCount) break;
+            const double v=std::abs((ref[i]-meanA)*(moving[j]-meanB));
+            if (v>strongest) { strongest=v; anchor=double(i)/refRate; }
+        }
+        *out = {double(aligned)/rate,confidence,(std::abs(refined)>=.32?refined:best)<0,anchor};
+        return true;
+    } AU_CATCH_ALL_RET(false)
+}

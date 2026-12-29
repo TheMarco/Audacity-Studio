@@ -17,6 +17,7 @@
 #include "au3-mixer/AudioIOSequences.h"
 #include "PlaybackSchedule.h" // member variable
 #include "RingBuffer.h"
+#include "DeviceMonitor.h"
 #include "au3-utility/LockFreeQueue.h"
 
 #include <atomic>
@@ -38,6 +39,7 @@ class wxArrayString;
 class AudioIOBase;
 class AudioIO;
 class Mixer;
+class StudioBusMixer;
 class OtherPlayableSequence;
 class RealtimeEffectState;
 class Resample;
@@ -104,6 +106,7 @@ class AudioIOExt;
 class AUDIO_IO_API AudioIoCallback /* not final */ : public AudioIOBase
 {
 public:
+    DeviceMonitor deviceMonitor;
     AudioIoCallback();
     ~AudioIoCallback() override;
 
@@ -253,6 +256,15 @@ public:
     std::vector<TrackChannelInfo> mCaptureChannelLayout;
     std::vector<std::vector<size_t> > mTrackChannelSourceMap;
     bool mCaptureNeedsMixdown{ false };
+    bool AssignCaptureInputs(const std::vector<size_t>& sources, size_t channelCount) {
+        if (sources.size() != mCaptureChannelLayout.size()) return false;
+        for (size_t ch : sources) if (ch >= channelCount) return false;
+        mCaptureNeedsMixdown = false;
+        mTrackChannelSourceMap.resize(sources.size());
+        for (size_t i = 0; i < sources.size(); ++i)
+            mTrackChannelSourceMap[i].assign(1, sources[i]);
+        return true;
+    }
     //!Buffers that hold outcome of transformations applied to each individual sample source.
     //!Number of buffers equals to the sum of number all source channels.
     std::vector<std::vector<float> > mProcessingBuffers;
@@ -271,6 +283,7 @@ public:
     std::vector<float*> mScratchPointers; //!< pointing into mScratchBuffers
 
     std::vector<std::unique_ptr<Mixer> > mPlaybackMixers;
+    std::unique_ptr<StudioBusMixer> mStudioBuses;
 
     std::atomic<float> mMixerOutputVol{ 1.0 };
     std::atomic<float> mSoftwareRecordGain{ 1.0 };
@@ -311,6 +324,7 @@ public:
     double mCaptureRate{};
     unsigned long long mLostSamples{ 0 };
     unsigned long long mCapturedFrames{ 0 };
+    unsigned long long mCaptureLimit{ 0 };
     // Missing input before the recording starts has already been discarded.
     std::atomic<size_t> mLostLeadInFrames{ 0 };
     std::atomic<unsigned> mCaptureBlocks{ 0 };

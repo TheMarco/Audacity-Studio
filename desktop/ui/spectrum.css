@@ -296,3 +296,9 @@ dialog.spx .spx-nnote {
     height: 220px;
   }
 }
+dialog.spx:not(.painting) :is(.spx-brush,.spx-solo),
+dialog.spx.painting :is(.spx-fields,.spx-gainrow,.spx-noise,.spx-hint,.spx-reset,.spx-zoom){display:none}
+dialog.spx .spx-brush{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+dialog.spx .spx-brush label{display:flex;align-items:center;gap:5px;color:#d6dbe3}
+dialog.spx .spx-brush input{width:78px}
+dialog.spx .spx-brush [aria-pressed=true]{background:#266cc5}

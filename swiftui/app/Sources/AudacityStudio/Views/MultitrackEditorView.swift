@@ -162,6 +162,7 @@ struct MultitrackEditorView: View {
     @Bindable var store: StudioStore
     @State private var hoverTimeSec: Double? = nil
     @State private var isDropTargeted: Bool = false
+    @State private var fileLanding: CGPoint?
     @State private var hScrollOffset: CGFloat = 0
     @State private var timelineViewportWidth: CGFloat = 1040
     @State private var dragTargetTrackId: Int64? = nil
@@ -361,6 +362,7 @@ struct MultitrackEditorView: View {
                                                         store: store,
                                                         track: track,
                                                         timelineWidth: timelineWidth,
+                                                        viewport: hScrollOffset...(hScrollOffset+vpW),
                                                         height: lane.height
                                                     )
                                                 }
@@ -402,6 +404,23 @@ struct MultitrackEditorView: View {
                                         )
                                     }
                                     .frame(width: timelineWidth, height: totalLanesHeight, alignment: .topLeading)
+                                    .overlay(alignment: .topLeading) {
+                                        if let point = fileLanding {
+                                            let lane = lanes.first { $0.track.isWave && point.y >= $0.top && point.y < $0.bottom }
+                                            let time = dropTime(point.x)
+                                            let label = (lane?.track.name ?? "New track") + " · " + store.formatTime(time)
+                                            FileLanding(label: label, height: lane?.height ?? 60)
+                                                .offset(x: time * store.pixelsPerSecond, y: lane?.top ?? max(0, totalLanesHeight - 64))
+                                        }
+                                    }
+                                    .contentShape(Rectangle())
+                                    .onDrop(of: [.fileURL], delegate: TimelineFileTarget(
+                                        update: { fileLanding = $0 },
+                                        accept: { providers, point in
+                                            let lane = lanes.first { $0.track.isWave && point.y >= $0.top && point.y < $0.bottom }
+                                            return handleFileDrop(providers, at: dropTime(point.x), on: lane?.id)
+                                        }
+                                    ))
                                 }
                                 .coordinateSpace(name: "mtHScroll")
                                 .background(StudioTheme.bgCanvas)
@@ -504,10 +523,16 @@ struct MultitrackEditorView: View {
 
             HStack(spacing: 2) {
                 ProIconButton(systemName: "grid", isActive: store.snapEnabled, size: 27,
-                              helpText: "Snap to Grid (G) · Hold Option to bypass when moving or trimming") { store.snapEnabled.toggle() }
+                              helpText: "Snap (G) · Hold Option to bypass when moving or trimming") { store.snapEnabled.toggle() }
                 Menu {
+                    Toggle("Clip Edges", isOn: $store.snapToEdges)
+                    Toggle("Markers", isOn: $store.snapToCues)
+                    Toggle("Playhead", isOn: $store.snapToPlayhead)
+                    Toggle("Grid", isOn: $store.snapToGrid)
+                    Divider()
                     ForEach(SnapDivision.allCases, id: \.rawValue) { division in
                         Button {
+                            store.snapToGrid = true
                             store.snapDivision = division
                             store.snapEnabled = true
                         } label: {
@@ -519,15 +544,16 @@ struct MultitrackEditorView: View {
                         }
                     }
                 } label: {
-                    Text(store.snapDivision.label)
+                    Text(store.snapToGrid ? store.snapDivision.label : "Snap")
                         .monospacedDigit()
                         .foregroundStyle(store.snapEnabled ? StudioTheme.textPrimary : StudioTheme.textMuted)
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .accessibilityLabel("Grid spacing")
-                .help("Snap to note division · \(store.snapDivision.label)")
+                .help("Choose snap targets and musical grid")
             }
+            ClearSoloButton(store: store)
 
             ProIconButton(
                 systemName: "waveform.path.ecg.rectangle",
@@ -544,8 +570,11 @@ struct MultitrackEditorView: View {
 
             if (store.selectedTrack?.clips?.count ?? 0) > 1 {
                 ProIconButton(systemName: "line.diagonal.arrow", size: 25, iconSize: 11,
-                              helpText: "Equal-Power Crossfade Across Clips") {
-                    store.crossfadeSelection(equalPower: true)
+                              helpText: "Edit crossfade across adjacent clips") {
+                    if let track = store.selectedTrack {
+                        let s = store.snapshot.selection
+                        store.showTransition(track, at: s.hasTimeRange ? (s.t0+s.t1)/2 : store.telemetry.playhead)
+                    }
                 }
             }
             if store.snapshot.selection.hasTimeRange {
@@ -640,6 +669,8 @@ struct MultitrackEditorView: View {
             .padding(.top, 24)
 
             HStack(spacing: 13) {
+                Button("Open Recent…") { store.showingRecents = true }
+                Divider().frame(height: 13)
                 Button("New Stereo Track") { store.addWaveTrack(channels: 2) }
                 Divider().frame(height: 13)
                 Button("Load Demo Session") { store.createStarterSession() }
@@ -698,15 +729,31 @@ struct MultitrackEditorView: View {
         }
     }
 
-    private func handleFileDrop(_ providers: [NSItemProvider]) -> Bool {
-        for p in providers {
-            p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let data = item as? Data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    Task { @MainActor in
-                        store.importAudioURL(url, targetTrackId: -1, insertTime: store.telemetry.playhead)
+    private func dropTime(_ x: CGFloat) -> Double {
+        store.snappedTime(max(0, x / max(0.001, store.pixelsPerSecond)), bypass: NSEvent.modifierFlags.contains(.option))
+    }
+
+    private func handleFileDrop(_ providers: [NSItemProvider], at position: Double? = nil, on lane: Int64? = nil) -> Bool {
+        guard !providers.isEmpty, !store.telemetry.hasRecordingTake else { return false }
+        let start = position ?? (store.snapshot.tracks.isEmpty ? 0 : store.telemetry.playhead)
+        Task { @MainActor in
+            var urls: [URL] = []
+            // Read in drag order, independent of file provider completion time.
+            for provider in providers {
+                let url: URL? = await withCheckedContinuation { continuation in
+                    provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                        if let data = item as? Data {
+                            continuation.resume(returning: URL(dataRepresentation: data, relativeTo: nil))
+                        } else { continuation.resume(returning: item as? URL) }
                     }
                 }
+                guard let url, url.isFileURL else {
+                    store.errorMessage = "A dropped file is unavailable. No audio was inserted."
+                    return
+                }
+                urls.append(url)
             }
+            store.placement = MediaPlacement(files: urls, at: start, lane: lane)
         }
         return true
     }
@@ -1101,10 +1148,18 @@ private struct TrackHeaderView: View {
                                     draftName = track.name
                                     isEditingName = true
                                 }
+                                .draggable(store.trackDragPrefix + String(track.id)) { Text(track.name).padding(8) }
+                                .help("Drag the name to reorder · Double-click to rename")
                         }
 
                         Spacer(minLength: 2)
 
+                        if let end = track.frozenUntil {
+                            Button { store.toggleFreeze(track) } label: {
+                                Image(systemName:"snowflake").foregroundStyle(.cyan)
+                            }.buttonStyle(.plain)
+                            .help("Frozen through " + store.formatTime(end) + " · Click to unfreeze")
+                        }
                         Text((track.channels ?? 2) == 1 ? "M" : "ST")
                             .font(StudioTheme.scaleFont.weight(.semibold))
                             .foregroundStyle(StudioTheme.textMuted)
@@ -1137,12 +1192,9 @@ private struct TrackHeaderView: View {
                         studioToggleBtn("M", active: track.mute ?? false, activeColor: StudioTheme.muteOrange) {
                             store.toggleMute(track.id)
                         }
-                        studioToggleBtn("S", active: track.solo ?? false, activeColor: StudioTheme.soloYellow, darkTextOnActive: true) {
-                            store.toggleSolo(track.id)
-                        }
+                        SoloControl(store: store, track: track)
                         studioToggleBtn("R", active: store.armedTrackIds.contains(track.id), activeColor: StudioTheme.recordRed) {
-                            if store.armedTrackIds.contains(track.id) { store.armedTrackIds.remove(track.id) }
-                            else { store.armedTrackIds = [track.id] }
+                            store.toggleArm(track)
                         }
                         TrackMonitorToggleButton(store: store, telemetry: store.telemetry, trackId: track.id, isSelected: isSelected)
 
@@ -1238,8 +1290,11 @@ private struct TrackHeaderView: View {
                 store.selectOnlyWaveTrack(track.id)
             }
         }
+        .modifier(TrackDropTarget(store: store, track: track))
         .contextMenu {
+            TrackOrderControls(store: store, track: track)
             if track.isWave {
+                Divider()
                 Button("Inspect Track") {
                     store.selectOnlyWaveTrack(track.id)
                     store.openInspector()
@@ -1249,11 +1304,17 @@ private struct TrackHeaderView: View {
                     store.switchEditorMode(.waveform)
                 }
                 Divider()
+                Button(track.frozenUntil == nil ? "Freeze Track…" : "Unfreeze Track") {
+                    store.toggleFreeze(track)
+                }.disabled(track.clips?.isEmpty != false || store.telemetry.hasRecordingTake)
                 Button("Duplicate Track") { store.duplicateTrack(track.id) }
                 if (track.channels ?? 1) == 2 {
                     Button("Mix Stereo Down to Mono") { store.mixToMono(track.id) }
                     Button("Split Stereo Track to 2 Mono Tracks") { store.splitStereo(track.id) }
                     Button("Swap Stereo Channels") { store.swapChannels(track.id) }
+                } else {
+                    Button("Make Stereo Pair…") { store.arranging = .stereo(track) }
+                        .disabled(store.telemetry.hasRecordingTake)
                 }
                 Button("Join All Clips on Track") { store.joinClips(trackId: track.id, entireTrack: true) }
                 Menu("Track Color") {
@@ -1445,7 +1506,7 @@ private struct WaveTrackLaneView: View {
                     track: track,
                     clip: clip,
                     laneYOrigin: laneYOrigin,
-                    isAudiblyMuted: isAudiblyMuted,
+                    isAudiblyMuted: isAudiblyMuted || clip.muted == true,
                     visibleX0: visibleX0,
                     visibleX1: visibleX1,
                     laneHeight: height,
@@ -1486,6 +1547,7 @@ private struct MultitrackClipView: View {
     @State private var hoveringClip = false
     @State private var moveStart: Double?
     @State private var constrainedMove = false
+    @State private var snapLanding: SnapLanding?
     @State private var incompatibleTrack = false
     @State private var bypassSnap = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1498,7 +1560,7 @@ private struct MultitrackClipView: View {
     @State private var clipSelectOriginSec: Double? = nil
 
     private var accent: Color { StudioTheme.trackColor(clip.colorIndex) }
-    private var isSelected: Bool { store.selectedClipId == clip.id && store.selectedTrackId == track.id }
+    private var isSelected: Bool { store.linked(track, clip) }
     private var showSpectral: Bool { store.showSpectralDisplay || store.expandedSpectralTracks.contains(track.id) }
     private var showAutomation: Bool { store.activeTool == .envelope || store.expandedAutomationTracks.contains(track.id) }
 
@@ -1506,8 +1568,12 @@ private struct MultitrackClipView: View {
     private var previewStartSec: Double {
         guard trimLeftDeltaPx != 0 else { return clip.start }
         let dt = Double(trimLeftDeltaPx / max(0.01, store.pixelsPerSecond))
-        let requested = store.snappedTime(clip.start + dt, bypass: bypassSnap)
+        let requested = store.landing(at: clip.start + dt, excluding: clip.id, bypass: bypassSnap).start
         return max(track.trimBounds(for: clip).lowerBound, min(clip.end - 1 / trackSampleRate, requested))
+    }
+
+    private var loopTail: Bool {
+        clip.loopCell == true && track.loopCells(containing: clip).last?.id == clip.id
     }
 
     private var previewEndSec: Double {
@@ -1516,7 +1582,10 @@ private struct MultitrackClipView: View {
         if store.activeTool == .stretch {
             return track.stretchEnd(for: clip, delta: dt)
         }
-        let requested = store.snappedTime(clip.end + dt, bypass: bypassSnap)
+        let requested = store.landing(at: clip.end + dt, excluding: clip.id, bypass: bypassSnap).start
+        if loopTail, let first = track.loopCells(containing: clip).first {
+            return min(86400, max(first.end, requested))
+        }
         return max(clip.start + 1 / trackSampleRate, min(track.trimBounds(for: clip).upperBound, requested))
     }
 
@@ -1536,14 +1605,14 @@ private struct MultitrackClipView: View {
                 let message = track.channels == 1 ? "Use a mono track" : "Use a stereo track"
                 return TimelineGuide(time: moveStart, title: message, value: "", blocked: true)
             }
-            time = moveStart
-            action = constrainedMove ? "Clip edge" : "Move"
+            time = constrainedMove ? moveStart : snapLanding?.anchor ?? moveStart
+            action = constrainedMove ? "Clip edge" : snapLanding?.label ?? "Move"
         } else if trimLeftDeltaPx != 0 {
             time = previewStartSec
             action = "Trim in"
         } else if trimRightDeltaPx != 0 {
             time = previewEndSec
-            action = store.activeTool == .stretch ? "Stretch" : "Trim out"
+            action = store.activeTool == .stretch ? "Stretch" : loopTail ? "Loop end" : "Trim out"
         } else if fadeInPreviewSec > 0 || fadeOutPreviewSec > 0 {
             let fadeIn = fadeInPreviewSec > 0
             let duration = fadeIn ? fadeInPreviewSec : fadeOutPreviewSec
@@ -1638,6 +1707,23 @@ private struct MultitrackClipView: View {
                     .fill(isAudiblyMuted ? StudioTheme.textMuted : accent)
                     .frame(width: 5.5, height: 5.5)
 
+                if (clip.takeFolders ?? 0) > 0 {
+                    Image(systemName:"square.stack.3d.up").font(.caption2).help("Recorded takes · Right-click to choose")
+                }
+                if let insert = clip.clipRack {
+                    let bypass = ClipInsertChain.decode(insert)?.bypass == true
+                    Text(bypass ? "FX OFF" : "FX")
+                        .font(.caption2.bold()).foregroundStyle(bypass ? .secondary : .primary)
+                        .padding(.horizontal, 4).background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 3))
+                        .help("Clip effects · Right-click to edit")
+                }
+                if clip.loopCell == true {
+                    Image(systemName: "repeat").font(.caption2).help("Loop · Drag the final edge to resize")
+                } else if (clip.groupId ?? -1) >= 0 {
+                    Image(systemName: store.suspendGroups ? "link.badge.plus" : "link")
+                        .font(.caption2).opacity(store.suspendGroups ? 0.4 : 1)
+                }
+                if clip.timeLocked == true { Image(systemName: "lock.fill").font(.caption2).help("Locked in time") }
                 Text(clip.name.isEmpty ? track.name : clip.name)
                     .font(StudioTheme.captionFont)
                     .foregroundStyle(.white.opacity(isAudiblyMuted ? 0.52 : 0.94))
@@ -1682,7 +1768,11 @@ private struct MultitrackClipView: View {
             }
             .contentShape(Rectangle())
             .onHover { hoveringHeader = $0 }
-            .help("Select clip · Drag to move · Option-drag to bypass the grid")
+            .help("Double-click to rename · Drag to move · Option-drag to bypass snapping")
+            .onTapGesture(count: 2) {
+                if clip.transitionShape != nil { store.showTransition(track, at: (clip.start+clip.end)/2) }
+                else if !store.telemetry.hasRecordingTake { store.arranging = .rename(track, clip) }
+            }
             .studioCursor(moveStart != nil ? .closedHand : (store.activeTool == .move || store.activeTool == .slip ? .openHand : .arrow))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(clip.name.isEmpty ? track.name : clip.name)
@@ -1694,17 +1784,13 @@ private struct MultitrackClipView: View {
                 store.openInspector()
             }
             .onTapGesture {
-                store.selectOnlyWaveTrack(track.id)
-                store.selectedClipId = clip.id
+                store.selectPart(track, clip, extending: NSEvent.modifierFlags.contains(.command))
             }
             .gesture(
                 DragGesture(minimumDistance: 2, coordinateSpace: .global)
                     .onChanged { val in
-                        guard store.activeTool == .move || store.activeTool == .slip else { return }
-                        if !isSelected {
-                            store.selectOnlyWaveTrack(track.id)
-                            store.selectedClipId = clip.id
-                        }
+                        guard clip.timeLocked != true, store.activeTool == .move || store.activeTool == .slip else { return }
+                        if !isSelected { store.selectPart(track, clip) }
                         if store.activeTool == .slip {
                             let rawDt = Double(val.translation.width / pps)
                             slipPreviewSec = max(-clip.trimRight, min(clip.trimLeft, rawDt))
@@ -1715,14 +1801,18 @@ private struct MultitrackClipView: View {
                             bypassSnap = NSEvent.modifierFlags.contains(.option)
                             dragOffsetY = val.translation.height
                             let probeY = laneYOrigin + laneHeight * 0.5 + val.translation.height
-                            let hoveredTrack = resolveTrackAtY(probeY)
+                            let multi = store.selectedParts(track, clip).count > 1
+                            let hoveredTrack = multi ? track.id : resolveTrackAtY(probeY)
+                            if multi { dragOffsetY = 0 }
                             dragTargetTrackId = (hoveredTrack != track.id) ? hoveredTrack : nil
                             let destination = dragTargetTrackId.flatMap { id in
                                 store.snapshot.tracks.first { $0.id == id }
                             } ?? track
-                            let requested = store.snappedTime(clip.start + Double(val.translation.width / pps), bypass: bypassSnap)
+                            let landing = store.landing(at: clip.start + Double(val.translation.width / pps), moving: clip, bypass: bypassSnap)
+                            snapLanding = landing
+                            let requested = landing.start
                             incompatibleTrack = destination.channels != track.channels
-                            let resolved = incompatibleTrack ? requested :
+                            let resolved = incompatibleTrack || multi ? requested :
                                 destination.previewStart(for: clip, requested: requested, sameTrack: destination.id == track.id)
                             moveStart = resolved
                             constrainedMove = abs(requested - resolved) > 0.5 / trackSampleRate
@@ -1732,6 +1822,7 @@ private struct MultitrackClipView: View {
                         let dt = Double(val.translation.width / pps)
                         let destTrack = dragTargetTrackId
                         let landing = moveStart
+                        snapLanding = nil
                         moveStart = nil
                         dragOffsetY = 0
                         slipPreviewSec = 0
@@ -1741,7 +1832,7 @@ private struct MultitrackClipView: View {
                             incompatibleTrack = false
                             return
                         }
-                        guard store.activeTool == .move || store.activeTool == .slip else { return }
+                        guard clip.timeLocked != true, store.activeTool == .move || store.activeTool == .slip else { return }
                         if store.activeTool == .slip {
                             store.slipClip(trackId: track.id, clipId: clip.id, deltaSeconds: dt)
                         } else {
@@ -1753,7 +1844,7 @@ private struct MultitrackClipView: View {
 
             // Clip Audio Body: Fixed Tile-Cached Stereo Metal GPU Waveform (+ Optional Spectrogram)
             let wfTotalH = showSpectral ? bodyH * 0.52 : bodyH
-            let showEdgeHandles = clipWidth >= 28 && store.activeTool != .razor && store.activeTool != .razorAll && store.activeTool != .envelope && store.activeTool != .spectralBox
+            let showEdgeHandles = clip.timeLocked != true && clipWidth >= 28 && store.activeTool != .razor && store.activeTool != .razorAll && store.activeTool != .envelope && store.activeTool != .spectralBox
             let showFadeHandles = clipWidth >= 56 && store.activeTool != .razor && store.activeTool != .razorAll && store.activeTool != .envelope && store.activeTool != .spectralBox
 
             ZStack(alignment: .topLeading) {
@@ -1856,6 +1947,8 @@ private struct MultitrackClipView: View {
                                             let newDur = target - clip.start
                                             let ratio = clip.stretchRatio * (newDur / max(1 / trackSampleRate, clip.duration))
                                             store.setClipStretch(trackId: track.id, clipId: clip.id, ratio: ratio)
+                                        } else if loopTail, let first = track.loopCells(containing: clip).first {
+                                            store.setClipLoop(track, clip, duration: target - first.start)
                                         } else {
                                             store.trimClipRight(trackId: track.id, clipId: clip.id, newEnd: target)
                                         }
@@ -1990,6 +2083,8 @@ private struct MultitrackClipView: View {
         .offset(x: clipX, y: 3 + (abs(dragOffsetY) > 12 ? dragOffsetY : 0))
         .zIndex(moveStart != nil ? 10 : 0)
         .contextMenu {
+            ClipArrangementMenu(store: store, track: track, clip: clip)
+            Divider()
             Button("Inspect Clip") {
                 store.selectOnlyWaveTrack(track.id)
                 store.selectedClipId = clip.id
@@ -2010,6 +2105,28 @@ private struct MultitrackClipView: View {
                 .disabled(store.telemetry.hasRecordingTake)
             Divider()
             Button("Split Clip at Playhead (Razor)") { store.razorSplit(trackId: track.id, at: store.telemetry.playhead) }
+            Button("Punch Recording & Loop Takes…") {
+                store.selectPart(track,clip)
+                store.activeSheet = .punchRecording
+            }.disabled(store.telemetry.hasRecordingTake)
+            if (clip.takeFolders ?? 0) > 0 {
+                Button("Choose Takes…") {
+                    store.selectPart(track,clip)
+                    store.activeSheet = .takeEditor
+                }.disabled(store.telemetry.hasRecordingTake)
+            }
+            Button("Clip Effects…") {
+                store.selectPart(track, clip)
+                store.activeSheet = .clipInserts
+            }.disabled(store.telemetry.hasRecordingTake)
+            Button("Fit to Duration…") {
+                store.selectPart(track, clip)
+                store.activeSheet = .fitBed
+            }.disabled(store.telemetry.hasRecordingTake)
+            Button(clip.loopCell == true ? "Edit Loop…" : "Loop Clip…") {
+                store.selectPart(track, clip)
+                store.activeSheet = .clipLoop
+            }.disabled(store.telemetry.hasRecordingTake)
             Button("Duplicate Clip") { store.duplicateClip(trackId: track.id, clipId: clip.id) }
             Menu("Fade In") {
                 Button("0.25s Cosine S-Curve") { store.applyClipFadeIn(trackId: track.id, clipId: clip.id, duration: 0.25, curve: 1) }
@@ -2192,11 +2309,69 @@ private struct EnvelopeOverlayView: View {
 // Marker / Label Track Lane
 // ============================================================================
 
+// A transcript can contain tens of thousands of cues. Construct just
+// the badges that fit in this viewport and expand them as the user zooms.
+struct VisibleCue: Identifiable {
+    let label: LabelModel
+    var id: Int64 { label.id }
+    var count = 1
+    var lastStart: Double
+    var end: Double
+    var x: CGFloat
+    var width: CGFloat
+    var title: String {
+        guard count > 1 else { return label.title }
+        return "\(count) cues"
+    }
+    static func layout(_ labels: [LabelModel], viewport: ClosedRange<CGFloat>, scale: CGFloat) -> [Self] {
+        guard scale.isFinite, scale > 0 else { return [] }
+        let first = max(0,viewport.lowerBound), last = viewport.upperBound
+        var result = [Self]()
+        for label in labels {
+            let start = CGFloat(label.t0)*scale
+            if start > last { continue }
+            let right = max(start+86, CGFloat(label.t1)*scale)
+            if right < first { continue }
+            // A partly visible word at the left edge keeps its actual
+            // position relative to the next word as the timeline scrolls.
+            let x = max(first-90,start)
+            if let prev = result.last, x-prev.x < 90 {
+                let i = result.count-1
+                result[i].count += 1
+                result[i].lastStart = max(prev.lastStart,label.t0)
+                result[i].end = max(prev.end,label.t1)
+                result[i].width = 86
+                continue
+            }
+            if let previous = result.last {
+                result[result.count-1].width = min(previous.width,x-previous.x-4)
+            }
+            result.append(Self(label:label,lastStart:label.t0,end:label.t1,x:x,
+                               width:min(max(86, (label.t1 > label.t0 ? right-x : 166)),last-first)))
+        }
+        return result
+    }
+}
+
 private struct LabelTrackLaneView: View {
     @Bindable var store: StudioStore
     let track: TrackModel
     let timelineWidth: CGFloat
+    let viewport: ClosedRange<CGFloat>
     let height: CGFloat
+
+    private func select(_ item: VisibleCue) {
+        if item.count == 1 { store.jumpToCue(item.label); return }
+        if item.lastStart == item.label.t0 {
+            store.jumpToCue(item.label)
+            store.revealSidebar(.markers)
+            return
+        }
+        let start = item.label.t0
+        store.setSelection(t0:start,t1:item.end)
+        store.seek(to:start)
+        store.zoomToSelection()
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -2210,37 +2385,35 @@ private struct LabelTrackLaneView: View {
                     store.seek(to: t)
                 }
 
-            ForEach(track.labels ?? []) { lbl in
-                let x = CGFloat(lbl.t0) * store.pixelsPerSecond
-                let isRange = (lbl.t1 - lbl.t0) > 0.001
-                let rangeW = CGFloat(max(0, lbl.t1 - lbl.t0)) * store.pixelsPerSecond
-                let w = isRange ? max(36, rangeW) : 92
-                HStack(spacing: 4) {
-                    Image(systemName: "bookmark.fill")
-                        .font(.system(size: 9))
-                        .foregroundStyle(StudioTheme.soloYellow)
-                    Text(lbl.title)
-                        .font(StudioTheme.captionFont)
-                        .foregroundStyle(.white.opacity(0.92))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 7)
-                .frame(minWidth: min(w, 72), maxWidth: isRange ? w : 180, maxHeight: 20, alignment: .leading)
-                .background(StudioTheme.soloYellow.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(StudioTheme.soloYellow.opacity(0.65), lineWidth: 0.75))
-                .offset(x: x, y: (height - 20) / 2)
-                .onTapGesture {
-                    if lbl.t1 > lbl.t0 + 0.001 {
-                        store.setSelection(t0: lbl.t0, t1: lbl.t1)
-                    } else {
-                        store.setSelection(t0: lbl.t0, t1: lbl.t0)
+            ForEach(VisibleCue.layout(track.labels ?? [],viewport:viewport,scale:store.pixelsPerSecond)) { item in
+                let lbl = item.label
+                let tint = lbl.cueKind == 3 ? Color.mint : StudioTheme.soloYellow
+                Button { select(item) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName:item.count > 1 ? "rectangle.stack.fill" :
+                                (lbl.cueKind == 3 ? "quote.bubble.fill" : "bookmark.fill"))
+                            .font(.system(size:9)).foregroundStyle(tint)
+                        Text(item.title)
+                            .font(StudioTheme.captionFont)
+                            .foregroundStyle(.white.opacity(0.92))
+                            .lineLimit(1)
                     }
-                    store.seek(to: lbl.t0)
+                    .padding(.horizontal,7)
+                    .frame(width:item.width,height:21,alignment:.leading)
+                    .background(tint.opacity(0.18),in:RoundedRectangle(cornerRadius:4))
+                    .overlay(RoundedRectangle(cornerRadius:4).strokeBorder(tint.opacity(0.6),lineWidth:0.75))
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help(item.count > 1 ? "Show these \(item.count) cues" : lbl.title)
+                .offset(x:item.x,y:(height-21)/2)
                 .contextMenu {
-                    Button("Jump to Marker") { store.seek(to: lbl.t0) }
-                    Button("Delete Marker", role: .destructive) {
-                        store.deleteMarker(trackId: track.id, labelId: lbl.id)
+                    if item.count > 1 {
+                        Button("Show \(item.count) Cues") { select(item) }
+                        Button("Browse Markers") { store.revealSidebar(.markers) }
+                    } else {
+                        Button("Jump to Marker") { store.seek(to:lbl.t0) }
+                        Button("Delete Marker",role:.destructive) { store.deleteMarker(trackId:track.id,labelId:lbl.id) }
                     }
                 }
             }

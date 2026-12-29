@@ -175,7 +175,7 @@ struct AudacityStudioApp: App {
     var body: some Scene {
         WindowGroup("Audacity Studio") {
             StudioRootWorkspaceView(store: store)
-                .navigationTitle(store.snapshot.projectName + (store.snapshot.dirty || store.telemetry.recordingPending ? " — Edited" : ""))
+                .navigationTitle(store.documentName + (store.snapshot.dirty || store.telemetry.recordingPending ? " — Edited" : ""))
                 .preferredColorScheme(.dark)
                 .frame(minWidth: 1180, minHeight: 740)
                 .background(WorkspaceWindow(appDelegate: appDelegate))
@@ -183,7 +183,7 @@ struct AudacityStudioApp: App {
                     updates.start()
                     appDelegate.onShouldTerminate = { [store] action in
                         MainActor.assumeIsolated {
-                            store.confirmDiscardUnsavedChangesIfNeeded(actionName: action)
+                            store.confirmAllDocuments(actionName: action)
                         }
                     }
                     appDelegate.onTerminate = { [store, updates] in
@@ -194,11 +194,13 @@ struct AudacityStudioApp: App {
                     }
                     if appDelegate.keyMonitor == nil {
                         appDelegate.keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [store] ev in
+                            if MainActor.assumeIsolated({ store.commandBoard.capture?(ev) == true }) { return nil }
                             // Never steal DAW shortcuts while a modal sheet is open or typing in text fields!
                             let blocked: Bool = MainActor.assumeIsolated {
                                 isModalOrSheetActive(store) || isEditingText(in: ev.window)
                             }
                             if blocked { return ev }
+                            if MainActor.assumeIsolated({ store.commandBoard.handle(ev, store: store) }) { return nil }
 
                             let mods = ev.modifierFlags.intersection([.command, .control, .option])
                             let hasShift = ev.modifierFlags.contains(.shift)
@@ -207,6 +209,10 @@ struct AudacityStudioApp: App {
                             // Command-modified Audacity shortcuts that complement menu shortcuts
                             if mods == .command {
                                 let ch = ev.charactersIgnoringModifiers?.lowercased() ?? ""
+                                if ch == "w" && !hasShift && MainActor.assumeIsolated({ store.documentOrder.count > 1 }) {
+                                    MainActor.assumeIsolated { store.closeDocument() }
+                                    return nil
+                                }
                                 if ch == "i" && !hasShift {
                                     // Audacity standard ⌘I = Split Clip at Playhead
                                     MainActor.assumeIsolated {
@@ -221,6 +227,9 @@ struct AudacityStudioApp: App {
 
                             guard mods.isEmpty else { return ev }
 
+                            if keyCode == 48, MainActor.assumeIsolated({ store.advanceRange(reverse: hasShift) }) {
+                                return nil
+                            }
                             if [53, 123, 124].contains(keyCode),
                                MainActor.assumeIsolated({ StudioAdjustmentFocus.current != nil }) {
                                 return ev
@@ -290,6 +299,12 @@ struct AudacityStudioApp: App {
                                 MainActor.assumeIsolated { store.zoom(by: 0.75) }; return nil
                             }
                             guard !hasShift else { return ev }
+                            if ["j","k","l"].contains(chars), MainActor.assumeIsolated({ store.shuttleKeys }) {
+                                if !ev.isARepeat {
+                                    MainActor.assumeIsolated { store.shuttle(chars == "k" ? 0 : chars == "j" ? -1 : 1) }
+                                }
+                                return nil
+                            }
                             switch chars {
                             case "g":
                                 MainActor.assumeIsolated { store.snapEnabled.toggle() }; return nil
@@ -394,9 +409,23 @@ struct AudacityStudioApp: App {
                 Button("New Multitrack Session") { store.newProject(sampleRate: 48000) }
                     .keyboardShortcut("n", modifiers: .command)
                     .disabled(store.telemetry.hasRecordingTake)
+                Button("Open Audio in New Tabs…") { store.openWaveforms() }
+                    .keyboardShortcut("o", modifiers: [.command, .option])
+                    .disabled(store.telemetry.hasRecordingTake)
+                Button("New Session Tab") { store.newDocument() }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+                    .disabled(store.telemetry.hasRecordingTake)
+                Button("Close Current Tab") { store.closeDocument() }
+                    .disabled(store.documentOrder.count < 2 || store.telemetry.hasRecordingTake)
+                Button("Templates and Versions…") { store.activeSheet = .documents }
+                    .disabled(store.telemetry.hasRecordingTake)
                 Button("New Demo Multitrack Session") { store.createStarterSession() }
                     .disabled(store.telemetry.hasRecordingTake)
                 Divider()
+                Button("Open Recent…") { store.showingRecents = true }
+                    .disabled(store.telemetry.hasRecordingTake)
+                Button("Preview and Insert Audio…") { store.browseMedia() }
+                    .disabled(store.telemetry.hasRecordingTake)
                 Button("Open Project (.aup3 / .aup4)…") { store.openProjectPanel() }
                     .keyboardShortcut("o", modifiers: .command)
                     .disabled(store.telemetry.hasRecordingTake)
@@ -415,13 +444,26 @@ struct AudacityStudioApp: App {
                         .disabled(store.telemetry.hasRecordingTake)
                     Button("Labels / Markers…") { store.importLabelsPanel() }
                 }
+                Button("Save Edited Audio As…") {
+                    store.deliveryIntent = .editedCopy
+                    store.showExportSheet = true
+                }.disabled(store.selectedTrack == nil || store.telemetry.hasRecordingTake)
                 Menu("Export") {
+                    Button("Export Again…") {
+                        store.deliveryIntent = .repeatLast
+                        store.showExportSheet = true
+                    }.disabled(store.telemetry.hasRecordingTake)
                     Button("Export Audio / Export Multiple…") { store.showExportSheet = true }
                         .keyboardShortcut("e", modifiers: [.command, .shift])
                         .disabled(store.telemetry.hasRecordingTake)
+                    Button("Render Queue…") { store.activeSheet = .deliveryQueue }
+                        .disabled(store.telemetry.hasRecordingTake || store.snapshot.duration <= 0)
                     Button("Export Labels / Markers…") { store.exportLabelsPanel() }
                 }
                 Divider()
+                Button("Find Commands…") { store.commandBoard.show(store) }
+                    .keyboardShortcut("k", modifiers: [.command, .option])
+                    .disabled(store.hasOpenSheet)
                 Button("Edit Metadata Tags…") { store.showMetadataSheet = true }
                 Button("Macros & Batch Processing…") { store.showMacrosSheet = true }
             }
@@ -457,6 +499,21 @@ struct AudacityStudioApp: App {
                     }
                 }
                 .keyboardShortcut("x", modifiers: .command)
+                Button("Duck Music Under Speech…") { store.activeSheet = .ducking }
+                    .disabled(store.telemetry.hasRecordingTake || store.snapshot.tracks.filter(\.isWave).count < 2)
+                Button("Sync by Waveform…") { store.activeSheet = .syncWaveforms }
+                    .disabled(store.telemetry.hasRecordingTake || store.timelineParts.count < 2)
+                Button("Speech Edits…") { store.activeSheet = .speechReview }
+                    .disabled(store.telemetry.hasRecordingTake || store.snapshot.tracks.isEmpty)
+                Button("Ripple Edit or Close Gap…") { store.showingRipple = true }
+                    .disabled(store.selectedTrack == nil || store.telemetry.hasRecordingTake)
+                Button("Play Through Cut") { store.previewCut() }
+                    .disabled(!store.snapshot.selection.hasTimeRange || store.snapshot.selection.hasSpectralRange || store.telemetry.hasRecordingTake)
+                    .keyboardShortcut(.space, modifiers: [.option, .command])
+                Button("Paste to New Document") { store.pasteToNew() }
+                    .disabled(store.telemetry.hasRecordingTake)
+                Button("Paste Special…") { store.activeSheet = .pasteSpecial }
+                    .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake)
                 Button("Split Cut Selection") {
                     guard !isModalOrSheetActive(store) && !isEditingText() else { return }
                     store.cutSelection(splitCut: true)
@@ -554,6 +611,27 @@ struct AudacityStudioApp: App {
             // MULTITRACK MENU
             // ================================================================
             CommandMenu("Multitrack") {
+                Button("Routing & Sends…") { store.activeSheet = .mixDesk }
+                    .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake)
+                Button("Track Automation…") { store.activeSheet = .writeAutomation }
+                    .disabled(store.hasOpenSheet || !store.snapshot.tracks.contains(where: \.isWave) || store.telemetry.hasRecordingTake)
+                Button("Reference Picture") { store.toggleDock(.picture) }
+                Button("Previous Picture Frame") { store.stepPicture(-1) }
+                    .disabled(store.picture == nil || store.hasOpenSheet || store.telemetry.hasRecordingTake)
+                Button("Next Picture Frame") { store.stepPicture(1) }
+                    .disabled(store.picture == nil || store.hasOpenSheet || store.telemetry.hasRecordingTake)
+                Button(store.selectedTrack?.frozenUntil == nil ? "Freeze Track…" : "Unfreeze Track") {
+                    if let track = store.selectedTrack { store.toggleFreeze(track) }
+                }.disabled(store.hasOpenSheet || store.selectedTrack?.clips?.isEmpty != false || store.telemetry.hasRecordingTake)
+                Button("Clip Effects…") { store.activeSheet = .clipInserts }
+                    .disabled(store.hasOpenSheet || store.selectedClip == nil || store.telemetry.hasRecordingTake)
+                Button("Fit to Duration…") { store.activeSheet = .fitBed }
+                    .disabled(store.hasOpenSheet || store.selectedClip == nil || store.telemetry.hasRecordingTake)
+                Button("Loop Clip…") { store.activeSheet = .clipLoop }
+                    .disabled(store.hasOpenSheet || store.selectedClip == nil || store.telemetry.hasRecordingTake)
+                Button("Edit Crossfade…") {
+                    if let track = store.selectedTrack { store.showTransition(track, at: store.telemetry.playhead) }
+                }.disabled(store.selectedTrack == nil || store.telemetry.hasRecordingTake)
                 Button("Add Stereo Audio Track") { store.addWaveTrack(channels: 2) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(store.hasOpenSheet)
@@ -604,6 +682,10 @@ struct AudacityStudioApp: App {
                     Divider()
                 }
 
+                Button("Spectral Brush…") { store.activeSheet = .spectralBrush }
+                    .disabled(store.selectedTrack?.isWave != true || store.telemetry.hasRecordingTake)
+                Button("Review Sounds…") { store.activeSheet = .repairReview }
+                    .disabled(store.selectedTrack?.isWave != true || store.telemetry.hasRecordingTake)
                 Button("Show Audio Restoration") { store.revealSidebar(.restore) }
                 Button("AI Audio Tools…") { store.openAudioTools(.speech) }
                     .disabled(store.selectedTrack?.isWave != true || store.telemetry.hasRecordingTake)
@@ -666,6 +748,10 @@ struct AudacityStudioApp: App {
             }
 
             CommandMenu("Analyze") {
+                Button("Selection Statistics…") { store.activeSheet = .selectionStatistics }
+                    .disabled(store.selectedTrack == nil || store.telemetry.hasRecordingTake)
+                Button("Match Loudness Across Files…") { store.activeSheet = .matchFiles }
+                    .disabled(store.telemetry.hasRecordingTake)
                 Button("Broadcast Loudness & True Peak (LUFS)…") { store.showLoudnessSheet = true }
                     .keyboardShortcut("l", modifiers: [.command, .shift])
                 Button("Plot Spectrum (FFT Curve)…") { store.showPlotSpectrumSheet = true }
@@ -710,11 +796,26 @@ struct AudacityStudioApp: App {
             CommandMenu("Transport") {
                 Button(store.telemetry.playing && !store.telemetry.paused ? "Pause (Space)" : "Play (Space)") { store.togglePlayPause() }
                 Button("Stop") { store.stopTransport() }
+                Button("Punch Recording & Loop Takes…") { store.activeSheet = .punchRecording }
+                    .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake)
+                Button("Choose Takes…") { store.activeSheet = .takeEditor }
+                    .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake || (store.selectedClip?.takeFolders ?? 0) == 0)
+                Button("Metronome & Count-In…") { store.activeSheet = .metronome }
+                    .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake)
+                Button("Recording Inputs…") { store.activeSheet = .recordingInputs }
+                    .disabled(store.hasOpenSheet || store.telemetry.hasRecordingTake)
                 Button("Record") { store.toggleRecord() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                 Button("Jump to Start") { store.jumpToStart() }
                 Button("Jump to End") { store.jumpToEnd() }
                 Button("Toggle Loop Playback") { store.setLoopEnabled(!store.loopEnabled) }
+                Toggle("J / K / L Shuttle", isOn: Binding(get: { store.shuttleKeys }, set: { store.shuttleKeys = $0 }))
+                if store.shuttleKeys {
+                    Button("Shuttle Backward (J)") { store.shuttle(-1) }
+                    Button("Stop at Playhead (K)") { store.shuttle(0) }
+                    Button("Shuttle Forward (L)") { store.shuttle(1) }
+                    Button("Restore Standard J / K / L Keys") { store.shuttleKeys = false }
+                }
                 Button("Toggle Input Monitoring") { store.toggleMonitoring() }
                 Divider()
                 Button("Audio Hardware & Preferences…") { store.showPreferencesSheet = true }
@@ -739,6 +840,9 @@ struct StudioRootWorkspaceView: View {
         VStack(spacing: 0) {
             // Top Adobe Audition Mode + Tools + Workspace Bar
             TopToolbarView(store: store)
+            if store.documentOrder.count > 1 {
+                DocumentTabs(store: store)
+            }
 
             if store.telemetry.recordingPending {
                 HStack(spacing: 12) {
@@ -908,6 +1012,10 @@ struct StudioRootWorkspaceView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
         .background(StudioTheme.bgVoid)
+        .sheet(isPresented: $store.showingRecents) { RecentFilesSheet(store: store) }
+        .sheet(item: $store.placement) { MediaPlacementSheet(store: store, placement: $0) }
+        .sheet(isPresented: $store.showingRipple) { RippleEditSheet(store: store) }
+        .sheet(item: $store.arranging) { ArrangementDialog(store: store, action: $0) }
         .sheet(item: $store.activeSheet) { sheet in
             switch sheet {
             case .effect(let fx):
@@ -934,6 +1042,50 @@ struct StudioRootWorkspaceView: View {
                 MCPStudioSheetView(store: store, mcp: store.mcpClient)
             case .agentHub:
                 AgentHubSheetView(store: store, server: store.localMCPServer)
+            case .deliveryQueue:
+                DeliveryQueueView(store: store)
+            case .matchFiles:
+                MatchFilesView()
+            case .selectionStatistics:
+                SelectionStatisticsView(store: store)
+            case .commands:
+                CommandPaletteView(store: store, board: store.commandBoard)
+            case .transition(let point):
+                TransitionView(store: store,point: point)
+            case .pasteSpecial:
+                PasteSpecialView(store: store)
+            case .documents:
+                DocumentLibraryView(store: store)
+            case .speechReview:
+                SpeechReviewView(store: store)
+            case .ducking:
+                MusicDuckingView(store: store)
+            case .syncWaveforms:
+                WaveSyncView(store: store)
+            case .clipLoop:
+                ClipLoopView(store: store)
+            case .repairReview:
+                RepairReviewView(store: store)
+            case .spectralBrush:
+                SpectralBrushView(store: store)
+            case .fitBed:
+                FitDurationView(store: store)
+            case .clipInserts:
+                ClipInsertsView(store: store)
+            case .freezeTrack:
+                FreezeTrackView(store: store)
+            case .mixDesk:
+                MixDeskView(store: store, automation: false)
+            case .writeAutomation:
+                MixDeskView(store: store, automation: true)
+            case .recordingInputs:
+                RecordingInputsView(store: store)
+            case .metronome:
+                MetronomeView(store: store)
+            case .punchRecording:
+                PunchRecordingView(store: store)
+            case .takeEditor:
+                TakeEditorView(store: store)
             case .exportAudio:
                 ExportStudioSheetView(store: store)
             case .importRaw:

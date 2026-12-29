@@ -37,6 +37,12 @@ struct RestorationPanel: View {
                             }.padding(12).contentShape(Rectangle())
                         }.buttonStyle(.plain).disabled(!range.canProcess || store.telemetry.hasRecordingTake)
                         Divider()
+                        Button { store.activeSheet = .repairReview } label: {
+                            Label("Review Sounds…", systemImage:"list.bullet.rectangle")
+                                .frame(maxWidth:.infinity,alignment:.leading)
+                        }.help("Scan this track for defects or find similar noises from a selection")
+                            .disabled(store.telemetry.hasRecordingTake).padding(10)
+                        Divider()
                         group(.clipping, "Clipping", "Rebuild flattened peaks", "waveform.badge.magnifyingglass") {
                             clipping(range)
                         }
@@ -261,6 +267,8 @@ struct RestorationPanel: View {
     }
 
     @ViewBuilder private func spectral(_ range: RestorationRange) -> some View {
+        Button("Spectral Brush…") { store.activeSheet = .spectralBrush }
+            .disabled(!range.hasAudio || store.telemetry.hasRecordingTake)
         let selection = store.snapshot.selection
         let ready = range.isBand && range.hasAudio && range.samples > 0 && selection.f0 < range.rate / 2
         if store.editorMode != .waveform || !store.showSpectralDisplay {

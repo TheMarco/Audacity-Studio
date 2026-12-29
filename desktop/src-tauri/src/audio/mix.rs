@@ -1,7 +1,11 @@
 // Long sessions run on the read-ahead producer, small ones in the callback.
 // The UI only publishes parameter targets and reads the meters.
+#[path = "routing.rs"]
+mod routing;
 use super::storage::{Channel, Reader};
 use super::{Plan, RATE};
+pub(super) use routing::BusPlan;
+use routing::{ChannelRoute, Matrix, Override, Route};
 use serde::Deserialize;
 use std::{
     collections::HashMap,
@@ -16,9 +20,15 @@ pub(super) type Sources = HashMap<u32, Arc<Channel>>;
 #[derive(Deserialize)]
 pub struct Strip {
     pub channels: Vec<u32>,
+    #[serde(default)]
+    route: Route,
     clips: Vec<Clip>,
     #[serde(default)]
+    duck: Option<TimeCurve>,
+    #[serde(default)]
     rack: Vec<[f64; 5]>,
+    #[serde(default)]
+    room: Option<RoomSettings>,
     gain: f32,
     pan: f32,
     #[serde(default, rename = "audacityMix")]
@@ -29,12 +39,58 @@ pub struct Strip {
     solo: bool,
 }
 #[derive(Deserialize)]
+struct TimeCurve {
+    points: Vec<[f64; 2]>,
+    #[serde(skip)]
+    next: usize,
+}
+impl TimeCurve {
+    fn prepare(&mut self, frame: u64, lo: f64, hi: f64) -> Result<(), String> {
+        if self.points.is_empty()
+            || self.points.len() > 100000
+            || self
+                .points
+                .iter()
+                .any(|[time, gain]| !(0. ..=86400.).contains(time) || !(lo..=hi).contains(gain))
+            || self.points.windows(2).any(|w| w[0][0] >= w[1][0])
+        {
+            return Err("Invalid automation lane".into());
+        }
+        self.next = self
+            .points
+            .partition_point(|p| p[0] < frame as f64 / RATE as f64);
+        Ok(())
+    }
+    fn at(&mut self, frame: u64) -> f32 {
+        let t = frame as f64 / RATE as f64;
+        if self.next > 0 && self.points[self.next - 1][0] >= t {
+            self.next = self.points.partition_point(|p| p[0] < t);
+        }
+        while self.next < self.points.len() && self.points[self.next][0] < t {
+            self.next += 1
+        }
+        if self.next == 0 {
+            return self.points[0][1] as f32;
+        }
+        let [x, a] = self.points[self.next - 1];
+        if self.next == self.points.len() {
+            return a as f32;
+        }
+        let [y, b] = self.points[self.next];
+        (a + (b - a) * (t - x) / (y - x)) as f32
+    }
+}
+#[derive(Deserialize)]
 struct Clip {
     at: u64,
     start: usize,
     frames: usize,
     #[serde(default)]
     curve: Vec<[f64; 2]>,
+    #[serde(default)]
+    rack: Vec<[f64; 5]>,
+    #[serde(skip)]
+    filters: Vec<Shelf>,
     #[serde(skip)]
     segment: usize,
 }
@@ -93,6 +149,9 @@ impl Value {
 
 #[derive(Default)]
 pub struct Control {
+    mute: Value,
+    solo: Value,
+    write: [Override; 3],
     gain: Value,
     pan: Value,
     low: Value,
@@ -110,6 +169,11 @@ impl Control {
             "pan" if (-1.0..=1.0).contains(&x) => self.pan.set(x),
             "low" if (-12.0..=12.0).contains(&x) => self.low.set(x),
             "high" if (-12.0..=12.0).contains(&x) => self.high.set(x),
+            "mute" => self.mute.set(x),
+            "solo" => self.solo.set(x),
+            "write-pan" => self.write[0].set(x, -1., 1.)?,
+            "write-trim" => self.write[1].set(x, -36., 12.)?,
+            "write-space" => self.write[2].set(x, 0., 1.)?,
             _ => return Err("Unknown mixer setting".into()),
         }
         Ok(())
@@ -211,8 +275,69 @@ fn filter(rack: &mut [Shelf], pair: &mut [f32; 2]) {
         }
     }
 }
+#[derive(Deserialize, Clone, Copy)]
+struct RoomSettings {
+    mix: f32,
+    decay: f32,
+}
+struct Echo {
+    ring: Vec<[f32; 2]>,
+    position: usize,
+    damp: [f32; 2],
+    feedback: f32,
+}
+struct Room {
+    mix: f32,
+    lines: Vec<Echo>,
+}
+impl Room {
+    fn prepare(settings: Option<RoomSettings>) -> Result<Option<Self>, String> {
+        let Some(RoomSettings { mix, decay }) = settings else {
+            return Ok(None);
+        };
+        if !(0.0..=1.0).contains(&mix) || !(0.1..=20.0).contains(&decay) {
+            return Err("Check the room mix and decay.".into());
+        }
+        if mix == 0. {
+            return Ok(None);
+        }
+        // Audio callback only advances preallocated delay lines.
+        let lines = [1117, 1277, 1429, 1601, 1747, 1867, 2003, 2137]
+            .into_iter()
+            .map(|n| Echo {
+                ring: vec![[0.; 2]; n],
+                position: 0,
+                damp: [0.; 2],
+                feedback: 10f32.powf(-3. * n as f32 / (RATE as f32 * decay)),
+            })
+            .collect();
+        Ok(Some(Self { mix, lines }))
+    }
+    fn process(&mut self, pair: &mut [f32; 2]) {
+        let mut wet = [0.; 2];
+        for line in &mut self.lines {
+            let cell = &mut line.ring[line.position];
+            for ch in 0..2 {
+                wet[ch] += cell[ch];
+                line.damp[ch] = cell[ch] * 0.65 + line.damp[ch] * 0.35;
+                cell[ch] = pair[ch] + line.damp[ch] * line.feedback;
+            }
+            line.position += 1;
+            if line.position == line.ring.len() {
+                line.position = 0;
+            }
+        }
+        for ch in 0..2 {
+            pair[ch] = pair[ch] * (1. - self.mix) + wet[ch] * (self.mix * 0.25);
+        }
+    }
+}
 struct Voice {
+    route: ChannelRoute,
+    reverse: bool,
+    duck: Option<TimeCurve>,
     rack: Vec<Shelf>,
+    room: Option<Room>,
     channels: Vec<Reader>,
     clips: Vec<Clip>,
     next: usize,
@@ -236,7 +361,7 @@ impl Voice {
         self.eq[1].set(self.control.high.get(), true);
         self.peak = 0.;
     }
-    fn sample(&mut self, at: u64) -> [f32; 2] {
+    fn sample(&mut self, at: u64, timeline: u64, matrix: &mut Matrix) {
         while self.next < self.clips.len() && self.clips[self.next].at <= at {
             self.active.push(self.next);
             self.next += 1;
@@ -249,38 +374,74 @@ impl Voice {
                 return false;
             }
             let gain = clip.level(offset);
-            for (out, ch) in pair.iter_mut().zip(&mut self.channels) {
-                *out += ch.at(clip.start + offset) * gain;
+            let offset = if self.reverse {
+                clip.frames - 1 - offset
+            } else {
+                offset
+            };
+            for (i, (out, ch)) in pair.iter_mut().zip(&mut self.channels).enumerate() {
+                let mut sample = ch.at(clip.start + offset) * gain;
+                for slot in &mut clip.filters {
+                    sample = slot.process(i, sample);
+                }
+                *out += sample;
             }
             true
         });
+        if let Some(duck) = &mut self.duck {
+            let gain = duck.at(timeline);
+            pair[0] *= gain;
+            pair[1] *= gain;
+        }
         for (i, s) in pair.iter_mut().enumerate() {
             *s = self.eq[0].process(i, *s);
             *s = self.eq[1].process(i, *s);
         }
         filter(&mut self.rack, &mut pair);
+        if let Some(room) = &mut self.room {
+            room.process(&mut pair)
+        }
         for (x, target) in self.current.iter_mut().zip(self.target) {
             *x += (target - *x) * 0.001735;
         }
-        let [a, b, c, d] = self.current;
+        let mono = self.channels.len() == 1;
+        let [a, b, c, d] = self.route.process(
+            &mut pair,
+            timeline,
+            &self.control,
+            mono,
+            self.audacity_mix,
+            self.current,
+        );
         let [l, r] = pair;
         let pair = [l * a + r * b, l * c + r * d];
         self.peak = self.peak.max(pair[0].abs()).max(pair[1].abs());
-        pair
+        self.route
+            .route(matrix, [l, if mono { l } else { r }], pair);
     }
 }
 
 pub struct Mixer {
+    matrix: Matrix,
     master: Vec<Shelf>,
     voices: Vec<Voice>,
     pub frame: u64,
     until: u64,
+    punch: Option<super::PassClock>,
     pub controls: Vec<Arc<Control>>,
 }
 impl Mixer {
     pub fn new(plan: &mut Plan, sources: &Sources) -> Result<Self, String> {
+        if plan.options.shuttle.unsigned_abs() > 3 || (plan.record && plan.options.shuttle != 0) {
+            return Err("Stop shuttling before recording.".into());
+        }
+        if plan.options.punch.is_some_and(|p| !p.valid(plan)) {
+            return Err("The punch range must fit the recording.".into());
+        }
         let mut mixer = Self {
+            punch: plan.options.punch,
             voices: vec![],
+            matrix: Matrix::prepare(std::mem::take(&mut plan.buses))?,
             master: compile_rack(&plan.master)?,
             frame: plan.frame,
             until: plan.until,
@@ -290,7 +451,8 @@ impl Mixer {
         for mut t in plan.tracks.drain(..) {
             let control = Arc::new(Control::default());
             mixer.controls.push(control.clone());
-            if t.mute || solo && !t.solo {
+            let route = ChannelRoute::compile(t.route, &mixer.matrix, plan.frame)?;
+            if t.clips.is_empty() || t.mute || solo && !t.solo {
                 continue;
             }
             let channels = t
@@ -303,8 +465,9 @@ impl Mixer {
             {
                 return Err("Expected mono or stereo audio".into());
             }
-            for clip in &t.clips {
-                clip.validate(channels[0].len())?
+            for clip in &mut t.clips {
+                clip.validate(channels[0].len())?;
+                clip.filters = compile_rack(&clip.rack)?;
             }
             t.clips
                 .retain(|c| c.at + c.frames as u64 > plan.frame && c.at < plan.until);
@@ -326,9 +489,16 @@ impl Mixer {
                 control.gain.get(),
                 t.audacity_mix,
             );
+            if let Some(lane) = &mut t.duck {
+                lane.prepare(plan.frame, 0., 1.)?;
+            }
             mixer.voices.push(Voice {
+                route,
+                reverse: plan.options.shuttle < 0,
+                duck: t.duck,
                 audacity_mix: t.audacity_mix,
                 rack: compile_rack(&t.rack)?,
+                room: Room::prepare(t.room)?,
                 channels: channels.into_iter().map(Reader::new).collect(),
                 active: Vec::with_capacity(t.clips.len()),
                 clips: t.clips,
@@ -340,6 +510,7 @@ impl Mixer {
                 peak: 0.,
             });
         }
+        mixer.matrix.register(&mut mixer.controls);
         Ok(mixer)
     }
     pub fn needs_io(&self) -> bool {
@@ -353,6 +524,7 @@ impl Mixer {
             .any(|v| v.channels.iter().any(Reader::failed))
     }
     pub fn begin(&mut self) {
+        self.matrix.begin();
         for v in &mut self.voices {
             v.begin()
         }
@@ -360,17 +532,18 @@ impl Mixer {
     pub fn next(&mut self) -> [f32; 2] {
         let mut out = [0.; 2];
         if self.frame < self.until {
+            let timeline = self.punch.map_or(self.frame, |p| p.position(self.frame));
             for v in &mut self.voices {
-                let pair = v.sample(self.frame);
-                out[0] += pair[0];
-                out[1] += pair[1];
+                v.sample(self.frame, timeline, &mut self.matrix);
             }
+            out = self.matrix.finish();
             filter(&mut self.master, &mut out);
         }
         self.frame += 1;
         out
     }
     pub fn end(&self) {
+        self.matrix.end();
         for v in &self.voices {
             v.control.peak.peak(v.peak)
         }
@@ -380,6 +553,119 @@ impl Mixer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dialogue_sums_pre_post_solo_parent_bus_and_room_are_sample_aligned() {
+        use serde_json::json;
+        let voice = json!({
+            "channels":[1],"clips":[{"at":0,"start":0,"frames":48000}],
+            "gain":-6.0206,"pan":0,"audacityMix":true,"low":0,"high":0,"mute":false,"solo":false,
+            "route":{"output":1,"sends":[{"bus":2,"pre":true,"gain":-6.0206}],
+                     "pan":[],"trim":[],"space":[]}
+        });
+        let mut data = json!({"frame":0,"until":48000,"tracks":[voice,voice],
+            "buses":[{"id":3,"output":0,"gain":0,"mute":false,"solo":false},
+              {"id":1,"output":3,"gain":-6.0206,"mute":false,"solo":false},
+              {"id":2,"output":0,"gain":0,"mute":true,"solo":false}]});
+        let samples = Sources::from([(1, Arc::new(Channel::Memory(vec![0.25; 48000])))]);
+        let make = |v: &serde_json::Value| {
+            let mut plan: Plan = serde_json::from_value(v.clone()).unwrap();
+            Mixer::new(&mut plan, &samples)
+        };
+        let mut m = make(&data).unwrap();
+        m.begin();
+        assert!((m.next()[1] - 0.125).abs() < 1e-5);
+        m.end();
+        assert!((m.controls[3].peak.take() - 0.125).abs() < 1e-5);
+        m.controls[4].set("mute", 0.).unwrap();
+        m.begin();
+        assert!((m.next()[1] - 0.375).abs() < 1e-5);
+        m.controls[4].set("solo", 1.).unwrap();
+        m.begin();
+        assert!((m.next()[1] - 0.25).abs() < 1e-5);
+        for t in data["tracks"].as_array_mut().unwrap() {
+            t["route"]["sends"][0]["pre"] = json!(false);
+            t["route"]["pan"] = json!([[0, -1], [0.5, 1]]);
+            t["route"]["trim"] = json!([[0, 0], [0.5, -6.0206]]);
+        }
+        data["buses"][2]["mute"] = json!(false);
+        let mut m = make(&data).unwrap();
+        m.begin();
+        let start = m.next();
+        assert!((start[0] - 0.25).abs() < 1e-5 && start[1] == 0.);
+        for _ in 1..24000 {
+            m.next();
+        }
+        let end = m.next();
+        assert!(end[0] == 0. && (end[1] - 0.125).abs() < 1e-5);
+        m.controls[0].set("write-pan", -1.).unwrap();
+        assert!((m.next()[0] - 0.0625).abs() < 1e-5);
+        m.controls[0].set("write-pan", -1000.).unwrap();
+        for _ in 0..3841 {
+            m.next();
+        }
+        assert!(m.next()[0] < 1e-5);
+        data["buses"][2]["solo"] = json!(true);
+        data["buses"][2]["room"] = json!({"mix":1,"decay":1.5});
+        let mut m = make(&data).unwrap();
+        m.begin();
+        for _ in 0..1117 {
+            assert_eq!(m.next(), [0., 0.]);
+        }
+        assert!((m.next()[0] - 0.03125).abs() < 1e-5);
+        data["buses"][0]["output"] = json!(1);
+        assert!(make(&data).is_err());
+    }
+
+    #[test]
+    fn repeated_passes_follow_original_pan_trim_and_duck_curves() {
+        use serde_json::json;
+        let mut data = json!({
+            "frame":0, "until":98400, "record":true,
+            "options":{"captureLimit":98400,"punch":{"from":12000,"frames":19200,"passes":3}},
+            "tracks":[{"channels":[1],"clips":[{"at":0,"start":0,"frames":98400}],
+                "gain":0,"pan":0,"audacityMix":true,"low":0,"high":0,"mute":false,"solo":false,
+                "duck":{"points":[[0,1],[0.25,0.5],[0.5,1],[0.65,0.75]]},
+                "route":{"output":0,"sends":[],"pan":[[0.25,-1],[0.5,1],[0.65,0]],
+                         "trim":[[0.25,0],[0.5,-6.0206],[0.65,0]],"space":[]}}]
+        });
+        let src = Sources::from([(1, Arc::new(Channel::Memory(vec![0.5; 98400])))]);
+        let mut plan = serde_json::from_value(data.clone()).unwrap();
+        let mut mixer = Mixer::new(&mut plan, &src).unwrap();
+        mixer.begin();
+        let pcm: Vec<_> = (0..98400).map(|_| mixer.next()).collect();
+        let first = &pcm[12000..31200];
+        assert_eq!(first, &pcm[31200..50400]);
+        assert_eq!(first, &pcm[50400..69600]);
+        assert_eq!(first[0], [0.25, 0.]);
+        assert!((first[12000][1] - 0.25).abs() < 1e-5 && first[12000][0] == 0.);
+        assert_eq!(pcm[69600], [0.375, 0.375]);
+        for value in [0, 17] {
+            data["options"]["punch"]["passes"] = json!(value);
+            let mut bad = serde_json::from_value(data.clone()).unwrap();
+            assert!(Mixer::new(&mut bad, &src).is_err());
+        }
+    }
+
+    #[test]
+    fn reverse_shuttle_reads_only_the_trimmed_source_and_respects_gaps() {
+        let mut plan: Plan = serde_json::from_value(serde_json::json!({
+          "frame":0,"until":4,"options":{"shuttle":-2},
+          "tracks":[{"channels":[1,1],"clips":[{"at":1,"start":1,"frames":3}],
+            "gain":0,"pan":0,"low":0,"high":0,"mute":false,"solo":false}]
+        }))
+        .unwrap();
+        let mut m = Mixer::new(
+            &mut plan,
+            &Sources::from([(1, Arc::new(Channel::Memory(vec![0.6, 0.1, 0.2, 0.3, 0.7])))]),
+        )
+        .unwrap();
+        m.begin();
+        for v in [0., 0.3, 0.2, 0.1, 0.] {
+            assert_eq!(m.next(), [v, v]);
+        }
+        plan.record = true;
+        assert!(Mixer::new(&mut plan, &Sources::new()).is_err());
+    }
     #[test]
     fn applies_rack_to_tracks_and_master_and_rejects_unstable_filters() {
         let mut plan: Plan = serde_json::from_value(serde_json::json!({

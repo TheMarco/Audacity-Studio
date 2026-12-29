@@ -19,6 +19,8 @@
 #include "au3-sample-track/SampleTrack.h"
 #include "au3-mixer/WideSampleSequence.h"
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -352,6 +354,36 @@ public:
     void SetVolume(float newVolume);
 
     // -1.0 (left) -> 1.0 (right)
+    // Timeline gain is a separate multiplier from hand-drawn clip envelopes.
+    // Only the stopped editor replaces a lane. Audio readers do not allocate.
+    struct GainLane {
+        std::vector<std::pair<double,double>> points;
+        wxString settings;
+    };
+    // Only temporary backing tracks have a finite pass clock. The guide's
+    // audio is already repeated, but its automation uses original project time.
+    struct PassClock {
+        double start{}, length{};
+        unsigned passes{};
+        double Position(double time) const noexcept {
+            if (passes < 2 || length <= 0 || time < start) return time;
+            const auto loops = std::min<double>(passes - 1, std::floor((time - start + 1e-9) / length));
+            return time - loops * length;
+        }
+    };
+    PassClock guideClock;
+    // Output duration can extend beyond the editable source, for instance
+    // when a live room effect rings after the last audible clip.
+    double StudioOutputEnd() const;
+    double StudioTail() const;
+    void SetStudioTail(double seconds);
+    const GainLane& GetDuck() const;
+    // Source identity for music ducking. TrackId lasts one session only.
+    const wxString& StudioVoiceKey() const;
+    void SetStudioVoiceKey(wxString value);
+    const wxString& StudioRoute() const;
+    void SetStudioRoute(wxString value);
+    void SetDuck(GainLane value);
     float GetPan() const;
     void SetPan(float newPan);
 
@@ -584,6 +616,11 @@ public:
      * order.
      */
     ClipConstHolders GetClipInterfaces() const;
+    const WaveClipHolder& StudioRender() const { return mStudioRender; }
+    void SetStudioRender(WaveClipHolder clip);
+    void CheckStudioRender();
+    void SyncStudioFader() const;
+    const WaveTrack& ForStudioPlayback() const;
 
     //! Create new clip that uses this track's factory but do not add it to the
     //! track
@@ -819,6 +856,12 @@ private:
      * @invariant all are non-null
      */
     WaveClipHolders mClips;
+    // The dry timeline is always authoritative. The print is immutable
+    // across history states, with a separate live mixer strip per state.
+    WaveClipHolder mStudioRender;
+    mutable Holder mStudioPlayback;
+    std::string mStudioInputs;
+    std::string StudioInputs() const;
 
     mutable int mLegacyRate{ 0 }; //!< used only during deserialization
     sampleFormat mLegacyFormat{ undefinedSample }; //!< used only during deserialization

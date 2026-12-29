@@ -71,6 +71,25 @@ if (NOT DEFINED EXTDEPS_CACHE AND EXISTS "${AU4_ROOT}/offline-deps")
     set(EXTDEPS_CACHE "${AU4_ROOT}/offline-deps" CACHE PATH "Offline dependency cache")
 endif()
 include("${EXTDEPS_DIR}/buildtools/manifest.cmake")
+
+if(APPLE)
+    # Use the dependency resolver's override hook for Studio's private
+    # Core Audio backend. Include the upstream spec and the patch in the
+    # recipe signature so existing build trees replace the stock dylib.
+    function(portaudio_resolve_override mode local_path os arch version config)
+        set(recipe "${local_path}/studio-recipe")
+        file(MAKE_DIRECTORY "${recipe}")
+        file(READ "${EXTDEPS_DIR}/recipes/portaudio/spec.cmake" spec)
+        file(CONFIGURE OUTPUT "${recipe}/spec.cmake"
+            CONTENT "${spec}\nlist(APPEND DEP_PATCHES portaudio-coreaudio-stop.patch)\n" @ONLY)
+        configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/patches/portaudio-coreaudio-stop.patch"
+            "${recipe}/portaudio-coreaudio-stop.patch" COPYONLY)
+        build_dep(NAME portaudio RECIPE_DIR "${recipe}" OS "${os}" ARCH "${arch}" CONFIG "${config}"
+            WORK "${local_path}/work" INSTALL_DIR "${local_path}")
+        _extdeps_resolve_installed(portaudio "${local_path}" "${os}" "${config}")
+    endfunction()
+endif()
+
 include("${AU4_ROOT}/buildscripts/cmake/DependencyManifest.cmake")
 
 # Collect runtime dylibs from consumed deps for bundling into Audacity Studio.app
@@ -277,7 +296,14 @@ add_library(AudacityEngine ${engine_type}
     src/engine_core.cpp
     src/engine_project.cpp
     src/engine_tracks.cpp
+    src/engine_arrangement.cpp
+    src/engine_inserts.cpp
+    src/engine_routing.cpp
+    src/engine_measurement.cpp
+    src/engine_review.cpp
+    src/engine_mask.cpp
     src/engine_transport.cpp
+    src/engine_takes.cpp
     src/engine_waveform.cpp
     src/engine_spectrum.cpp
     src/engine_effects.cpp
@@ -327,6 +353,7 @@ target_link_libraries(AudacityEngine
         ${AU3_LIBRARIES_LIST}
         ${AU3_LINK}
         twolame
+        SndFile::sndfile
         sqlite
         rapidjson::rapidjson
         libsbsms
@@ -418,6 +445,12 @@ add_test(NAME studio.project COMMAND audacity_project_test "${AU4_ROOT}/share")
 add_test(NAME studio.meters COMMAND audacity_meter_test)
 add_test(NAME studio.recording COMMAND audacity_recording_test "${AU4_ROOT}/share")
 if(APPLE AND CMAKE_NM)
+    # Inspect the binaries used for packaging. The Core Audio listener
+    # and any new engine dependency on finished callbacks both need review.
+    add_test(NAME studio.coreaudio_stop
+        COMMAND "${CMAKE_NM}" -u -j ${portaudio_INSTALL_LIBRARIES} $<TARGET_FILE:AudacityEngine>)
+    set_tests_properties(studio.coreaudio_stop PROPERTIES
+        FAIL_REGULAR_EXPRESSION "AudioUnitAddPropertyListener|Pa_SetStreamFinishedCallback")
     # Device enumeration runs on the main thread before the editor opens.
     # Only the separate audio I/O library should open a hardware stream.
     add_test(NAME studio.passive_devices

@@ -8,6 +8,7 @@
 #include "au3-project-history/UndoManager.h"
 #include "au3-project-rate/ProjectRate.h"
 #include "au3-stretching-sequence/TempoChange.h"
+#include "au3-tags/Tags.h"
 #include "au3-xml/XMLAttributeValueView.h"
 #include "au3-xml/XMLWriter.h"
 
@@ -23,6 +24,8 @@ struct StudioProject final : ClientData::Base {
     Observer::Subscription trackAdded;
     TrackListHolder saved;
     float masterGainDb = 0;
+    std::string picture;
+    std::string buses;
     bool recoveryPending = false;
     bool recoveryFailed = false;
     std::chrono::steady_clock::time_point nextRecovery{};
@@ -44,11 +47,22 @@ const ExportPluginHelpers::MasterGainDb::Scope exportMasterGain{
 
 const ProjectFileIORegistry::AttributeWriterEntry writeMasterGain{
     [](const AudacityProject& project, XMLWriter& writer) {
-        writer.WriteAttr(wxT("studio_master_gain_db"), studio(const_cast<AudacityProject&>(project)).masterGainDb);
+        const auto& data = studio(const_cast<AudacityProject&>(project));
+        writer.WriteAttr(wxT("studio_master_gain_db"), data.masterGainDb);
+        if (!data.buses.empty()) writer.WriteAttr(wxT("studio_buses"), wxString::FromUTF8(data.buses));
+        if (!data.picture.empty()) writer.WriteAttr(wxT("studio_picture"), wxString::FromUTF8(data.picture));
     }
 };
 const ProjectFileIORegistry::AttributeReaderEntries readMasterGain{
     &studio, {
+        {"studio_buses", [](auto& settings, auto value) {
+            auto text = value.ToString();
+            if (text.size() <= 65536) settings.buses = std::move(text);
+        }},
+        {"studio_picture", [](auto& settings, auto value) {
+            auto text = value.ToString();
+            if (text.size() <= 8192) settings.picture = std::move(text);
+        }},
         {"studio_master_gain_db", [](auto& settings, auto value) {
             const auto gain = value.Get(0.0f);
             if (std::isfinite(gain)) settings.masterGainDb = std::clamp(gain, -60.0f, 12.0f);
@@ -83,6 +97,8 @@ struct ProjectSettingsUndo final : UndoStateExtension {
     double rate, tempo;
     int upper, lower;
     float gain;
+    std::string picture;
+    std::string buses;
     RealtimeEffectList master;
     // AU3 backup tracks and rack lists copy pointers to live slots. Preserve
     // committed settings separately so edits cannot rewrite earlier states.
@@ -101,6 +117,8 @@ struct ProjectSettingsUndo final : UndoStateExtension {
         , upper(ProjectTimeSignature::Get(project).GetUpperTimeSignature())
         , lower(ProjectTimeSignature::Get(project).GetLowerTimeSignature())
         , gain(studio(project).masterGainDb)
+        , picture(studio(project).picture)
+        , buses(studio(project).buses)
         , master(RealtimeEffectList::Get(project)) {
         remember(master);
         for (auto* track : TrackList::Get(project).Any<WaveTrack>())
@@ -114,6 +132,8 @@ struct ProjectSettingsUndo final : UndoStateExtension {
         ts.SetUpperTimeSignature(upper);
         ts.SetLowerTimeSignature(lower);
         studio(project).masterGainDb = gain;
+        studio(project).picture = picture;
+        studio(project).buses = buses;
         RealtimeEffectList::Get(project) = master;
         // Restore using the slot identity, independent of track restorer
         // order, rack reordering and removal. The stream is stopped here.
@@ -161,6 +181,38 @@ int trackColor(Track& track, int fallback) {
     auto& color = track.AttachedTrackObjects::Get<StudioColor>(colorKey);
     if (color.index <= 0) setTrackColor(track, fallback);
     return (color.index - 1) % 10;
+}
+
+std::string projectBuses(const AudacityProject& project) {
+    return studio(const_cast<AudacityProject&>(project)).buses;
+}
+
+// Use a clean metadata source so no picture references, tags, selection
+// or other episode-specific project attributes enter a reusable template.
+std::shared_ptr<AudacityProject> templateSettings(AudacityProject& project) {
+    auto result = AudacityProject::Create();
+    Tags::Get(*result).Clear();
+    ProjectRate::Get(*result).SetRate(ProjectRate::Get(project).GetRate());
+    const auto& source = ProjectTimeSignature::Get(project);
+    auto& dest = ProjectTimeSignature::Get(*result);
+    dest.SetTempo(source.GetTempo());
+    dest.SetUpperTimeSignature(source.GetUpperTimeSignature());
+    dest.SetLowerTimeSignature(source.GetLowerTimeSignature());
+    studio(*result).masterGainDb = studio(project).masterGainDb;
+    studio(*result).buses = studio(project).buses;
+    return result;
+}
+
+void EngineState::setBuses(std::string value) {
+    studio(*project).buses = std::move(value);
+}
+
+std::string EngineState::picture() const {
+    return project ? studio(*project).picture : std::string{};
+}
+
+void EngineState::setPicture(std::string value) {
+    studio(*project).picture = std::move(value);
 }
 
 float EngineState::masterGainDb() const {

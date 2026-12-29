@@ -69,6 +69,8 @@ fn execute(binary: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
             | "aac"
             | "wma"
             | "caf"
+            | "au"
+            | "w64"
             | "aup3"
             | "aup4"
     ) {
@@ -94,11 +96,16 @@ fn execute(binary: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
     let dir = temp.path();
     let mut source = &bytes[4 + len..];
     for (idx, size) in parts.iter().enumerate() {
+        if multi && info["tracks"][idx]["empty"] == true && size.as_u64() == Some(0) {
+            continue;
+        }
         let n = size
             .as_u64()
             .filter(|&n| n > 0 && n <= source.len() as u64)
             .ok_or("Incomplete audio")? as usize;
-        let leaf = if multi {
+        let leaf = if op == "review" {
+            "input.f32".to_owned()
+        } else if multi {
             format!("track-{idx}.wav")
         } else if op == "denoise" && idx == 1 {
             "noise.wav".to_owned()
@@ -166,8 +173,10 @@ fn execute(binary: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
             let result: Value =
                 serde_json::from_slice(&report).map_err(|_| "Invalid project data")?;
             let tracks = result["tracks"].as_array().ok_or("Missing tracks")?;
-            for i in 0..tracks.len() {
-                add(format!("track-{i}.wav"))?;
+            for (i, track) in tracks.iter().enumerate() {
+                if track["empty"] != true {
+                    add(format!("track-{i}.wav"))?;
+                }
             }
         }
         "convert" | "effect" | "denoise" => {
@@ -183,6 +192,14 @@ fn execute(binary: &Path, bytes: &[u8]) -> Result<Vec<u8>, String> {
             }
             add(format!("output.{format}"))?;
         }
+        "match" => {
+            let result: Value =
+                serde_json::from_slice(&report).map_err(|_| "Invalid measurement")?;
+            if result["written"].as_bool() == Some(true) {
+                add("output.wav".into())?;
+            }
+        }
+        "review" if !matches!(info["action"].as_str(), Some("scan" | "fit")) => add("output.f32".into())?,
         "save" => add("output.aup3".into())?,
         _ => (),
     }

@@ -2,6 +2,7 @@
 #include "recording_writer.h"
 #include "test_workspace.h"
 #include "au3-audio-io/AudioIO.h"
+#include "portaudio.h"
 #include "au3-math/Resample.h"
 #include "au3-realtime-effects/RealtimeEffectManager.h"
 #include "au3-project-file-io/ProjectFileIO.h"
@@ -45,6 +46,59 @@ public:
                                  frames, 0, scratch.data());
     }
 };
+
+static int checkMonitorClick() {
+    CHECK(!au_metronome_configure(true, false, 3, -18));
+    CHECK(!au_metronome_configure(true, true, 1, NAN));
+    CHECK(au_metronome_configure(true, true, 1, -18));
+    CaptureProbe probe;
+    probe.mNumPlaybackChannels = 2;
+    probe.mPlaybackBuffers.push_back(std::make_unique<RingBuffer>(floatSample, 1024));
+    auto& click = probe.deviceMonitor.click;
+    click.Prepare(48000, .5, 4, .25f, 1, true, 2., 1.);
+    constexpr size_t block = 127;
+    std::vector<float> in(block, 0.f), out(2 * block, -1.f);
+    CHECK(click.Count(out.data(), block, 2, true) == block && click.Remaining() == 96000);
+    CHECK(std::all_of(out.begin(), out.end(), [](float value){ return value == 0; }));
+    std::vector<float> heard;
+    PaStreamCallbackTimeInfo time{};
+    while (heard.size() < 96000) {
+        CHECK(probe.AudioCallback(reinterpret_cast<constSamplePtr>(in.data()), out.data(),
+                                  block, &time, 0, nullptr) == paContinue);
+        for (size_t j = 0; j < block; ++j) {
+            CHECK(out[j * 2] == out[j * 2 + 1]);
+            heard.push_back(out[j * 2]);
+        }
+    }
+    CHECK(!click.Remaining());
+    CHECK(heard[8] > .24 && heard[24012] > .14 && heard[24012] < .16);
+    CHECK(heard[48012] == heard[24012] && heard[72012] == heard[24012]);
+    CHECK(heard[95999] == 0 && heard[96008] == heard[8]);
+    auto& buffer = *probe.mCaptureBuffers.front();
+    size_t kept = heard.size() - 96000;
+    CHECK(kept > 8 && kept < block && buffer.AvailForGet() == kept);
+    std::vector<float> saved(kept, -1.f);
+    CHECK(buffer.Get(reinterpret_cast<samplePtr>(saved.data()), floatSample, kept) == kept);
+    CHECK(std::all_of(saved.begin(), saved.end(), [](float value){ return value == 0; }));
+
+    click.Prepare(44100, 30. / 137., 7, .2f, 2, false, .1, 1.);
+    CHECK(click.Remaining() == static_cast<uint64_t>(std::llround(44100. * 30 * 14 / 137)));
+    while (click.Remaining()) click.Count(out.data(), block, 2, false);
+    std::fill(out.begin(), out.end(), 0.f);
+    click.Render(out.data(), block, 2);
+    CHECK(std::all_of(out.begin(), out.end(), [](float value){ return value == 0; }));
+    // A 400 ms punch at 120 BPM does not end on a beat. Hear the same
+    // accent at the same place on all three passes, then resume after it.
+    click.Prepare(48000, .5, 4, .25f, 0, true, 0., 1., .25, .65, 3);
+    std::vector<float> guide(93000);
+    for (size_t i = 0; i < guide.size(); i += block)
+        click.Render(guide.data()+i, std::min(block,guide.size()-i), 1);
+    CHECK(guide[24012] > .14f);
+    CHECK(guide[43212] == guide[24012] && guide[62412] == guide[24012]);
+    CHECK(guide[48012] == 0.f && guide[81612] == 0.f && guide[86412] == guide[24012]);
+    CHECK(au_metronome_configure(false, true, 0, -18));
+    return 0;
+}
 
 // A virtual cable returns the backing track after 12 frames. The stopped
 // portion of playback must never be substituted for the preceding audio,
@@ -163,6 +217,276 @@ static void capture(WaveTrack& track, size_t frames) {
         std::vector<float> audio(frames, ch == 0 ? 0.375f : -0.25f);
         track.Append(ch, reinterpret_cast<constSamplePtr>(audio.data()), floatSample, frames, 1, floatSample);
     }
+}
+
+static int checkPunchAndComp(const std::filesystem::path& dir) {
+    using namespace au_studio;
+    auto& st = EngineState::get();
+    CHECK(au_project_new(48000) && st.prepareRecordingTake(0,true,2,-1));
+    const auto id = int64_t(st.recordingTake->track->GetId());
+    const int seconds = std::getenv("STUDIO_LONG_CAPTURE") ? 600 : 2;
+    for (int i=0;i<seconds;++i) capture(*st.recordingTake->track,48000);
+    CHECK(au_transport_stop());
+    const auto cid = st.findWaveTrack(id)->GetClip(0)->GetId();
+    const double first = seconds/2.-.5;
+    const auto firstFrame = int64_t(first*48000);
+    const AUPunchSpec spec{id,cid,first,first+.5,.2,.25,3,1,1};
+    std::vector<size_t> inputs;
+    const auto sample = [](const WaveClip& c, int64_t pos, size_t channel=0) {
+        float value = -1;
+        if (!c.GetSamples(channel,reinterpret_cast<samplePtr>(&value),floatSample,pos,1)) return -1.f;
+        return value;
+    };
+    st.preparePunch(spec,inputs);
+    CHECK(inputs == std::vector<size_t>{1});
+    CHECK(st.recordingTake->track->GetMute());
+    {
+        auto guide = st.punchGuide(*st.findWaveTrack(id));
+        CHECK(guide->NIntervals() == 2);
+        const auto clone = std::static_pointer_cast<WaveTrack>(
+            st.findWaveTrack(id)->Duplicate(Track::DuplicateOptions{}.Backup()));
+        clone->SetDuck({{{first,.25}, {first+.375,.75}, {first+.5,.5}}, {}});
+        auto band = st.punchGuide(*clone);
+        std::vector<double> gains(72010);
+        band->GetEnvelopeValues(gains.data(),gains.size(),first,false);
+        for (auto i : {0,24000,48000}) {
+            CHECK(std::abs(gains[i]-.25)<1e-7);
+            CHECK(std::abs(gains[i+18000]-.75)<1e-7);
+            CHECK(std::abs(band->guideClock.Position(first + double(i)/48000.)-first)<1e-8);
+        }
+        CHECK(std::abs(gains[72000]-.5)<1e-7);
+        CHECK(std::abs(guide->GetClip(0)->GetPlayEndTime()-first) < 1e-8);
+        CHECK(std::abs(guide->GetClip(1)->GetPlayStartTime()-first-1.5) < 1e-8);
+        CHECK(std::abs(guide->GetEndTime()-first-1.75) < 1e-8);
+    }
+    st.finishRecordingTake(false);
+    CHECK(TrackList::Get(*st.project).Size()==1 && st.findClip(st.findWaveTrack(id),cid)->StudioTakes().empty());
+    inputs.clear();
+    st.preparePunch(spec,inputs);
+    capture(*st.recordingTake->track,14001);
+    CHECK(au_transport_stop() && !st.punchComplete);
+    CHECK(TrackList::Get(*st.project).Size()==2);
+    CHECK(sample(*st.findClip(st.findWaveTrack(id),cid),firstFrame)==.375f);
+    CHECK(au_history_undo() && TrackList::Get(*st.project).Size()==1);
+
+    inputs.clear();
+    st.preparePunch(spec,inputs);
+    auto& raw = *st.recordingTake;
+    const size_t frames = raw.punch->length();
+    CHECK(frames==9600+72000+12000);
+    raw.writer = std::make_shared<RecordingWriter>(raw.track,raw.clip,*AudioIO::Get(),frames);
+    std::vector<float> wire(127);
+    for (size_t i=0; i<frames+wire.size();i+=wire.size()) {
+        for (size_t j=0;j<wire.size();++j)
+            wire[j] = i+j < 9600 ? -.5f : i+j >= 81600 ? -.75f : float(1 + (i+j-9600)/24000)*.125f;
+        raw.writer->Append(0,reinterpret_cast<constSamplePtr>(wire.data()),floatSample,wire.size(),1,floatSample);
+    }
+    st.activeStreamToken = 12345;
+    AUTransportSnapshot state{};
+    CHECK(au_transport_poll_fast(&state) && !state.recording && !state.recording_interrupted);
+    CHECK(st.punchComplete && !st.recordingTake && TrackList::Get(*st.project).Size()==1);
+    {
+        auto clip = st.findClip(st.findWaveTrack(id),cid);
+        CHECK(clip->StudioTakes().size()==1 && sample(*clip,firstFrame+16,1)==-.25f);
+        CHECK(clip->StudioTakes()[0]->GetVisibleSampleCount().as_long_long()==int64_t(frames)+24000);
+    }
+    float peaks[250]{};
+    CHECK(au_take_peaks(id,cid,0,2,peaks,250));
+    CHECK(std::all_of(std::begin(peaks),std::end(peaks),[](float x){return x==.25f;}));
+    CHECK(!au_take_comp(id,cid,0,"[[0,4]]",5,false));
+    CHECK(!au_take_comp(id,cid,0,"[[0,1],[2400,1],[1200,2]]",5,false));
+    CHECK(!au_take_comp(id,cid,0,"[[0,1],[24000,2]]",5,false));
+    CHECK(au_take_comp(id,cid,0,"[[0,1],[12000,3]]",5,false));
+    auto chosen = [&] { return st.findClip(st.findWaveTrack(id),cid); };
+    CHECK(sample(*chosen(),firstFrame+250,1)==.125f);
+    CHECK(sample(*chosen(),firstFrame+23000,1)==.375f);
+    CHECK(sample(*chosen(),firstFrame+11999)>.24f && sample(*chosen(),firstFrame+12000)<.26f);
+    CHECK(sample(*chosen(),firstFrame,1)==-.25f && sample(*chosen(),firstFrame+23999,1)==-.25f);
+    CHECK(au_take_comp(id,cid,0,"[[0,2],[12000,3]]",5,false));
+    CHECK(sample(*chosen(),firstFrame+250)==.25f);
+    CHECK(au_history_undo() && sample(*chosen(),firstFrame+250)==.125f);
+    const auto file = dir/"Loop takes.aup3";
+    CHECK(au_project_save_as(file.c_str()));
+    CHECK(au_project_new(48000));
+    if (const char* destination = std::getenv("STUDIO_TAKE_FIXTURE"))
+        CHECK(std::filesystem::copy_file(file, destination));
+    CHECK(au_project_open(file.c_str()));
+    CHECK(TrackList::Get(*st.project).Size()==1);
+    auto* loaded = *TrackList::Get(*st.project).Any<WaveTrack>().begin();
+    auto clip = loaded->GetClip(0);
+    const auto tid = int64_t(loaded->GetId()), part = int64_t(clip->GetId());
+    CHECK(clip->StudioTakes().size()==1 && clip->StudioTakes()[0]->NChannels()==2);
+    CHECK(sample(*clip,firstFrame+250,1)==.125f && sample(*clip,firstFrame+23000,1)==.375f);
+    std::unique_ptr<char,decltype(&au_engine_free_string)> json(au_take_folders_json(tid,part),au_engine_free_string);
+    CHECK(json && std::string(json.get()).find("[[0,1],[12000,3]]") != std::string::npos);
+    CHECK(au_take_extract(tid,part,0,1,true));
+    WaveTrack* copy = nullptr;
+    for (auto* t : TrackList::Get(*st.project).Any<WaveTrack>()) if (t!=loaded) copy=t;
+    CHECK(copy && copy->GetMute() && copy->GetClip(0)->GetVisibleSampleCount()==sampleCount{33600});
+    CHECK(sample(*copy->GetClip(0),0)==-.5f && sample(*copy->GetClip(0),9600)==.125f);
+    CHECK(au_take_comp(tid,part,0,"[[0,0]]",0,false));
+    CHECK(clip->GetVisibleSampleCount().as_long_long()==int64_t(48000)*seconds);
+    wire.resize(48000);
+    for (size_t ch=0;ch<2;++ch)
+        for (int i=0;i<seconds;++i) {
+            CHECK(clip->GetSamples(ch,reinterpret_cast<samplePtr>(wire.data()),floatSample,i*48000,48000));
+            CHECK(std::all_of(wire.begin(),wire.end(),[ch](float x){return x==(ch ? -.25f : .375f);}));
+        }
+
+    // Splicing earlier material shifts the saved punch. Replacing a phrase
+    // must never silently write over the audio following its new endpoint.
+    CHECK(clip->StudioTakes()[0]->StudioAnchor().start==firstFrame);
+    clip->Clear(first-.25, first-.125);
+    CHECK(clip->StudioTakes()[0]->StudioAnchor().start==firstFrame-6000);
+    CHECK(au_take_comp(tid,part,0,"[[0,2]]",0,false));
+    CHECK(sample(*clip,firstFrame-6001)==.375f && sample(*clip,firstFrame-6000)==.25f);
+    CHECK(sample(*clip,firstFrame+17999)==.25f && sample(*clip,firstFrame+18000)==.375f);
+    clip->InsertSilence(first-.25,.125);
+    CHECK(clip->StudioTakes()[0]->StudioAnchor().start==firstFrame);
+    CHECK(au_take_comp(tid,part,0,"[[0,1]]",0,false));
+    CHECK(sample(*clip,firstFrame-1)==.375f && sample(*clip,firstFrame)==.125f);
+    CHECK(sample(*clip,firstFrame+23999)==.125f && sample(*clip,firstFrame+24000)==.375f);
+    clip->Clear(first+.125,first+.25);
+    CHECK(clip->StudioTakes()[0]->StudioAnchor().detached);
+    st.pushUndo("Cut through punch","Cut");
+    CHECK(!au_take_comp(tid,part,0,"[[0,2]]",0,false));
+    CHECK(sample(*clip,firstFrame)==.125f);
+    const auto cut = dir/"Detached takes.aup3";
+    CHECK(au_project_save_as(cut.c_str()));
+    clip.reset();
+    CHECK(au_project_new(48000) && au_project_open(cut.c_str()));
+    loaded = *TrackList::Get(*st.project).Any<WaveTrack>().begin();
+    clip = loaded->GetClip(0);
+    CHECK(clip->StudioTakes()[0]->StudioAnchor().detached);
+    const auto reloadedId = loaded->GetId();
+    CHECK(!au_take_comp(reloadedId,clip->GetId(),0,"[[0,3]]",5,false));
+    CHECK(std::string(au_engine_last_error()).find("An edit changed") != std::string::npos);
+    CHECK(au_take_extract(reloadedId,clip->GetId(),0,3,true));
+    // The split halves share the same detached archive. Different pitch
+    // shifts force both through a render before Join discards the originals.
+    // Also start from a still-attached punch and bake a speed change.
+    clip.reset();
+    for (int mode : {0,1,2,3}) {
+        const bool speed = mode==2;
+        CHECK(au_project_new(48000) && au_project_open((mode>=2 ? file : cut).c_str()));
+        loaded = *TrackList::Get(*st.project).Any<WaveTrack>().begin();
+        const auto track = loaded->GetId();
+        if (speed) CHECK(au_clip_set_stretch_ratio(track,loaded->GetClip(0)->GetId(),.75));
+        const auto nextStart = loaded->GetEndTime() + .1;
+        auto second = loaded->CreateClip(nextStart,loaded->GetClip(0)->GetName());
+        second->InsertSilence(nextStart,.2);
+        loaded->InsertInterval(std::move(second),true);
+        CHECK(loaded->GetNumClips()==2);
+        if (!speed) CHECK(au_clip_split_at(track,first+.1));
+        // A punch straddling a split must not become two folders, one
+        // still allowed to overwrite the newly pitched material.
+        if (mode==3) CHECK(au_clip_set_pitch_cents(track,loaded->GetIntervalAtTime(0)->GetId(),200));
+        if (mode==1) {
+            int shift=100;
+            for (auto c : loaded->Intervals())
+                if (!c->StudioTakes().empty()) CHECK(au_clip_set_pitch_cents(track,c->GetId(),shift++));
+        }
+        CHECK(au_clip_join(track,0,nextStart+.2));
+        CHECK(loaded->GetNumClips()==1 && loaded->GetClip(0)->StudioTakes().size()==1);
+        const auto joined=dir/("Joined takes "+std::to_string(mode)+".aup3");
+        CHECK(au_project_save_as(joined.c_str()));
+        CHECK(au_project_new(48000) && au_project_open(joined.c_str()));
+        loaded = *TrackList::Get(*st.project).Any<WaveTrack>().begin();
+        const auto joinedClip = loaded->GetClip(0);
+        CHECK(loaded->GetNumClips()==1 && joinedClip->StudioTakes().size()==1);
+        const auto anchor = joinedClip->StudioTakes()[0]->StudioAnchor();
+        CHECK(anchor.detached && anchor.start==std::llround(firstFrame*(speed ? .75 : 1.)));
+        CHECK(!au_take_comp(loaded->GetId(),joinedClip->GetId(),0,"[[0,1]]",0,false));
+        CHECK(au_take_extract(loaded->GetId(),joinedClip->GetId(),0,3,false));
+        WaveTrack* extracted = nullptr;
+        for (auto* t : TrackList::Get(*st.project).Any<WaveTrack>()) if (t!=loaded) extracted=t;
+        CHECK(extracted && extracted->GetMute());
+        const auto audio=extracted->GetClip(0);
+        CHECK(std::llround(audio->GetPlayStartTime()*48000)==anchor.start);
+        CHECK(audio->GetVisibleSampleCount()==sampleCount{24000});
+        CHECK(sample(*audio,0)==.375f && sample(*audio,23999)==.375f);
+    }
+
+    // Effects have no Join step to rescue a missing folder. The old
+    // recording stays extractable at its new position, never resampled.
+    for (const bool speed : {false,true}) {
+        CHECK(au_project_new(48000) && au_project_open(file.c_str()));
+        loaded = *TrackList::Get(*st.project).Any<WaveTrack>().begin();
+        const auto track = loaded->GetId();
+        const auto key = loaded->GetClip(0)->GetId();
+        loaded->GetClip(0)->SetSourceName(wxT("Pickup.wav"));
+        loaded->GetClip(0)->SetGroupId(42);
+        CHECK(au_clip_trim_left(track,key,.25));
+        CHECK(speed ? au_clip_set_stretch_ratio(track,key,1.25) : au_clip_set_pitch_cents(track,key,-200));
+        CHECK(au_effect_apply_targeted("builtin:Normalize",track,.25,loaded->GetEndTime(),-1,-1,nullptr));
+        const auto path=dir/(speed ? "Stretch effect.aup3" : "Pitch effect.aup3");
+        CHECK(au_project_save_as(path.c_str()) && au_project_new(48000) && au_project_open(path.c_str()));
+        loaded = *TrackList::Get(*st.project).Any<WaveTrack>().begin();
+        const auto processed = loaded->GetClip(0);
+        CHECK(processed->GetSourceName().ToStdWstring()==L"Pickup.wav" && processed->GetGroupId()==42);
+        CHECK(!processed->HasPitchOrSpeed() && processed->StudioTakes().size()==1);
+        CHECK(processed->StudioTakes()[0]->StudioAnchor().detached);
+        CHECK(au_take_extract(loaded->GetId(),processed->GetId(),0,2,false));
+        WaveTrack* extracted = nullptr;
+        for (auto* t : TrackList::Get(*st.project).Any<WaveTrack>()) if (t!=loaded) extracted=t;
+        CHECK(extracted && extracted->GetMute());
+        const auto audio=extracted->GetClip(0);
+        const double expected = .25+(first-.25)*(speed ? 1.25 : 1.);
+        CHECK(std::abs(audio->GetPlayStartTime()-expected)<.5/48000);
+        CHECK(audio->GetVisibleSampleCount()==sampleCount{24000});
+        CHECK(sample(*audio,0)==.25f && sample(*audio,23999)==.25f);
+    }
+    return 0;
+}
+
+
+// Fail either the final archive block or the following history autosave.
+// The two failures own different sets of tracks and must both be retryable.
+static int checkPunchRecovery(bool autosave, bool discard) {
+    using namespace au_studio;
+    auto& st = EngineState::get();
+    CHECK(au_project_new(48000));
+    const auto id = au_track_add_wave("Pickup",2,44100);
+    CHECK(id >= 0 && st.prepareRecordingTake(1,false,2,id));
+    capture(*st.recordingTake->track,88200);
+    CHECK(au_transport_stop());
+    const auto clipId = st.findWaveTrack(id)->GetClip(0)->GetId();
+    const auto clip = [&] { return st.findClip(st.findWaveTrack(id),clipId); };
+    std::vector<size_t> sources;
+    const AUPunchSpec spec{id,clipId,1.5,2.,.024,.015,2,0,2};
+    st.preparePunch(spec,sources);
+    CHECK(st.recordingTake->punch->rate == 44100);
+    const size_t length = st.recordingTake->punch->length();
+    capture(*st.recordingTake->track,length);
+    st.recordingTake->clip->Flush();
+    auto* db = ProjectFileIO::Get(*st.project).GetConnection().DB();
+    const auto sql = [db](const char* statement){
+        return sqlite3_exec(db,statement,nullptr,nullptr,nullptr)==SQLITE_OK;
+    };
+    CHECK(sql(autosave ?
+        "CREATE TEMP TRIGGER fail_punch BEFORE INSERT ON autosave BEGIN SELECT RAISE(ABORT,'full'); END;" :
+        "CREATE TEMP TRIGGER fail_punch BEFORE INSERT ON sampleblocks BEGIN SELECT RAISE(ABORT,'full'); END;"));
+    for (int n=0;n<2;n++) {
+        CHECK(!au_transport_stop() && st.hasPendingRecording());
+        CHECK(st.recordingTake->punch->archived == autosave);
+        AUTransportSnapshot state{};
+        CHECK(au_transport_poll_fast(&state) && state.recording_pending && !state.recording);
+        CHECK(clip()->StudioTakes().size()==(autosave?1:0));
+        CHECK(clip()->GetVisibleSampleCount()==sampleCount{88200});
+        CHECK(!au_history_undo());
+    }
+    if (discard) CHECK(au_transport_discard_pending_recording() && !st.recordingTake);
+    CHECK(sql("DROP TRIGGER fail_punch"));
+    if (!discard) CHECK(au_transport_stop() && st.punchComplete && !st.recordingTake);
+    CHECK(TrackList::Get(*st.project).Size()==1);
+    CHECK(clip()->StudioTakes().size()==(discard?0:1));
+    if (!discard) {
+        const auto& folder = *clip()->StudioTakes().front();
+        CHECK(folder.GetVisibleSampleCount()==sampleCount{length+22050});
+        CHECK(au_history_undo() && clip()->StudioTakes().empty());
+        CHECK(au_history_redo() && clip()->StudioTakes().size()==1);
+    }
+    return 0;
 }
 
 static int checkLiveCommands(const std::filesystem::path& dir) {
@@ -493,6 +817,92 @@ static int checkDiscard(bool newTrack) {
     return 0;
 }
 
+static int checkMultipleInputs(bool failure) {
+    using namespace au_studio;
+    auto& st = EngineState::get();
+    CHECK(au_project_new(48000));
+    const auto first = au_track_add_wave("Kick",1,48000);
+    const auto second = au_track_add_wave("Snare",1,48000);
+    const AURecordingInput invalid[]{{first,2,1},{second,2,1}};
+    const AURecordingInput duplicate[]{{first,2,1},{first,1,1}};
+    const AURecordingInput group[]{{first,2,1},{second,0,1},{-1,3,1},{-1,1,1}};
+    std::vector<size_t> map;
+    CHECK(!st.prepareRecordingInputs(1.5,invalid,2,map) && !st.recordingTake);
+    CHECK(!st.prepareRecordingInputs(1.5,duplicate,2,map) && !st.recordingTake);
+    CHECK(st.prepareRecordingInputs(1.5,group,4,map));
+    CHECK(TrackList::Get(*st.project).Size()==4);
+    st.finishRecordingTake(false);
+    CHECK(TrackList::Get(*st.project).Size()==2);
+    CHECK(st.prepareRecordingInputs(1.5,group,4,map));
+    auto& take = *st.recordingTake;
+    std::vector<std::shared_ptr<WaveClip>> clips;
+    std::vector<std::pair<int64_t,bool>> meters;
+    CaptureProbe io;
+    io.mNumCaptureChannels = 4;
+    take.each([&](auto& lane) {
+        clips.push_back(lane.clip);
+        lane.writer = std::make_shared<RecordingWriter>(lane.track,lane.clip,*AudioIO::Get());
+        meters.emplace_back(lane.track->GetId(),false);
+        io.mCaptureChannelLayout.push_back({io.mCaptureSequences.size(),0});
+        io.mCaptureSequences.push_back(lane.writer);
+    });
+    CHECK(io.AssignCaptureInputs(map,4));
+    CHECK(!io.AssignCaptureInputs({3,4,0,1},4));
+    st.captureMeter->prepareTracks(meters);
+    std::vector<float> frame{.125f,.25f,.375f,.5f};
+    io.PushInputMeterValues(st.captureMeter,frame.data(),1,{});
+    AUMeterSnapshot output{};
+    CHECK(au_meter_poll_fast(&output) && output.track_count >= 4);
+    for (size_t i=0;i<4;++i) {
+        CHECK(output.tracks[i].track_id == meters[i].first);
+        CHECK(std::abs(output.tracks[i].meter.peak_l - 20*std::log10(frame[map[i]])) < .001);
+    }
+    const size_t block = clips.front()->GetSequence(0)->GetIdealAppendLen();
+    auto* db = ProjectFileIO::Get(*st.project).GetConnection().DB();
+    if (failure) {
+        CHECK(sqlite3_exec(db,"CREATE TEMP TRIGGER input_disk BEFORE INSERT ON sampleblocks "
+            "WHEN (SELECT COUNT(*) FROM sampleblocks) >= 2 BEGIN SELECT RAISE(ABORT,'no space'); END",
+            nullptr,nullptr,nullptr)==SQLITE_OK);
+    }
+    const size_t frames = !failure && std::getenv("STUDIO_LONG_CAPTURE") ? 48000*1800 : block+1039;
+    // Uneven exchange blocks, independent clicks and a last-frame sentinel.
+    const auto signal = [frames](size_t pos, size_t ch) {
+        return (pos == 0 || pos == frames-1 || pos%48000==ch*127+3) ? float(ch+1)/8 : 0.f;
+    };
+    constexpr size_t step = 8191;
+    std::vector<float> wire(4*step);
+    for (size_t pos=0;pos<frames;pos+=step) {
+        const auto len = std::min(step,frames-pos);
+        for (size_t i=0;i<len;++i)
+            for (size_t c=0;c<4;++c) wire[4*i+c]=signal(pos+i,c);
+        for (size_t i=0;i<4;++i) {
+            auto input = io.mTrackChannelSourceMap[i][0];
+            io.mCaptureSequences[i]->Append(0,reinterpret_cast<constSamplePtr>(wire.data()+input),
+                                           floatSample,len,4,floatSample);
+        }
+    }
+    if (failure) {
+        CHECK(take.anyWriterFailed() && !take.writer->failed());
+        for (int i=0;i<2;++i) CHECK(!au_transport_stop() && st.hasPendingRecording());
+        CHECK(sqlite3_exec(db,"DROP TRIGGER input_disk",nullptr,nullptr,nullptr)==SQLITE_OK);
+    }
+    CHECK(au_transport_stop() && !st.recordingTake);
+    for(size_t i=0;i<4;++i) {
+        CHECK(clips[i]->GetPlayStartTime()==1.5);
+        CHECK(clips[i]->GetVisibleSampleCount()==sampleCount{frames});
+        for (size_t pos=0;pos<frames;pos+=step) {
+            const auto n = std::min(step,frames-pos);
+            CHECK(clips[i]->GetSamples(0,reinterpret_cast<samplePtr>(wire.data()),floatSample,pos,n));
+            for (size_t j=0;j<n;++j) CHECK(wire[j]==signal(pos+j,map[i]));
+        }
+    }
+    CHECK(au_history_undo() && TrackList::Get(*st.project).Size()==2);
+    CHECK(au_history_redo() && TrackList::Get(*st.project).Size()==4);
+    std::cout << "[TEST] 4 inputs x " << frames << " frames, retry=" << failure << std::endl;
+    return 0;
+}
+
+
 int main(int argc, char** argv) {
     TestWorkspace workspace;
     CHECK(argc == 2 && au_engine_init(argv[1]));
@@ -500,12 +910,33 @@ int main(int argc, char** argv) {
         ~Shutdown() { au_engine_shutdown(); }
     } shutdown;
     CHECK(checkDropouts() == 0);
+    CHECK(checkMonitorClick() == 0);
     CHECK(checkOverdubPause() == 0);
     CHECK(checkRecordedTail() == 0);
     CHECK(checkLookaheadPlayback() == 0);
+    CHECK(checkMultipleInputs(true) == 0);
+    CHECK(checkMultipleInputs(false) == 0);
     CHECK(checkMidTakeFailure(0) == 0);
     CHECK(checkMidTakeFailure(1) == 0);
     CHECK(checkRecordingGaps() == 0);
+    CHECK(checkPunchAndComp(workspace.dir) == 0);
+    {
+        CHECK(au_project_new(48000));
+        const auto id = au_track_add_wave("Frozen monitor",1,48000);
+        CHECK(au_effect_apply_targeted("builtin:Tone",id,0,1,-1,-1,"{}"));
+        CHECK(au_track_freeze(id,0));
+        auto& st = au_studio::EngineState::get();
+        const auto& playback = st.findWaveTrack(id)->ForStudioPlayback();
+        CHECK(playback.GetId()==id);
+        CHECK(st.prepareRecordingTake(0,true,1,-1));
+        CHECK(au_track_set_mute(id,true) && playback.GetMute());
+        CHECK(au_track_set_solo(id,true) && playback.GetSolo());
+        CHECK(au_track_set_solos(nullptr,0) && !playback.GetSolo());
+        CHECK(au_track_set_mute(id,false) && !playback.GetMute());
+        CHECK(au_transport_stop());
+    }
+    for (bool autosave : {false,true}) for (bool discard : {false,true})
+        CHECK(checkPunchRecovery(autosave,discard)==0);
     CHECK(checkLiveCommands(workspace.dir) == 0);
     {
         using namespace std::chrono_literals;

@@ -99,6 +99,10 @@ public:
 
     //! Reposition processing to absolute time next time Process() is called.
     void Reposition(double t, bool bSkipping = false);
+    void SetBuses(std::unique_ptr<StudioBusMixer> graph)
+    {
+        static_cast<DownmixStage&>(*mDownmixStage).SetBuses(std::move(graph));
+    }
 
     //! Used in scrubbing and other nonuniform playback policies.
     void SetTimesAndSpeed(

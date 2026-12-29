@@ -54,6 +54,35 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
         head = (folder / "output.flac").read_bytes()[:26]
         assert head[:4] == b"fLaC" and head[4] & 0x7f == 0
         assert ((int.from_bytes(head[18:26], "big") >> 36) & 31) + 1 == depth
+    # Match file copies, then independently reopen the saved audio. A mix of
+    # unmeasurable, quiet and peak-limited inputs must produce distinct results.
+    original = src.read_bytes()
+    _, baseline = job("measure", flac / "output.flac")
+    assert "FLAC" in baseline["format"] and baseline["channels"] == 1
+    matched, report = job("match", flac / "output.flac", target=-23, ceiling=-1)
+    assert report["written"] and not report["warning"] and abs(report["lufs"] + 23) <= .2
+    _, actual = job("measure", matched / "output.wav")
+    for key in ("lufs", "truePeak", "stats", "rate", "frames", "channels"):
+        assert report[key] == actual[key], key
+    assert report["sourceLufs"] == baseline["lufs"]
+    assert report["frames"] == rate and report["truePeak"] <= -1 and "24" in report["format"]
+    for name, count, warning in [("quiet", rate, "below gate"), ("short", rate//4, "400 ms"),
+                                 ("limited", rate, "peak limit")]:
+        source = root / f"{name}.wav"
+        with wave.open(str(source), "wb") as f:
+            f.setparams((2, 2, rate, 0, "NONE", ""))
+            f.writeframes(b"".join(struct.pack("<hh", 0 if name == "quiet" else int(350*math.sin(i*.4)),
+                                                 -32768 if name == "limited" and i == 13001 else 0) for i in range(count)))
+        untouched = source.read_bytes()
+        folder, report = job("match", source, target=-16, ceiling=-1)
+        assert warning in report["warning"], (name, report["warning"])
+        assert (folder / "output.wav").exists() == (name == "limited")
+        assert source.read_bytes() == untouched
+        if name == "limited":
+            assert report["stats"][1]["peakAt"] == 13001 and report["truePeak"] <= -.99
+    assert src.read_bytes() == original
+    print("PASS Match Loudness, FLAC to verified 24-bit WAV, silence, short input and peak-limited stereo")
+
     # A point marker after the last sample belongs to the timeline only.
     project, _ = job("save", src, markers=[dict(t0=10, t1=10, title="Post-roll")])
     reopened, state = job("project", project / "output.aup3")
@@ -97,6 +126,49 @@ with tempfile.TemporaryDirectory(prefix="Studio audio ") as tmp:
         samples = struct.unpack("<48000h", f.readframes(rate))
         assert max(map(abs,samples[13000:23000])) < 5 and max(samples[25000:26000]) > 9000
     print("PASS clip boundaries, gaps and Unicode region marker")
+
+    # Hand off a chapter session with a muted last line, a locked clip, a
+    # live bus and an empty template track. Silence in the master must not
+    # replace the audio needed when unmuting in the other editor.
+    route = dict(output=1, sends=[], pan=[], trim=[[0,-3],[.5,0]], space=[])
+    bus = dict(id=1, name="Voices", output=0, gain=-3, mute=True, solo=False)
+    fx = dict(bypass=False, slots=[dict(type="gain", db=-18, q=1, hz=0, bypass=False)])
+    spoken = [dict(at=0, frames=24000, label="Opening", color=6, locked=True, group=9, clipRack=fx),
+              dict(at=24000, frames=24000, label="Alternate", muted=True, group=9)]
+    duck = dict(threshold=-42, reduction=12, attack=.15, hold=.18, release=.4,
+                voices=["End"], sourceIndexes=[2], points=[[0,.25],[.25,.25],[.75,1]],
+                dips=[dict(start=0,end=.2,enabled=True,shift=0,adjustment=0)])
+    edit, _ = job("save", [src, src, src],
+                  tracks=[dict(name="Voice", clips=spoken, color=4, route=route, duck=duck, extraTail=2.75),
+                          dict(name="Guest slot", empty=True, channels=2, color=2),
+                          dict(name="End", clips=[dict(at=0, frames=48000)])],
+                  grid=dict(mode="musical", bpm=96, beats=3, unit=4), buses=[bus],
+                  markers=[dict(t0=.3,t1=.3,title="Chapter",kind=1,pinned=True),
+                           dict(t0=.4,t1=.5,title="Speech",kind=3),
+                           dict(t0=.5,t1=.6,title="Note",kind=2,anchorTrack=0)])
+    folder, project = job("project", edit / "output.aup3", separate=True, float32=True)
+    voice, empty, last = project["tracks"]
+    assert empty["empty"] and empty["channels"] == 2 and empty["colorIndex"] == 2
+    assert not (folder / "track-1.wav").exists() and (folder / "track-2.wav").is_file()
+    assert voice["extraTail"] == 2.75
+    assert voice["duck"]["points"] == duck["points"]
+    assert voice["duck"]["voiceKeys"] == [last["voiceKey"]]
+    assert "sourceIndexes" not in voice["duck"] and "sourceIds" not in voice["duck"]
+    assert project["tempo"] == 96 and project["beats"] == 3 and project["unit"] == 4
+    assert json.loads(project["buses"]) == [bus] and json.loads(voice["route"]) == route
+    assert voice["colorIndex"] == 4 and voice["editableMute"]
+    opening, alternate = sorted(voice["clips"], key=lambda c:c["start"])
+    assert voice["editableClipRack"] and json.loads(opening["clipRack"]) == fx and "clipRack" not in alternate
+    assert opening["name"] == "Opening" and opening["colorIndex"] == 6 and opening["timeLocked"]
+    assert alternate["name"] == "Alternate" and alternate["muted"] and alternate["end"] == 1
+    assert opening["groupId"] == alternate["groupId"] == 9
+    assert [(m["cueKind"],m["cueMode"]) for m in project["markers"]] == [(1,1),(3,0),(2,2)]
+    assert project["markers"][2]["cueSource"] == alternate["cueSource"]
+    wav = (folder / "track-0.wav").read_bytes()
+    data = struct.unpack_from("<48000f", wav, wav.index(b"data")+8)
+    assert max(data[32000:34000]) > .25, "Hidden audio was lost"
+    assert max(data[1000:3000]) > .25, "Clip effects or ducking printed twice"
+    print("PASS Blank lane, linked cuts, clip mute/lock, editable inserts, ducking, bus, meter and typed markers")
 
     stereo = root / "stereo clipped.wav"
     with wave.open(str(stereo), "wb") as f:

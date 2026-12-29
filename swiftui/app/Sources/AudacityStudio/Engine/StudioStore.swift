@@ -17,6 +17,8 @@ final class PlaybackTelemetryStore {
     var playing: Bool = false
     var paused: Bool = false
     var recording: Bool = false
+    var countInSeconds = 0
+    var punchStatus = ""
     var recordingPending = false
     var recoveryFailed = false
     var hasRecordingTake: Bool { recording || recordingPending }
@@ -25,6 +27,7 @@ final class PlaybackTelemetryStore {
     var loopStart: Double = 0.0
     var loopEnd: Double = 0.0
     var speed: Double = 1.0
+    var shuttle: Double = 0
     var sampleRate: Double = 48000.0
 
     var masterMeter: ChannelMeterReading = ChannelMeterReading()
@@ -72,6 +75,13 @@ final class StudioStore {
     // MARK: - Core Engine State
     var isEngineReady: Bool = false
     var snapshot: ProjectSnapshot = ProjectSnapshot()
+    var picture: PictureGuide?
+    var monitoredPicture: (id: UUID, duration: Double)?
+    var documentOrder = [Int64]()
+    var inactiveDocuments = [Int64: DocumentViewState]()
+    var currentDocument: Int64 = 0
+    var documentAlias = ""
+    var documentShelf = DocumentShelf()
 
     // Catalogs from AU3 Engine
     var effects: [EffectDescriptor] = []
@@ -130,9 +140,18 @@ final class StudioStore {
     var snapDivision: SnapDivision = .eighth
     var timeFormat: TimeDisplayFormat = .hmsMs
     var loopEnabled: Bool = false
+    var shuttleKeys = UserDefaults.standard.bool(forKey: "shuttleKeys") {
+        didSet {
+            UserDefaults.standard.set(shuttleKeys,forKey: "shuttleKeys")
+            if !shuttleKeys && telemetry.shuttle != 0 { stopTransport() }
+        }
+    }
     var recordOverdub: Bool = true
     var recordNewTrack: Bool = false
+    var metronome = MetronomeSettings()
+    var pendingPunch: (track: Int64, clip: Int64, folders: Int)?
     var armedTrackIds: Set<Int64> = []
+    var recordInputs: [InputAssignment] = []
     var expandedAutomationTracks: Set<Int64> = []
     var expandedSpectralTracks: Set<Int64> = []
 
@@ -142,9 +161,34 @@ final class StudioStore {
 
     // Selection & Focus
     var selectedTrackId: Int64? = nil {
-        didSet { if oldValue != selectedTrackId { selectedRackSlotIndex = nil } }
+        didSet {
+            if oldValue != selectedTrackId {
+                selectedRackSlotIndex = nil
+                editingChannel = .both
+                collectedRanges = []
+            }
+        }
     }
+    var editingChannel: WaveChannel = .both
+    var collectedRanges = [Range<Double>]()
     var selectedClipId: Int64? = nil
+    var additionalClips = Set<ClipAddress>()
+    var suspendGroups = false
+    var showingRipple = false
+    var arranging: ArrangementSheet?
+    let trackDragPrefix = "studio-track-" + UUID().uuidString + "-"
+    var nudgeUnit: ClipStep = .millisecond
+    var snapToEdges = true
+    var snapToCues = true
+    var snapToPlayhead = false
+    var snapToGrid = true
+    var monitorMono = false { didSet { updateMonitor() } }
+    var monitorDim = false { didSet { updateMonitor() } }
+    var listenTrack: Int64? { didSet { updateMonitor() } }
+
+    private func updateMonitor() {
+        if isEngineReady { au_monitor_output(monitorMono, monitorDim, listenTrack ?? -1) }
+    }
     var rackTargetMaster: Bool = false {
         didSet { if oldValue != rackTargetMaster { selectedRackSlotIndex = nil } }
     }
@@ -154,17 +198,25 @@ final class StudioStore {
         return track.id
     }
     var selectedRackSlotIndex: Int? = nil
+    var copiedRack: SavedRack?
+    var chainLibrary = EffectChainLibrary()
+    var copiedClipRack: ClipInsertChain?
     var rackParamsGeneration: Int = 0
     enum RepeatOperation {
         case effect, waveformGain(Double), spectral(Double?), restoration(RestorationEdit)
     }
-    private var lastEffect: (id: String, track: Int64, parameters: String?, operation: RepeatOperation)?
+    typealias LastEdit = (id: String, track: Int64, parameters: String?, operation: RepeatOperation, channel: WaveChannel)
+    var lastEffect: LastEdit?
     var lastAppliedEffectId: String? { lastEffect?.id }
 
     // Media Pool
     var mediaPool: [MediaPoolItem] = []
+    let recents = RecentLibrary()
+    var showingRecents = false
+    var placement: MediaPlacement?
 
     // Unified Single Modal Sheet (prevents multi-.sheet stacking & permanent shortcut lockouts!)
+    let commandBoard = CommandBoard()
     var activeSheet: ActiveStudioSheet? = nil
 
     var showNyquistPromptSheet: Bool {
@@ -191,6 +243,7 @@ final class StudioStore {
         get { if case .agentHub = activeSheet { return true }; return false }
         set { if newValue { activeSheet = .agentHub } else if case .agentHub = activeSheet { activeSheet = nil } }
     }
+    var deliveryIntent: DeliveryIntent = .mix
     var showExportSheet: Bool {
         get { if case .exportAudio = activeSheet { return true }; return false }
         set { if newValue { activeSheet = .exportAudio } else if case .exportAudio = activeSheet { activeSheet = nil } }
@@ -279,6 +332,7 @@ final class StudioStore {
         }
 
         isEngineReady = true
+        loadMetronome()
         loadUserPreferences()
         restoreWorkspacePreferences()
         loadProvenanceLedger()
@@ -689,6 +743,7 @@ final class StudioStore {
             errorMessage = "Could not read the audio transport. Check that recording is still active."
             return nil
         }
+        if telemetry.shuttle != state.shuttle { telemetry.shuttle = state.shuttle }
         updateRecordingState(state)
         return state
     }
@@ -697,6 +752,12 @@ final class StudioStore {
         if telemetry.recoveryFailed != state.recovery_failed {
             telemetry.recoveryFailed = state.recovery_failed
         }
+        let pass = state.punch_pass, passes = state.punch_passes
+        let phase = !state.recording || passes == 0 ? "" :
+            pass == 0 ? "Lead-in" : pass > passes ? "Tail" : "Take \(pass) of \(passes)"
+        if telemetry.punchStatus != phase { telemetry.punchStatus = phase }
+        let countdown = state.recording && state.count_in_seconds.isFinite ? Int(ceil(min(1e6, max(0, state.count_in_seconds)))) : 0
+        if telemetry.countInSeconds != countdown { telemetry.countInSeconds = countdown }
         let hadTake = telemetry.hasRecordingTake
         let wasRecording = telemetry.recording
         if wasRecording != state.recording { telemetry.recording = state.recording }
@@ -725,18 +786,22 @@ final class StudioStore {
     }
 
     @discardableResult
-    func refreshSnapshot(invalidateWaveforms: Bool = false) -> Bool {
+    func refreshSnapshot(invalidateWaveforms: Bool = false, restoringDocument: Bool = false) -> Bool {
         // Poll first. The end of a recording publishes a new undo state.
         let transport = pollTransport()
         let current: ProjectSnapshot? = fetchJSON(au_state_snapshot_json())
         if let snap = current {
             // Preserve an explicit deselection across polls. New sessions
             // and removal of a focused track can still pick an initial track.
-            let keepUnselected = selectedTrackId == nil && snapshot.tracks.contains(where: \.isWave)
+            // The old snapshot is empty after a tab switch. The restored
+            // document has already had its initial focus chosen.
+            let keepUnselected = selectedTrackId == nil && (restoringDocument || snapshot.tracks.contains(where: \.isWave))
             // Clicking a gap clears clip focus. Don't silently retarget the
             // next gain change to the first clip on a routine refresh.
-            let gapTrackId = selectedClipId == nil && selectedTrack?.clips?.isEmpty == false ? selectedTrackId : nil
+            let gapTrackId = selectedClipId == nil && (restoringDocument || selectedTrack?.clips?.isEmpty == false) ? selectedTrackId : nil
+            picture = PictureGuide.decode(snap.picture)
             snapshot = snap
+            if !additionalClips.isEmpty { additionalClips.formIntersection(timelineParts.map(\.id)) }
             if showingStartPage && (!snap.tracks.isEmpty || !snap.path.isEmpty) {
                 showingStartPage = false
             }
@@ -772,6 +837,7 @@ final class StudioStore {
             // Prune deleted track meters so telemetry dictionary never leaks dead track IDs
             let liveWaveIds = Set(waveTracks.map(\.id))
             armedTrackIds.formIntersection(liveWaveIds)
+            recordInputs.removeAll { $0.track >= 0 && !liveWaveIds.contains($0.track) }
             expandedAutomationTracks.formIntersection(liveWaveIds)
             expandedSpectralTracks.formIntersection(liveWaveIds)
             if !telemetry.trackMeters.isEmpty {
@@ -799,6 +865,7 @@ final class StudioStore {
                 loopEnabled = tSnap.loop_enabled
             }
             NSApp?.mainWindow?.isDocumentEdited = snap.dirty || telemetry.recordingPending
+            if transport != nil && !telemetry.hasRecordingTake { finishPunchIfNeeded() }
         }
         if invalidateWaveforms {
             tileCache.invalidateAll()
@@ -807,7 +874,7 @@ final class StudioStore {
         return transport != nil && current != nil
     }
 
-    private func reportLastErrorIf(_ ok: Bool, successMsg: String? = nil) {
+    func reportLastErrorIf(_ ok: Bool, successMsg: String? = nil) {
         if ok {
             errorMessage = nil
             if let s = successMsg { statusMessage = s }
@@ -851,7 +918,7 @@ final class StudioStore {
         guard snapshot.dirty else { return true }
         let alert = NSAlert()
         alert.messageText = "Save changes before \(actionName)?"
-        alert.informativeText = "Your current session has unsaved changes. If you don't save, your edits will be lost."
+        alert.informativeText = "“\(documentName)” has unsaved changes. If you don't save, your edits will be lost."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Save…")
         alert.addButton(withTitle: "Don't Save")
@@ -869,13 +936,22 @@ final class StudioStore {
     }
 
     func resetWorkspaceUIState() {
+        additionalClips.removeAll()
+        mediaPool.removeAll()
+        documentAlias = ""
+        listenTrack = nil
+        editingChannel = .both
+        collectedRanges = []
+        suspendGroups = false
         lastEffect = nil
         showingStartPage = false
         clearLoudnessDisplay()
         snapshot = ProjectSnapshot()
+        picture = nil
         selectedTrackId = nil
         selectedClipId = nil
         armedTrackIds.removeAll()
+        recordInputs = []
         expandedAutomationTracks.removeAll()
         expandedSpectralTracks.removeAll()
         selectedRackSlotIndex = nil
@@ -1171,14 +1247,11 @@ final class StudioStore {
     }
 
     func snappedTime(_ raw: Double, bypass: Bool = false) -> Double {
-        let clamped = max(0.0, raw)
-        guard snapEnabled && !bypass else { return clamped }
-        let stepSec = snapStepSeconds
-        guard stepSec > 1e-4 else { return clamped }
-        return (clamped / stepSec).rounded() * stepSec
+        landing(at: raw, bypass: bypass).start
     }
 
     func setSelection(t0: Double, t1: Double, f0: Double = -1, f1: Double = -1) {
+        collectedRanges = []
         let lo = max(0.0, min(t0, t1))
         let hi = max(0.0, max(t0, t1))
         _ = au_selection_set(lo, hi, f0, f1)
@@ -1253,7 +1326,7 @@ final class StudioStore {
     }
 
     func jumpToEnd() {
-        let target = max(0.0, editorMode == .waveform ? activeTrackDuration : snapshot.duration)
+        let target = max(pictureEnd, editorMode == .waveform ? activeTrackDuration : snapshot.duration)
         seek(to: target)
         if editorMode == .multitrack {
             let endX = CGFloat(target) * pixelsPerSecond
@@ -1410,11 +1483,13 @@ final class StudioStore {
             let useRange = hasRange && !playheadOutsideSel
             var start = useRange ? sel.t0 : telemetry.playhead
             let end = useRange ? sel.t1 : 0.0
-            if !useRange && snapshot.duration > 0.1 && start >= snapshot.duration - 0.05 {
+            if !useRange && monitorDuration > 0.1 && start >= monitorDuration - (pictureEnd > 0 ? 0 : 0.05) {
                 start = 0.0
             }
             lastPlayedSelection = useRange ? sel : nil
-            let ok = au_transport_play(start, end, loopEnabled)
+            let ok = pictureEnd > 0
+                ? au_transport_monitor_picture(start, end, loopEnabled, pictureEnd, 0)
+                : au_transport_play(start, end, loopEnabled)
             reportLastErrorIf(ok, successMsg: "Playing")
         }
     }
@@ -1435,7 +1510,7 @@ final class StudioStore {
             t1 = sel.t1
         } else if enabled {
             t0 = 0.0
-            t1 = snapshot.duration
+            t1 = monitorDuration
         } else {
             t0 = 0.0
             t1 = 0.0
@@ -1457,7 +1532,7 @@ final class StudioStore {
 
     var fittedScale: CGFloat {
         let width = max(1, lastViewportWidth - 48)
-        return max(0.05, min(4000, width / max(0.25, snapshot.duration)))
+        return max(0.05, min(4000, width / max(0.25, monitorDuration)))
     }
 
     func fitSessionToViewport() {
@@ -1494,6 +1569,7 @@ final class StudioStore {
             reportLastErrorIf(false)
             return false
         }
+        pendingPunch = nil
         statusMessage = "Unsaved recording discarded"
         return refreshSnapshot(invalidateWaveforms: true)
     }
@@ -1517,6 +1593,15 @@ final class StudioStore {
         guard !telemetry.recordingPending else { return }
         if telemetry.recording {
             stopTransport()
+        } else if !recordInputs.isEmpty || armedTrackIds.count > 1 {
+            let patch = armedInputs
+            guard InputAssignment.ready(patch, inputs: inputChannels, tracks: snapshot.tracks) else {
+                activeSheet = .recordingInputs
+                return
+            }
+            let ok = InputAssignment.capture(patch, at: telemetry.playhead, overdub: recordOverdub)
+            reportLastErrorIf(ok, successMsg: "Recording…")
+            refreshSnapshot()
         } else {
             // Respect recordNewTrack preference BEFORE armed/selected track!
             let armedTarget: Int64 = recordNewTrack ? -1 : (armedTrackIds.first ?? (selectedTrackId ?? -1))
@@ -1533,6 +1618,26 @@ final class StudioStore {
         } else {
             reportLastErrorIf(au_transport_start_monitoring(), successMsg: "Input monitoring active")
         }
+    }
+
+    static func shuttleStep(_ direction: Int, current speed: Double) -> Double {
+        let sign = Double(direction.signum())
+        return sign * (sign * speed > 0 ? min(3, abs(speed) + 1) : 1)
+    }
+
+    func shuttle(_ direction: Int) {
+        guard !telemetry.hasRecordingTake, monitorDuration > 0, !hasOpenSheet else { return }
+        let speed = Self.shuttleStep(direction, current: telemetry.shuttle)
+        let ok = pictureEnd > 0 && speed != 0
+            ? au_transport_monitor_picture(0, 0, false, pictureEnd, speed)
+            : au_transport_shuttle(speed)
+        guard ok else { reportLastErrorIf(false); return }
+        if let state = pollTransport() {
+            telemetry.playhead = state.playhead
+            telemetry.playing = state.playing
+            telemetry.paused = state.paused
+        }
+        statusMessage = speed == 0 ? "Stopped" : "Shuttle " + (speed < 0 ? "◀ " : "▶ ") + String(Int(abs(speed))) + "× · K to stop"
     }
 
     func setPlaybackSpeed(_ speed: Double) {
@@ -1553,7 +1658,7 @@ final class StudioStore {
         refreshSnapshot(invalidateWaveforms: true)
     }
 
-    private static let projectExtensions = ["aup3", "aup4", "aup3unsaved", "aup4unsaved"]
+    nonisolated static let projectExtensions = ["aup3", "aup4", "aup3unsaved", "aup4unsaved"]
 
     func openFromFinder(_ url: URL) {
         guard url.isFileURL else { return }
@@ -1579,7 +1684,20 @@ final class StudioStore {
         if panel.runModal() == .OK, let url = panel.url { openProject(url) }
     }
 
-    private func openProject(_ url: URL) {
+    @discardableResult
+    func openInTab(_ url: URL) -> Bool {
+        if Self.projectExtensions.contains(url.pathExtension.lowercased()) {
+            return openProject(url, inTab: true)
+        }
+        guard withNewDocument(title: url.deletingPathExtension().lastPathComponent, mode: .waveform,
+                              load: { au_import_file(url.path, -1, 0) }) else { return false }
+        noteRecent(url, project: false)
+        mediaPool = [MediaPoolItem(url: url)]
+        return true
+    }
+
+    @discardableResult
+    private func openProject(_ url: URL, inTab: Bool = false) -> Bool {
         let versions = url.path.withCString { au_project_recovery_options($0) }
         var recover = true
         if versions > 0 {
@@ -1592,17 +1710,25 @@ final class StudioStore {
             switch alert.runModal() {
             case .alertFirstButtonReturn: break
             case .alertSecondButtonReturn where versions == 2: recover = false
-            default: return
+            default: return false
             }
         }
-        guard confirmDiscardUnsavedChangesIfNeeded(actionName: "opening another project") else { return }
+        if inTab {
+            guard withNewDocument(title: url.deletingPathExtension().lastPathComponent,
+                                  load: { au_project_open_version(url.path, recover) }) else { return false }
+            noteRecent(url, project: true)
+            return true
+        }
+        guard confirmDiscardUnsavedChangesIfNeeded(actionName: "opening another project") else { return false }
         let ok = url.path.withCString { au_project_open_version($0, recover) }
         reportLastErrorIf(ok, successMsg: versions > 0 ? "Opened a copy of \(url.lastPathComponent)" : "Opened \(url.lastPathComponent)")
         if ok {
+            noteRecent(url, project: true)
             resetWorkspaceUIState()
             refreshSnapshot(invalidateWaveforms: true)
             fitSessionToViewport()
         }
+        return ok
     }
 
     @discardableResult
@@ -1613,6 +1739,7 @@ final class StudioStore {
         }
         if !saveAs && !snapshot.path.isEmpty {
             let ok = au_project_save()
+            if ok { noteRecent(URL(fileURLWithPath: snapshot.path), project: true) }
             reportLastErrorIf(ok, successMsg: "Saved project")
             refreshSnapshot(invalidateWaveforms: telemetry.hasRecordingTake)
             return ok
@@ -1624,6 +1751,7 @@ final class StudioStore {
         panel.allowedContentTypes = [UTType(filenameExtension: "aup3") ?? .data]
         if panel.runModal() == .OK, let url = panel.url {
             let ok = url.path.withCString { au_project_save_as($0) }
+            if ok { noteRecent(url, project: true) }
             reportLastErrorIf(ok, successMsg: "Saved \(url.lastPathComponent)")
             refreshSnapshot(invalidateWaveforms: telemetry.hasRecordingTake)
             return ok
@@ -1648,6 +1776,7 @@ final class StudioStore {
         let ok = url.path.withCString { au_import_file($0, targetTrackId, insertTime) }
         reportLastErrorIf(ok, successMsg: "Imported \(url.lastPathComponent)")
         guard ok else { return }
+        noteRecent(url, project: false)
         if !mediaPool.contains(where: { $0.url == url }) {
             mediaPool.append(MediaPoolItem(url: url))
         }
@@ -1807,6 +1936,10 @@ final class StudioStore {
     }
 
     func toggleSolo(_ id: Int64) {
+        if NSEvent.modifierFlags.contains(.option) {
+            setSoloTracks(soloedTracks == [id] ? [] : [id])
+            return
+        }
         guard let idx = snapshot.tracks.firstIndex(where: { $0.id == id }) else { return }
         let next = !(snapshot.tracks[idx].solo ?? false)
         if au_track_set_solo(id, next) {
@@ -1847,17 +1980,20 @@ final class StudioStore {
     // MARK: - Clip & Multitrack Tool Actions
 
     func moveClip(trackId: Int64, clipId: Int64, newStart: Double, destTrackId: Int64? = nil) {
+        if editLinked(trackId, clipId, "move", to: newStart) { return }
         let ok = au_clip_move(trackId, clipId, max(0, newStart), destTrackId ?? trackId)
         reportLastErrorIf(ok)
         refreshSnapshot(invalidateWaveforms: ok)
     }
 
     func trimClipLeft(trackId: Int64, clipId: Int64, newStart: Double) {
+        if editLinked(trackId, clipId, "left", to: newStart) { return }
         reportLastErrorIf(au_clip_trim_left(trackId, clipId, newStart))
         refreshSnapshot(invalidateWaveforms: true)
     }
 
     func trimClipRight(trackId: Int64, clipId: Int64, newEnd: Double) {
+        if editLinked(trackId, clipId, "right", to: newEnd) { return }
         reportLastErrorIf(au_clip_trim_right(trackId, clipId, newEnd))
         refreshSnapshot(invalidateWaveforms: true)
     }
@@ -1868,6 +2004,9 @@ final class StudioStore {
     }
 
     func razorSplit(trackId: Int64, at time: Double) {
+        if let selectedClipId, selectedTrackId == trackId,
+           let c = selectedClip, time > c.start, time < c.end,
+           editLinked(trackId, selectedClipId, "split", to: time) { return }
         let ok = au_clip_split_at(trackId, time)
         reportLastErrorIf(ok, successMsg: String(format: "Razor split at %.2fs", time))
         refreshSnapshot(invalidateWaveforms: true)
@@ -1893,6 +2032,7 @@ final class StudioStore {
     }
 
     func duplicateClip(trackId: Int64, clipId: Int64) {
+        if editLinked(trackId, clipId, "duplicate", to: 0) { return }
         let copy = au_clip_duplicate(trackId, clipId, -1)
         reportLastErrorIf(copy >= 0, successMsg: "Duplicated Clip")
         refreshSnapshot(invalidateWaveforms: true)
@@ -1967,6 +2107,11 @@ final class StudioStore {
         }
         if snapshot.selection.hasSpectralRange { return editSpectralBand(gainDB: gainDB) }
         let ratio = pow(10.0, gainDB / 20.0)
+        if editorMode == .waveform && waveformSelections.count > 1 {
+            let ok = changeRangeGain(ratio, ranges: waveformSelections)
+            if ok { lastEffect = ("builtin:Amplify", track.id, nil, .waveformGain(gainDB), focusedChannel) }
+            return ok
+        }
         return applyEffectTargeted(pluginId: "builtin:Amplify", trackId: track.id,
                                    t0: range.lowerBound, t1: range.upperBound,
                                    paramsJson: #"{"Ratio":\#(ratio),"AllowClipping":true}"#,
@@ -1995,6 +2140,13 @@ final class StudioStore {
             statusMessage = String(format: "%@ · %.0f–%.0f Hz · %.3f–%.3f s", action, sel.f0, sel.f1, sel.t0, sel.t1)
         }
         return ok
+    }
+
+    func previewCut() {
+        let range = snapshot.selection
+        guard range.hasTimeRange, !range.hasSpectralRange, !telemetry.hasRecordingTake else { return }
+        reportLastErrorIf(au_transport_preview_cut(range.t0, range.t1, 1.5),
+                          successMsg: "Previewing the cut · Stop to return to the playhead")
     }
 
     func cutSelection(splitCut: Bool = false) {
@@ -2048,6 +2200,10 @@ final class StudioStore {
             return
         }
         guard sel.hasTimeRange else { return }
+        if editorMode == .waveform && (waveformSelections.count > 1 || focusedChannel != .both) {
+            changeRangeGain(0, ranges: waveformSelections)
+            return
+        }
         reportLastErrorIf(au_edit_silence(sel.t0, sel.t1), successMsg: "Silenced selection")
         refreshSnapshot(invalidateWaveforms: true)
     }
@@ -2180,14 +2336,18 @@ final class StudioStore {
         paramsJson: String? = nil,
         operation: RepeatOperation = .effect
     ) -> Bool {
+        let channel = selectedTrack?.id == trackId ? focusedChannel : .both
         let ok = pluginId.withCString { pid in
+            if channel != .both {
+                return au_effect_apply_channel(pid, trackId, channel.rawValue, t0, t1, f0, f1, paramsJson)
+            }
             if let pj = paramsJson {
                 return pj.withCString { au_effect_apply_targeted(pid, trackId, t0, t1, f0, f1, $0) }
             }
             return au_effect_apply_targeted(pid, trackId, t0, t1, f0, f1, nil)
         }
         if ok {
-            lastEffect = (pluginId, trackId, paramsJson, operation)
+            lastEffect = (pluginId, trackId, paramsJson, operation, channel)
             let ename = effects.first(where: { $0.id == pluginId })?.name ?? pluginId
             statusMessage = "Applied \(ename)"
             if let msgPtr = au_effect_last_message() {
@@ -2213,6 +2373,10 @@ final class StudioStore {
         // A missing or unfocused target must never become "all selected".
         guard selectedTrack?.id == last.track else {
             statusMessage = "Select the original track to repeat this edit."
+            return
+        }
+        guard focusedChannel == last.channel else {
+            statusMessage = "Restore the original channel selection (\(last.channel.title)) before repeating."
             return
         }
         switch last.operation {
@@ -2673,6 +2837,6 @@ final class StudioStore {
     }
 
     var totalTimelineDuration: Double {
-        max(16.0, snapshot.duration + 6.0)
+        max(16.0, monitorDuration + 6.0)
     }
 }

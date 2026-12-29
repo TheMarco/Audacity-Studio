@@ -290,7 +290,8 @@ struct EngineState {
     bool initialized = false;
     std::string resourcesDir;
     std::string dataDir;
-    std::string lastError;
+    // Background file analysis and editor commands report errors independently.
+    static thread_local std::string lastError;
     std::string currentProjectPath;
 
     // QtCore instance (no GUI!) for QCoreApplication::translate & QtNetwork
@@ -298,8 +299,21 @@ struct EngineState {
     char qtArg0[32] = "AudacityStudio";
     char* qtArgv[2] = { qtArg0, nullptr };
     std::unique_ptr<QCoreApplication> qtApp;
-    // The engine has one editable project. Keep its path reserved through
-    // close and compaction, even between SQLite transactions.
+    // Inactive documents own their databases and locks. Only the current
+    // project can use AudioIO, capture devices and the playback clock.
+    struct Document {
+        int64_t id = 0;
+        std::shared_ptr<AudacityProject> project;
+        std::unique_ptr<QLockFile> lock;
+        std::string path;
+        int nextColor = 0;
+        double t0 = 0, t1 = 0, f0 = -1, f1 = -1, speed = 1, start = 0, end = 0, cursor = 0;
+        bool loop = false;
+    };
+    int64_t documentId = 1, lastDocumentId = 1;
+    std::vector<Document> documents;
+    void exchangeDocument(Document& document);
+    void prepareDocumentChange();
     std::unique_ptr<QLockFile> projectLock;
 
     std::unique_ptr<EngineBasicUI> basicUI;
@@ -329,28 +343,54 @@ struct EngineState {
         std::chrono::steady_clock::time_point time;
         unsigned long long consumedSamples = 0;
     };
+    void setBuses(std::string value);
+    std::string picture() const;
+    void setPicture(std::string value);
     float masterGainDb() const;
     void setMasterGainDb(float gain);
     void syncMasterGain() const;
     double playbackSpeed = 1.0;
+    bool clickEnabled = false, clickRecordOnly = true;
+    unsigned countInBars = 0;
+    double clickLevelDb = -18.;
+    double shuttle = 0.;
+    double monitoredPictureEnd = 0.;
     bool loopEnabled = false;
     double loopStart = 0.0;
     double loopEnd = 0.0;
     double playheadFallback = 0.0;
+    std::optional<double> previewReturnTime;
     int activeStreamToken = -1;
     bool recordingInterrupted = false;
     double firstRecordingDropout = -1;
-    struct RecordingTake {
+    struct Punch {
+        AUPunchSpec spec;
+        int rate;
+        int64_t lead, frames, tail, offset;
+        int64_t length() const { return lead + frames * spec.passes + tail; }
+        double start() const { return spec.from - double(lead) / rate; }
+        double end() const { return start() + double(length()) / rate; }
+        bool archived = false;
+    };
+    struct RecordingTarget {
         std::shared_ptr<WaveTrack> track;
         std::shared_ptr<WaveClip> clip;
         bool createdTrack;
+        std::shared_ptr<RecordingWriter> writer{};
+    };
+    struct RecordingTake : RecordingTarget {
+        std::vector<RecordingTarget> others;
+        std::optional<Punch> punch;
+        template<class F> void each(F&& action) {
+            action(static_cast<RecordingTarget&>(*this));
+            for (auto& item : others) action(item);
+        }
+        bool anyWriterFailed() const;
         bool pendingEdits = false;
         bool writeFailed = false;
         using Clock = std::chrono::steady_clock;
         Clock::time_point lastInput = Clock::now();
         unsigned inputBlocks = 0;
-        std::shared_ptr<RecordingWriter> writer{};
-
         bool inputStalled(unsigned blocks, bool paused, Clock::time_point now) {
             // Count accepted buffers, including silence. Never use the output
             // playhead for this since a backing track can keep it moving.
@@ -365,6 +405,12 @@ struct EngineState {
     std::optional<RecordingTake> recordingTake;
     bool hasPendingRecording() const { return recordingTake && recordingTake->writeFailed; }
     bool prepareRecordingTake(double start, bool newTrack, int channels, int64_t targetId);
+    bool prepareRecordingInputs(double start, const AURecordingInput* inputs, int count,
+                                std::vector<size_t>& sources);
+    void preparePunch(AUPunchSpec spec, std::vector<size_t>& sources);
+    void archivePunch();
+    std::shared_ptr<const WaveTrack> punchGuide(const WaveTrack& source) const;
+    bool punchComplete = false;
     void finishRecordingTake(bool commit);
     std::optional<PlaybackClockTarget> playbackClockTarget;
     unsigned long long consumedSamplesSoFar = 0;
@@ -448,7 +494,7 @@ std::string serializeEffectParamsJson(EffectPlugin* plugin, const EffectSettings
 // Applies a step inside a caller-owned history transaction using fresh settings.
 bool applyLoudnessStep(EngineState& state, const std::string& id, const std::string& params,
                      const std::vector<int64_t>& tracks, double t0, double t1);
-void ensureProjectOpen(EngineState& state, double sampleRate);
+void ensureProjectOpen(EngineState& state, double sampleRate, bool keep = false);
 void closeProject(EngineState& state);
 std::string uniqueExportPath(std::set<std::string>& usedLowerNames, const std::string& rawStem,
                              const std::string& dir, const std::string& ext);
@@ -458,6 +504,15 @@ bool setTrackColor(Track& track, int color);
 int trackColor(Track& track, int fallback);
 void requireStoppedRecording(const EngineState& state);
 void stopStreamAndReset(EngineState& state);
+double studioEndTime(const TrackList& tracks);
+using OutputEnds = std::unordered_map<int64_t,double>;
+OutputEnds routedOutputEnds(const TrackList& tracks);
+void installStudioInserts();
+bool validStudioInserts(const std::string& json, double rate);
+void installStudioRouting();
+std::string projectBuses(const AudacityProject& project);
+std::shared_ptr<AudacityProject> templateSettings(AudacityProject& project);
+bool previewTrackChanges(double from, double until, const std::function<void(int64_t, WaveTrack&)>& edit);
 void finishRecordingAndStop(EngineState& state);
 void appendEffectMessage(const std::string& msg);
 const std::string& getLastEffectMessage();

@@ -1,4 +1,6 @@
 import {RATE,mixDuration,schedule} from './session.js';
+import {countFrames} from './metronome.js';
+import {playbackTrack} from './freeze-state.js';
 import {coefficients} from './rack.js';
 import {wavHeader} from './wav.js';
 // Serialize transport changes, including rapid seeks. Cache immutable channel
@@ -22,7 +24,7 @@ export function clearAudio(){
 // Use a bounded packet even when a single channel spans many minutes.
 const chunk=2**21;
 async function* takeBlocks({channels,frames}){
-  const stride=channels*4,step=chunk/stride;
+  const stride=channels*4,step=Math.floor(chunk/stride);
   for(let start=0;start<frames;start+=step){
     const count=Math.min(step,frames-start);
     const buffer=await invoke('audio_take_read',{start,frames:count});
@@ -33,7 +35,7 @@ async function* takeBlocks({channels,frames}){
 }
 export async function readTake(info,at,peaks,progress){
   const {channels:n,frames,delay,flags}=info;
-  if(![1,2].includes(n)||!Number.isSafeInteger(frames)||frames<=0)throw Error('Incomplete input recording');
+  if(!Number.isInteger(n)||n<1||n>32||!Number.isSafeInteger(frames)||frames<=0)throw Error('Incomplete input recording');
   if(frames>86400*RATE)throw Error('The recording is longer than the 24-hour timeline.');
   const pcm=Array.from({length:n},()=>new Float32Array(frames));
   let loaded=0;
@@ -73,12 +75,12 @@ async function finishTakeCommand(name){
 }
 export const releaseTake=()=>finishTakeCommand('audio_take_release');
 
-async function prepare(tracks,frame,until,master,cancelled=()=>false){
+async function prepare(tracks,frame,until,master,buses,cancelled=()=>false){
   if(cancelled())return null;
   await retain(tracks.flatMap(t=>t.channels));
   for(const track of tracks)for(const ch of track.channels){
     if(cancelled())return null;
-    if(ids.has(ch))continue;
+    if(!ch.length||ids.has(ch))continue;
     const id=++nextId;
     const large=ch.byteLength>chunk;
     const header=large?12:4;
@@ -95,12 +97,21 @@ async function prepare(tracks,frame,until,master,cancelled=()=>false){
     ids.set(ch,id);
   }
   if(cancelled())return null;
-  return {frame,until,master:coefficients(master),tracks:tracks.map(({alternate,sourceFX,...t})=>
-    ({...t,rack:coefficients(t.rack),channels:t.channels.map(ch=>ids.get(ch))}))};
+  // Keep take folders, source handles, cue labels and editable automation
+  // metadata out of the native mixer plan. PCM was sent in chunks above.
+  const strips=tracks.map(t=>({
+    gain:t.gain,pan:t.pan,low:t.low,high:t.high,mute:t.mute,solo:t.solo,
+    audacityMix:t.audacityMix,route:t.route,room:t.room,duck:t.duck?{points:t.duck.points}:undefined,
+    clips:t.clips.filter(c=>!c.muted).map(({start,at,frames,curve,rack,bypass})=>
+      ({start,at,frames,curve,rack:rack&&!bypass?coefficients(rack):undefined})),
+    rack:coefficients(t.rack),channels:t.channels.filter(ch=>ch.length).map(ch=>ids.get(ch))
+  }));
+  return {frame,until,buses,master:coefficients(master),tracks:strips};
 }
 
-export function nativeWave(tracks,bits,{rate=RATE,frame=0,until=mixDuration(tracks),master=[]}={}){
-  if(until<=frame||!schedule(tracks,frame).some(c=>c.delay<until-frame))
+export function nativeWave(tracks,bits,{rate=RATE,frame=0,master=[],buses=[],until=mixDuration(tracks,buses),allowSilence=false}={}){
+  tracks=tracks.map(playbackTrack);
+  if(until<=frame||(!allowSilence&&!schedule(tracks,frame).some(c=>c.delay<until-frame)))
     throw Error('Choose an audible track to export');
   const depth=bits==='float'?32:bits;
   const frames=Math.max(1,Math.round((until-frame)*rate/RATE));
@@ -109,7 +120,7 @@ export function nativeWave(tracks,bits,{rate=RATE,frame=0,until=mixDuration(trac
   const result={peak:0,size,frames};
   async function* blocks(){
     await serialize(async()=>{
-      const plan=await prepare(tracks,frame,until,master);
+      const plan=await prepare(tracks,frame,until,master,buses);
       await invoke('audio_mix_begin',{plan,rate,bits:depth});
     });
     let remaining=size;
@@ -128,23 +139,28 @@ export function nativeWave(tracks,bits,{rate=RATE,frame=0,until=mixDuration(trac
   return result;
 }
 
-export function nativePlay(tracks,frame,until,options,record,cancelled,failed,master=[]){
+export function nativePlay(tracks,frame,until,options,record,cancelled,failed,master=[],buses=[]){
+  tracks=tracks.map(playbackTrack);
   return serialize(async()=>{
-    const plan=await prepare(tracks,frame,until,master,cancelled);
+    const plan=await prepare(tracks,frame,until,master,buses,cancelled);
     if(!plan)return null;
     Object.assign(plan,{options,record});
     const rates=await invoke('audio_start',{plan});
     if(cancelled()){await invoke('audio_stop');return null}
     const stereo=[new Float32Array(1024),new Float32Array(1024)];
-    const peaks=new Float32Array(tracks.length);
+    const peaks=new Float32Array(tracks.length+buses.length);
     const meters=stereo.map(ch=>({getFloatTimeDomainData:out=>out.set(ch)}));
     const strips=tracks.map((_,i)=>{
       const taps=[{getFloatTimeDomainData:out=>{out.fill(0);out[0]=peaks[i]}}];
       return {tap:()=>taps};
     });
     let timer,stopping;
+    const count=record?countFrames(options.click):0;
     const stream={
+      remaining:count,
+      inputMeters:new Float32Array(record?options.captureSources?.length??0:0),
       native:true,rates,frame,elapsed:0,inputPeak:0,meters,strips,
+      busMeters:buses.map((_,i)=>[{getFloatTimeDomainData:out=>{out.fill(0);out[0]=peaks[tracks.length+i]}}]),
       stop(){
         if(!stopping){
           clearTimeout(timer);
@@ -161,15 +177,20 @@ export function nativePlay(tracks,frame,until,options,record,cancelled,failed,ma
         const buf=await invoke('audio_status');
         if(stopping)return;
         const values=new Float32Array(buf),view=new DataView(buf);
-        stream.elapsed=Number(view.getBigUint64(0,true));
+        const clock=Number(view.getBigUint64(0,true));
+        stream.elapsed=Math.max(0,clock-count);
+        stream.remaining=Math.max(0,count-clock);
         stream.inputPeak=values[2];
         for(let i=0;i<1024;i++){
           stereo[0][i]=values[4+2*i];
           stereo[1][i]=values[5+2*i];
         }
-        peaks.set(values.subarray(2052));
+        peaks.set(values.subarray(2052,2052+peaks.length));
+        stream.inputMeters.set(values.subarray(2052+peaks.length));
         const flags=view.getUint32(12,true);
         stream.outputInterrupted=!!(flags&2);
+        stream.complete=!!(flags&4);
+        if(stream.complete)return;
         if(flags&1)throw Error('Audio device interrupted');
         timer=setTimeout(poll,20);
       }catch(e){if(!stopping)failed(e)}

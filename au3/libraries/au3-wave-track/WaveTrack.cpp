@@ -26,6 +26,8 @@ from the project that will own the track.
 */
 
 #include "WaveTrack.h"
+#include <iomanip>
+#include <sstream>
 
 #include "WaveClip.h"
 
@@ -66,10 +68,35 @@ from the project that will own the track.
 
 using std::max;
 
+namespace {
+void CopyStudioSettings(WaveClip& dst, const WaveClip& src)
+{
+    dst.SetClipMuted(src.IsClipMuted());
+    dst.SetTimeLocked(src.IsTimeLocked());
+    dst.SetColorIndex(src.GetColorIndex());
+    dst.SetStudioRack(src.GetStudioRack());
+    dst.SetGroupId(src.GetGroupId());
+    dst.SetSourceName(src.GetSourceName());
+}
+
+// The archive is still the original recording. Only its placement in the
+// destination changes. Never let a pass overwrite newly rendered samples.
+WaveClip::TakeAnchor RebaseTake(const WaveClip& src, const WaveClip& dst,
+                                WaveClip::TakeAnchor anchor, bool rendered)
+{
+    const auto length = dst.GetSequenceSamplesCount().as_long_long();
+    const double time = src.GetSequenceStartTime() + src.SamplesToTime(std::max(0LL, anchor.start));
+    const double start = (time - dst.GetSequenceStartTime()) * dst.GetRate() / dst.GetStretchRatio();
+    if (rendered || anchor.start < 0 || anchor.frames <= 0 || start < -.5 || start > length + .5)
+        anchor.detached = true;
+    anchor.start = std::llround(std::clamp(start, 0., double(length)));
+    if (anchor.frames > length - anchor.start) anchor.detached = true;
+    return anchor;
+}
+
 /*!
  * @post result: `result->GetStretchRatio() == 1`
  */
-namespace {
 WaveTrack::IntervalHolder GetRenderedCopy(
     const WaveTrack::IntervalHolder& pInterval,
     const std::function<void(double)>& reportProgress,
@@ -165,7 +192,15 @@ WaveTrack::IntervalHolder GetRenderedCopy(
     dstEnvelope->CollapseRegion(dstEnvelope->GetOffset(), originalPlayStartTime, samplePeriod);
     dstEnvelope->SetOffset(originalPlayStartTime);
     dst->SetEnvelope(move(dstEnvelope));
-    dst->SetColorIndex(interval.GetColorIndex());
+    CopyStudioSettings(*dst, interval);
+    dst->SetLoopCell(interval.IsLoopCell());
+    dst->SetTransitionShape(interval.TransitionShape());
+    dst->SetCueSource(interval.CueSource());
+    for (const auto& take : interval.StudioTakes()) {
+        auto copy = WaveClip::NewSharedFrom(*take, factory, false, true);
+        copy->SetStudioAnchor(RebaseTake(interval, *dst, take->StudioAnchor(), true));
+        dst->StudioTakes().push_back(std::move(copy));
+    }
 
     success = true;
 
@@ -234,6 +269,10 @@ struct WaveTrackData : ClientData::Cloneable<> {
     void SetVolume(float value);
     float GetPan() const;
     void SetPan(float value);
+    WaveTrack::GainLane duck;
+    wxString voiceKey;
+    double extraTail{};
+    wxString route;
 
     int GetRate() const;
     void SetRate(int value);
@@ -261,6 +300,10 @@ WaveTrackData::WaveTrackData(const WaveTrackData& other)
     mRate = other.mRate;
     mOrigin = other.mOrigin;
     mFormat = other.mFormat;
+    duck = other.duck;
+    voiceKey = other.voiceKey;
+    extraTail = other.extraTail;
+    route = other.route;
 }
 
 WaveTrackData::~WaveTrackData() = default;
@@ -663,6 +706,11 @@ bool WaveTrack::LinkConsistencyFix(const bool doFix)
             // Make a real wide wave track from two deserialized narrow tracks
             ZipClips();
         }
+        if (mStudioRender) {
+            if (mStudioRender->NChannels() != NChannels() || mStudioRender->GetSequenceSamplesCount() == 0)
+                mStudioRender.reset();
+            else SetStudioRender(mStudioRender);
+        }
     }
     return !err;
 }
@@ -791,6 +839,7 @@ Track::Holder WaveTrack::Clone(bool backup) const
     }
     newTrack->CopyClips(newTrack->mClips,
                         newTrack->mpFactory, this->mClips, backup);
+    if (backup && mStudioRender) newTrack->SetStudioRender(mStudioRender);
     return newTrack;
 }
 
@@ -865,6 +914,56 @@ void WaveTrack::SetVolume(float newVolume)
 float WaveTrack::GetPan() const
 {
     return WaveTrackData::Get(*this).GetPan();
+}
+
+double WaveTrack::StudioTail() const
+{
+    return WaveTrackData::Get(*this).extraTail;
+}
+
+void WaveTrack::SetStudioTail(double seconds)
+{
+    WaveTrackData::Get(*this).extraTail = seconds;
+}
+
+double WaveTrack::StudioOutputEnd() const
+{
+    if (mStudioRender) return mStudioRender->GetPlayEndTime();
+    double end = 0;
+    for (const auto& clip : Intervals()) {
+        if (!clip->IsClipMuted()) end = std::max(end, clip->GetPlayEndTime());
+    }
+    return end > 0 ? SnapToSample(end + StudioTail()) : 0;
+}
+
+const wxString& WaveTrack::StudioVoiceKey() const
+{
+    return WaveTrackData::Get(*this).voiceKey;
+}
+
+void WaveTrack::SetStudioVoiceKey(wxString value)
+{
+    WaveTrackData::Get(*this).voiceKey = std::move(value);
+}
+
+const wxString& WaveTrack::StudioRoute() const
+{
+    return WaveTrackData::Get(*this).route;
+}
+
+void WaveTrack::SetStudioRoute(wxString value)
+{
+    WaveTrackData::Get(*this).route = std::move(value);
+}
+
+const WaveTrack::GainLane& WaveTrack::GetDuck() const
+{
+    return WaveTrackData::Get(*this).duck;
+}
+
+void WaveTrack::SetDuck(GainLane value)
+{
+    WaveTrackData::Get(*this).duck = std::move(value);
 }
 
 void WaveTrack::DoSetPan(float value)
@@ -2473,11 +2572,59 @@ void RebuildJoinedEnvelope(
 }
 }
 
+namespace {
+// Split clips can refer to the same archive, including after a reload.
+// Compare immutable block IDs, not just the take length or display name.
+bool SameTakeAudio(const WaveClip& a, const WaveClip& b)
+{
+    if (a.NChannels() != b.NChannels() || a.StudioComp() != b.StudioComp())
+        return false;
+    for (size_t ch = 0; ch < a.NChannels(); ++ch) {
+        const auto& left = *a.GetSequenceBlockArray(ch);
+        const auto& right = *b.GetSequenceBlockArray(ch);
+        if (!std::equal(left.begin(), left.end(), right.begin(), right.end(),
+                        [](const auto& l, const auto& r) {
+            return l.start == r.start && l.sb->GetBlockID() == r.sb->GetBlockID();
+        })) return false;
+    }
+    return true;
+}
+
+// Paste transfers only whole, attached punches. Join replaces the original
+// clips, so also retain detached and partially visible folders for extraction.
+// Rebase from the untrimmed source, before a paste can crop either half.
+void RestoreJoinedTakes(WaveClip& joined, const WaveClipHolders& sources, const SampleBlockFactoryPtr& factory)
+{
+    WaveClipHolders folders;
+    for (const auto& clip : sources) {
+        const bool rendered = clip->HasPitchOrSpeed() && !joined.HasPitchOrSpeed();
+        for (const auto& take : clip->StudioTakes()) {
+            const auto anchor = RebaseTake(*clip, joined, take->StudioAnchor(), rendered);
+            const auto duplicate = std::find_if(folders.begin(), folders.end(), [&](const auto& saved) {
+                const auto old = saved->StudioAnchor();
+                return old.start == anchor.start && old.frames == anchor.frames && SameTakeAudio(*saved, *take);
+            });
+            if (duplicate != folders.end()) {
+                // Either half may have been rendered. The unrendered half
+                // cannot re-enable comping over that part of the punch.
+                if (anchor.detached) (*duplicate)->SetStudioAnchor(anchor);
+                continue;
+            }
+            auto copy = WaveClip::NewSharedFrom(*take, factory, false, true);
+            copy->SetStudioAnchor(anchor);
+            folders.push_back(std::move(copy));
+        }
+    }
+    joined.StudioTakes() = std::move(folders);
+}
+}
+
 /*! @excsafety{Weak} */
 void WaveTrack::Join(double t0, double t1, const ProgressReporter& reportProgress, bool evenIfPitchOrSpeedMismatch)
 {
     // Merge all WaveClips overlapping selection into one
     const auto& intervals = Intervals();
+    IntervalHolders originalSources;
 
     {
         IntervalHolders intervalsToJoin;
@@ -2498,6 +2645,9 @@ void WaveTrack::Join(double t0, double t1, const ProgressReporter& reportProgres
                 return;
             }
             ApplyPitchAndSpeedOnIntervals(intervalsToJoin, reportProgress);
+            // A rendered half no longer has its hidden prefix. Rebase shared
+            // punches once from the originals, before either half clamps them.
+            originalSources = std::move(intervalsToJoin);
         }
     }
 
@@ -2530,6 +2680,7 @@ void WaveTrack::Join(double t0, double t1, const ProgressReporter& reportProgres
     newClip = CreateClip(
         firstToDelete->GetPlayStartTime(),
         firstToDelete->GetName());
+    CopyStudioSettings(*newClip, *firstToDelete);
 
     for (const auto& clip : clipsToDelete) {
         // wxPrintf("t=%.6f adding clip (offset %.6f, %.6f ... %.6f)\n",
@@ -2546,8 +2697,8 @@ void WaveTrack::Join(double t0, double t1, const ProgressReporter& reportProgres
         }
 
         // wxPrintf("Pasting at %.6f\n", t);
-        bool success = newClip->Paste(t, *clip);
-        assert(success); // promise of DoCreateClip
+        if (!newClip->Paste(t, *clip))
+            throw std::runtime_error("Could not join these clips without losing audio.");
 
         t = newClip->GetPlayEndTime();
 
@@ -2555,6 +2706,7 @@ void WaveTrack::Join(double t0, double t1, const ProgressReporter& reportProgres
     }
 
     RebuildJoinedEnvelope(*newClip, clipsToDelete, rate);
+    RestoreJoinedTakes(*newClip, originalSources.empty() ? clipsToDelete : originalSources, mpFactory);
 
     InsertInterval(move(newClip), false);
 }
@@ -2723,6 +2875,28 @@ bool WaveTrack::HandleXMLTag(const std::string_view& tag, const AttributesList& 
                 mLegacyProjectFileOffset = dblValue;
             } else if (this->WritableSampleTrack::HandleXMLAttribute(attr, value)) {
             } else if (this->Track::HandleCommonXMLAttribute(attr, value)) {
+            } else if (attr == "studioextratail" && value.TryGet(dblValue)) {
+                if (dblValue >= 0 && dblValue <= 120) SetStudioTail(dblValue);
+            } else if (attr == "studiovoicekey" && value.IsStringView()) {
+                auto key = value.ToWString();
+                if (key.size() <= 64) SetStudioVoiceKey(key);
+            } else if (attr == "studioroute" && value.IsStringView()) {
+                auto route = value.ToWString();
+                if (route.size() <= 4194304) SetStudioRoute(route);
+            } else if (attr == "studioduck" && value.IsStringView()) {
+                std::istringstream input(wxString(value.ToWString()).ToStdString());
+                input.imbue(std::locale::classic());
+                auto& points = WaveTrackData::Get(*this).duck.points;
+                double time = 0, level = 0;
+                while (input >> time >> level) {
+                    if (!std::isfinite(time) || !std::isfinite(level) || time < 0 || time > 86400 ||
+                        level < 0 || level > 1 || points.size() >= 100000 ||
+                        (!points.empty() && time <= points.back().first)) return false;
+                    points.emplace_back(time,level);
+                }
+                if (!input.eof()) return false;
+            } else if (attr == "studioducksettings" && value.IsStringView()) {
+                WaveTrackData::Get(*this).duck.settings = value.ToWString();
             } else if (attr == Volume_attr && value.TryGet(dblValue)) {
                 DoSetVolume(dblValue);
             } else if (attr == Pan_attr && value.TryGet(dblValue)
@@ -2756,6 +2930,10 @@ void WaveTrack::HandleXMLEndTag(const std::string_view& WXUNUSED(tag))
 
 XMLTagHandler* WaveTrack::HandleXMLChild(const std::string_view& tag)
 {
+    if (tag == "studiorender" && !mStudioRender && mLegacyRate > 0) {
+        mStudioRender = WaveClip::NewShared(1, mpFactory, floatSample, mLegacyRate, GetProjectTempo(*this));
+        return mStudioRender.get();
+    }
     if (auto pChild = WaveTrackIORegistry::Get().CallObjectAccessor(tag, *this)) {
         // Deserialize any extra attached structures
         return pChild;
@@ -2866,6 +3044,18 @@ void WaveTrack::WriteOneXML(const WaveChannel& channel, XMLWriter& xmlFile,
     xmlFile.WriteAttr(Rate_attr, useLegacy ? track.mLegacyRate : track.GetRate());
     xmlFile.WriteAttr(Volume_attr, static_cast<double>(track.GetVolume()));
     xmlFile.WriteAttr(Pan_attr, static_cast<double>(track.GetPan()));
+    if (track.StudioTail() > 0) xmlFile.WriteAttr("studioextratail", track.StudioTail(), 12);
+    if (!track.StudioVoiceKey().empty()) xmlFile.WriteAttr("studiovoicekey", track.StudioVoiceKey());
+    if (!track.StudioRoute().empty()) xmlFile.WriteAttr("studioroute", track.StudioRoute());
+    const auto& duck = track.GetDuck();
+    if (!duck.points.empty()) {
+        std::ostringstream out;
+        out.imbue(std::locale::classic());
+        out << std::setprecision(17);
+        for (const auto& p : duck.points) out << p.first << ' ' << p.second << ' ';
+        xmlFile.WriteAttr("studioduck", wxString::FromUTF8(out.str()));
+        xmlFile.WriteAttr("studioducksettings", duck.settings);
+    }
     xmlFile.WriteAttr(SampleFormat_attr, static_cast<long>(useLegacy ? track.mLegacyFormat : track.GetSampleFormat()));
 
     // Other persistent data specified elsewhere;
@@ -2876,6 +3066,9 @@ void WaveTrack::WriteOneXML(const WaveChannel& channel, XMLWriter& xmlFile,
 
     for (const auto& clip : channel.Intervals()) {
         clip->WriteXML(xmlFile);
+    }
+    if (track.mStudioRender && track.mStudioRender->NChannels() == nChannels) {
+        track.mStudioRender->WriteXML(iChannel, xmlFile, true);
     }
 
     xmlFile.EndTag(WaveTrack_tag);
@@ -2956,7 +3149,62 @@ double WaveChannel::GetEndTime() const
 
 double WaveTrack::GetEndTime() const
 {
-    return ChannelGroup::GetEndTime();
+    const auto end = ChannelGroup::GetEndTime();
+    return mStudioRender ? std::max(end, mStudioRender->GetPlayEndTime()) : end;
+}
+
+std::string WaveTrack::StudioInputs() const
+{
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(17) << NChannels() << ' ' << GetRate();
+    for (const auto& clip : Intervals()) {
+        out << ' ' << static_cast<int64_t>(clip->GetId()) << ' ' << clip->GetVersion()
+            << ' ' << clip->GetPlayStartTime() << ' ' << clip->GetPlayEndTime()
+            << ' ' << clip->GetTrimLeft() << ' ' << clip->GetTrimRight()
+            << ' ' << clip->GetCentShift() << ' ' << clip->GetStretchRatio()
+            << ' ' << clip->GetEnvelope().GetVersion() << ' ' << clip->IsClipMuted()
+            << ' ' << clip->GetStudioRack().ToStdString();
+    }
+    for (const auto& p : GetDuck().points) out << ' ' << p.first << ' ' << p.second;
+    return out.str();
+}
+
+void WaveTrack::SetStudioRender(WaveClipHolder clip)
+{
+    mStudioPlayback.reset();
+    mStudioRender = std::move(clip);
+    mStudioInputs = mStudioRender ? StudioInputs() : std::string{};
+}
+
+void WaveTrack::CheckStudioRender()
+{
+    if (mStudioRender && mStudioInputs != StudioInputs()) SetStudioRender({});
+    SyncStudioFader();
+}
+
+void WaveTrack::SyncStudioFader() const
+{
+    if (!mStudioPlayback) return;
+    mStudioPlayback->SetVolume(GetVolume());
+    mStudioPlayback->SetPan(GetPan());
+    mStudioPlayback->SetMute(GetMute());
+    mStudioPlayback->SetSolo(GetSolo());
+    mStudioPlayback->SetStudioRoute(StudioRoute());
+}
+
+const WaveTrack& WaveTrack::ForStudioPlayback() const
+{
+    if (!mStudioRender) return *this;
+    if (!mStudioPlayback) {
+        auto wet = Create(mpFactory, floatSample, GetRate());
+        if (NChannels() == 2) wet->CreateRight();
+        wet->CopyPlaybackId(*this);
+        wet->InsertInterval(mStudioRender, false);
+        mStudioPlayback = std::move(wet);
+    }
+    SyncStudioFader();
+    return *mStudioPlayback;
 }
 
 bool WaveChannel::DoGet(size_t iChannel, size_t nBuffers,
@@ -3197,13 +3445,14 @@ bool WaveChannel::HasTrivialEnvelope() const
 
 bool WaveTrack::HasTrivialEnvelope() const
 {
+    if (!GetDuck().points.empty()) return false;
     auto pTrack = this;
     if (!pTrack) {
         return false;
     }
     auto clips = pTrack->Intervals();
     return std::all_of(clips.begin(), clips.end(),
-                       [](const auto& pClip){ return pClip->GetEnvelope().IsTrivial(); });
+                       [](const auto& pClip){ return !pClip->IsClipMuted() && pClip->GetEnvelope().IsTrivial(); });
 }
 
 void WaveChannel::GetEnvelopeValues(
@@ -3278,7 +3527,33 @@ void WaveTrack::GetEnvelopeValues(
             }
             // Samples are obtained for the purpose of rendering a wave track,
             // so quantize time
-            clip->GetEnvelope().GetValues(rbuf, rlen, rt0, tstep);
+            if (clip->IsClipMuted()) {
+                std::fill_n(rbuf, rlen, 0.);
+            } else {
+                clip->GetEnvelope().GetValues(rbuf, rlen, rt0, tstep);
+            }
+        }
+    }
+    const auto& points = GetDuck().points;
+    if (!points.empty()) {
+        const auto find = [&](double time) {
+            return std::lower_bound(points.begin(), points.end(), time,
+                [](const auto& p, double x) { return p.first < x; });
+        };
+        auto previous = guideClock.Position(t0);
+        auto next = find(previous);
+        for (size_t i = 0; i < bufferLen; ++i) {
+            const double x = guideClock.Position(t0 + i * tstep);
+            if (x < previous) next = find(x);
+            previous = x;
+            while (next != points.end() && next->first < x) ++next;
+            if (next == points.begin()) buffer[i] *= next->second;
+            else if (next == points.end()) buffer[i] *= points.back().second;
+            else {
+                const auto& prev = *(next-1);
+                const auto mix = (x-prev.first)/(next->first-prev.first);
+                buffer[i] *= prev.second + mix * (next->second - prev.second);
+            }
         }
     }
     if (backwards) {
@@ -3734,6 +4009,13 @@ void WaveTrack::ZipClips(bool mustAlign)
     }
 
     CreateRight();
+
+    if (mStudioRender && pRight->mStudioRender &&
+        mStudioRender->GetSequenceSamplesCount() == pRight->mStudioRender->GetSequenceSamplesCount() &&
+        mStudioRender->GetPlayStartTime() == pRight->mStudioRender->GetPlayStartTime()) {
+        mStudioRender->MakeStereo(std::move(*pRight->mStudioRender),true);
+    }
+    else mStudioRender.reset();
 
     // Now steal right side sample data info.  When not requiring alignment,
     // because this is a track that just keeps the sample counts of blocks

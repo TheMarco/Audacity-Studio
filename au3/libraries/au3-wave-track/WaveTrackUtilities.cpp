@@ -295,6 +295,7 @@ size_t WaveTrackUtilities::CountBlocks(const WaveTrack& track)
 
 void WaveTrackUtilities::CloseLock(WaveTrack& track) noexcept
 {
+    if (track.StudioRender()) track.StudioRender()->CloseLock();
     for (const auto& pClip : track.Intervals()) {
         pClip->CloseLock();
     }
@@ -397,7 +398,7 @@ void WaveTrackUtilities::VisitBlocks(TrackList& tracks, BlockVisitor visitor,
 {
     for (auto wt : tracks.Any<WaveTrack>()) {
         // Scan all clips within current track
-        for (const auto& pClip : GetAllClips(*wt)) {
+        const auto visit = [&](const auto& pClip) {
             // Scan all sample blocks within current clip
             for (const auto& pChannel : pClip->Channels()) {
                 auto blocks = pChannel->GetSequenceBlockArray();
@@ -413,7 +414,12 @@ void WaveTrackUtilities::VisitBlocks(TrackList& tracks, BlockVisitor visitor,
                     }
                 }
             }
+        };
+        for (const auto& pClip : GetAllClips(*wt)) {
+            visit(pClip);
+            for (const auto& take : pClip->StudioTakes()) visit(take);
         }
+        if (wt->StudioRender()) visit(wt->StudioRender());
     }
 }
 

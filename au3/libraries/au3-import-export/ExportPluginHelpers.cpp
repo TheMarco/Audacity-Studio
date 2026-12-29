@@ -28,11 +28,14 @@ std::unique_ptr<Mixer> ExportPluginHelpers::CreateMixer(
     MixerOptions::Downmix* mixerSpec)
 {
     Mixer::Inputs inputs;
+    StudioBusMixer::Inputs routes;
     const auto& tracks = TrackList::Get(project);
     for (auto pTrack: ExportUtils::FindExportWaveTracks(tracks, selectionOnly)) {
+        const auto& source = pTrack->ForStudioPlayback();
         inputs.emplace_back(
-            StretchingSequence::Create(*pTrack, pTrack->GetClipInterfaces()),
-            GetEffectStages(*pTrack));
+            StretchingSequence::Create(source, source.GetClipInterfaces()),
+            GetEffectStages(source));
+        routes.push_back(inputs.back().pSequence.get());
     }
     auto masterEffectStages = GetMasterEffectStages(project);
     //custom channel mapping isn't support with master effects on
@@ -45,6 +48,8 @@ std::unique_ptr<Mixer> ExportPluginHelpers::CreateMixer(
         numOutChannels, outBufferSize, outInterleaved, outRate, outFormat, true,
         mixerSpec,
         mixerSpec ? Mixer::ApplyVolume::MapChannels : Mixer::ApplyVolume::Mixdown);
+    if (!mixerSpec && numOutChannels && numOutChannels <= 2)
+        mixer->SetBuses(StudioBusMixer::Create(project, routes, outRate, startTime, stopTime, false));
     const auto gainDb = MasterGainDb::Call(project);
     if (gainDb != 0.0f) {
         mixer->SetOutputGain(std::pow(10.0f, gainDb / 20.0f));

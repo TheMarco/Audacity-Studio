@@ -388,6 +388,7 @@ void Mixer::Reposition(double t, bool bSkipping)
         mTime = std::clamp(mTime, mT0, mT1);
     }
 
+    static_cast<DownmixStage&>(*mDownmixStage).SeekBuses(mTime);
     for (auto& source : mSources) {
         source.Reposition(mTime, bSkipping);
     }

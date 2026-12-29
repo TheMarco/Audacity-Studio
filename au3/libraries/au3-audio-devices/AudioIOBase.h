@@ -62,6 +62,18 @@ struct AudioIOStartStreamOptions
 
     bool playNonWaveTracks{ true };
     bool inputMonitoring{ false };
+    // Optional device channel per destination channel, in capture sequence
+    // order. Empty uses the ordinary mono/stereo record preferences.
+    std::vector<size_t> captureSources;
+    double captureDuration{}; // seconds after the count-in, zero for unbounded recording
+
+    struct {
+        double secondsPerBeat{}, speed{1.};
+        float gain{};
+        unsigned beats{}, bars{}, passes{};
+        double passFrom{}, passUntil{};
+        bool continuous{};
+    } click;
 
     // contents may get swapped with empty vector
     PRCrossfadeData* pCrossfadeData{};

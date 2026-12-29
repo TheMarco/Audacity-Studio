@@ -77,7 +77,9 @@ export function wavWriter(channels, sampleRate, bits = 24) {
 // A pending recording can be saved from the temporary file even when the
 // editor cannot allocate enough memory to open it on the timeline.
 export function wavHeader(numChannels, frames, sampleRate, bits, allowRF64 = false) {
-  if (![1, 2].includes(numChannels) || !Number.isSafeInteger(frames) || frames < 1) {
+  // Recovery can stream one interleaved float file for the complete take.
+  const group=allowRF64 && bits==="float" && Number.isInteger(numChannels) && numChannels>=1 && numChannels<=32;
+  if ((!group && ![1, 2].includes(numChannels)) || !Number.isSafeInteger(frames) || frames < 1) {
     throw new RangeError("Invalid WAV dimensions");
   }
   if (!Number.isInteger(sampleRate) || sampleRate <= 0 || sampleRate > 384000) {

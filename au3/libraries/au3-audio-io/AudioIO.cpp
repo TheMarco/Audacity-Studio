@@ -488,6 +488,7 @@ bool AudioIO::StartPortAudioStream(const AudioIOStartStreamOptions& options,
     // A failed take can request callback termination while draining the
     // previous stream. Monitoring opens a new stream without StartStream.
     mCapturedFrames = 0;
+    mCaptureLimit = 0;
     mLostLeadInFrames.store(0, std::memory_order_relaxed);
     mCaptureBlocks.store(0, std::memory_order_relaxed);
     mCaptureStopRequested.store(false, std::memory_order_relaxed);
@@ -1054,6 +1055,7 @@ int AudioIO::StartStream(const TransportSequences& sequences,
     mScratchBuffers.clear();
     mScratchPointers.clear();
     mPlaybackMixers.clear();
+    mStudioBuses.reset();
     mCaptureBuffers.clear();
     mResample.clear();
     ResetCaptureRouting();
@@ -1074,7 +1076,7 @@ int AudioIO::StartStream(const TransportSequences& sequences,
         playbackChannels = 2;
     }
 
-    if (mSoftwarePlaythrough) {
+    if (mSoftwarePlaythrough || options.click.continuous || options.click.bars) {
         playbackChannels = 2;
     }
 
@@ -1083,7 +1085,11 @@ int AudioIO::StartStream(const TransportSequences& sequences,
         if (requestedInputChannels == 0) {
             requestedInputChannels = 1;
         }
+        if (!options.captureSources.empty())
+            requestedInputChannels = 1 + *std::max_element(options.captureSources.begin(), options.captureSources.end());
         ConfigureCaptureRouting(requestedInputChannels);
+        if (!options.captureSources.empty() && !AssignCaptureInputs(options.captureSources, requestedInputChannels))
+            return 0;
         numCaptureChannels = requestedInputChannels;
         // I don't deal with the possibility of the capture sequences
         // having different sample formats, since it will never happen
@@ -1116,6 +1122,12 @@ int AudioIO::StartStream(const TransportSequences& sequences,
 
     mCaptureClockDiscardFrames = static_cast<unsigned long long>(
         std::max(0.0, -mRecordingSchedule.TotalCorrection()) * mRate);
+    if (options.captureDuration > 0 && numCaptureChannels) {
+        // Leave enough input to flush the resampler. The recording writer
+        // clips at the exact destination frame, including within a block.
+        mCaptureLimit = mCaptureClockDiscardFrames + static_cast<unsigned long long>(
+            std::ceil(options.captureDuration * mRate)) + (mRate == captureRate ? 0 : 256);
+    }
 
     auto range = Extensions();
     successAudio = successAudio
@@ -1164,6 +1176,20 @@ int AudioIO::StartStream(const TransportSequences& sequences,
         }
     }
 
+    if (auto project = mOwningProject.lock(); project && mNumPlaybackChannels == 2) {
+        StudioBusMixer::Inputs inputs;
+        for (const auto& track : mPlaybackTracks)
+            if (track.mSequence) inputs.push_back(track.mSequence.get());
+        mStudioBuses = StudioBusMixer::Create(*project, inputs, mRate,
+            mPlaybackSchedule.GetSequenceTime(), mPlaybackSchedule.mT1, true);
+        if (mStudioBuses && options.loopEnabled)
+            mStudioBuses->Loop(mPlaybackSchedule.mT0, mPlaybackSchedule.mT1);
+    }
+    const auto& click = options.click;
+    deviceMonitor.click.Prepare(mRate, click.secondsPerBeat, click.beats, click.gain,
+        mNumCaptureChannels ? click.bars : 0, click.continuous, mPlaybackSchedule.GetSequenceTime(),
+        click.speed, click.passes ? click.passFrom : double(mPlaybackSchedule.mT0),
+        click.passes ? click.passUntil : options.loopEnabled ? double(mPlaybackSchedule.mT1) : 0., click.passes);
     // Now that we are done with AllocateBuffers() and SetSequenceTime():
     mPlaybackSchedule.mTimeQueue.Prime(mPlaybackSchedule.GetSequenceTime());
     // else recording only without overdub
@@ -1408,6 +1434,7 @@ bool AudioIO::AllocateBuffers(
                     );
 
                 mPlaybackMixers.clear();
+                mStudioBuses.reset();
 
                 const auto& warpOptions
                     =policy.MixerWarpOptions(mPlaybackSchedule);
@@ -1554,6 +1581,7 @@ void AudioIO::StartStreamCleanup(bool bOnlyBuffers)
     mScratchBuffers.clear();
     mScratchPointers.clear();
     mPlaybackMixers.clear();
+    mStudioBuses.reset();
     mCaptureBuffers.clear();
     mResample.clear();
     mPlaybackSchedule.mTimeQueue.Clear();
@@ -1713,6 +1741,7 @@ void AudioIO::StopStream()
     mScratchBuffers.clear();
     mScratchPointers.clear();
     mPlaybackMixers.clear();
+    mStudioBuses.reset();
     mPlaybackSchedule.mTimeQueue.Clear();
     mPlaybackTracks.clear();
 
@@ -2327,6 +2356,8 @@ bool AudioIO::ProcessPlaybackSlices(
     }
 
     {
+        if (mStudioBuses) mStudioBuses->Begin(samplesAvailable);
+        size_t busIndex = 0;
         unsigned bufferIndex = 0;
         for (auto& track :  mPlaybackTracks) {
             auto seq = track.mSequence;
@@ -2336,7 +2367,15 @@ bool AudioIO::ProcessPlaybackSlices(
 
             auto& buffers = track.mBuffers;
             const auto numChannels = seq->NChannels();
-            if (numChannels > 1) {
+            if (mStudioBuses) {
+                auto* left = mProcessingBuffers[bufferIndex].data();
+                auto* right = numChannels > 1 ? mProcessingBuffers[bufferIndex + 1].data() : nullptr;
+                mStudioBuses->Add(busIndex++, left, right, samplesAvailable, left, right);
+                for (unsigned n = 0; n < mNumPlaybackChannels; ++n)
+                    buffers[n]->Put(reinterpret_cast<constSamplePtr>(n && right ? right : left),
+                                    floatSample, samplesAvailable, 0);
+            }
+            else if (numChannels > 1) {
                 for (unsigned n = 0, cnt = std::min(numChannels, mNumPlaybackChannels); n < cnt; ++n) {
                     const float volume = seq->GetChannelVolume(n);
                     for (unsigned i = 0; i < samplesAvailable; ++i) {
@@ -2381,6 +2420,9 @@ bool AudioIO::ProcessPlaybackSlices(
             bufferIndex += seq->NChannels();
         }
     }
+
+    if (mStudioBuses)
+        mStudioBuses->Finish(mMasterBuffers[0].data(), mMasterBuffers[1].data(), samplesAvailable);
 
     //remove only samples that were processed in previous step
     for (auto& buffer : mProcessingBuffers) {
@@ -3334,7 +3376,9 @@ void AudioIoCallback::PushInputMeterValues(const IMeterSenderPtr& sender, const 
     for (const auto& sequence : mCaptureSequences) {
         const int64_t id = sequence->GetRecordableSequenceId();
         for (size_t ch = 0; ch < sequence->NChannels(); ++ch, ++sourceChannel) {
-            const auto inputCh = sourceChannel % mNumCaptureChannels;
+            const auto inputCh = sourceChannel < mTrackChannelSourceMap.size()
+                && !mTrackChannelSourceMap[sourceChannel].empty()
+                ? mTrackChannelSourceMap[sourceChannel].front() : sourceChannel % mNumCaptureChannels;
             sender->push(ch, { values + inputCh, frames, mNumCaptureChannels, dacTime }, IMeterSender::TrackId { id });
         }
     }
@@ -3424,6 +3468,11 @@ unsigned AudioIoCallback::CountSoloingSequences()
 // fading out.
 bool AudioIoCallback::SequenceShouldBeSilent(const PlayableSequence& ps, bool hasSolo)
 {
+    const auto isolated = deviceMonitor.isolatedTrack.load(std::memory_order_relaxed);
+    if (isolated >= 0) {
+        const auto* track = dynamic_cast<const WaveTrack*>(ps.FindChannelGroup());
+        return !track || static_cast<int64_t>(track->GetId()) != isolated;
+    }
     return !ps.GetSolo() && (
         // Cut if somebody else is soloing
         hasSolo
@@ -3456,6 +3505,19 @@ int AudioIoCallback::AudioCallback(
     // (User might click mute and solo buttons.)
     const bool hasSolo = CountSoloingSequences() > 0;
     mCallbackReturn = paContinue;
+
+    if (mStreamToken > 0 && mNumCaptureChannels && deviceMonitor.click.Remaining()) {
+        const auto prefix = deviceMonitor.click.Count(outputBuffer, framesPerBuffer, mNumPlaybackChannels, IsPaused());
+        deviceMonitor.Apply(outputBuffer, prefix, mNumPlaybackChannels);
+        if (inputBuffer) {
+            // Keep the input watchdog live during a long count-in.
+            mCaptureBlocks.fetch_add(1, std::memory_order_relaxed);
+            inputBuffer += prefix * mNumCaptureChannels * SAMPLE_SIZE(mCaptureFormat);
+        }
+        if (outputBuffer) outputBuffer += prefix * mNumPlaybackChannels;
+        framesPerBuffer -= prefix;
+        if (!framesPerBuffer) return paContinue;
+    }
 
     if (IsPaused()
         // PRL:  Why was this added?  Was it only because of the mysterious
@@ -3562,7 +3624,8 @@ int AudioIoCallback::AudioCallback(
     if (drainedCaptureFrames != 0) {
         mCaptureBlocks.fetch_add(1, std::memory_order_relaxed);
     }
-    if (numCaptureChannels && mCallbackReturn == paContinue && mCaptureStopRequested.load(std::memory_order_relaxed)) {
+    if (numCaptureChannels && mCallbackReturn == paContinue &&
+        (mCaptureStopRequested.load(std::memory_order_relaxed) || (mCaptureLimit && mCapturedFrames >= mCaptureLimit))) {
         mCallbackReturn = paComplete;
     }
     if (playbackPaused) {
@@ -3598,6 +3661,9 @@ int AudioIoCallback::AudioCallback(
 
     const auto levelDisplayTime = callbackTime + std::chrono::milliseconds(static_cast<int>(mHardwarePlaybackLatencyMs));
     SendVuOutputMeterData(outputMeterFloats, framesPerBuffer, levelDisplayTime);
+    if (mStreamToken > 0 && !IsPaused())
+        deviceMonitor.click.Render(outputBuffer, framesPerBuffer, numPlaybackChannels);
+    deviceMonitor.Apply(outputBuffer, framesPerBuffer, numPlaybackChannels);
 
     return mCallbackReturn;
 }
@@ -3656,6 +3722,8 @@ int AudioIoCallback::CallbackDoSeek(double target)
         }
     }
 
+    if (mStudioBuses) mStudioBuses->Seek(time);
+    deviceMonitor.click.Seek(time);
     mPlaybackSchedule.mTimeQueue.Prime(time);
     if (mpTransportState) {
         mpTransportState->reprimeAfterSeek.store(true, std::memory_order_relaxed);

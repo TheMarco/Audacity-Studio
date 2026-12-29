@@ -4,6 +4,7 @@ mod audio;
 mod document;
 mod engine;
 mod providers;
+mod recent;
 mod stems;
 mod updates;
 use std::io::Write;
@@ -83,6 +84,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(audio::Audio::default())
         .manage(document::Documents::default())
+        .manage(recent::Library::default())
         .manage(stems::Stems::default())
         .manage(updates::Updater::default())
         .manage(providers::Providers::default())
@@ -120,6 +122,9 @@ fn main() {
             stems::stem_poll,
             stems::stem_read,
             stems::stem_end,
+            recent::recent_files,
+            recent::recent_read,
+            document::delivery_folder,
             document::document_begin,
             document::document_write,
             document::document_end,

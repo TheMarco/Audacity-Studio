@@ -138,6 +138,10 @@ public:
     using AttachedObjects = ::AttachedTrackObjects;
 
     TrackId GetId() const { return mId; }
+protected:
+    // A playback proxy is never added to TrackList. Copy only the mixer
+    // identity, without also cloning the original track's live effects.
+    void CopyPlaybackId(const Track& source) { mId = source.GetId(); }
 private:
     void SetId(TrackId id) { mId = id; }
 public:

@@ -11,6 +11,7 @@
 #include "au3-mixer/Mix.h"
 #include "au3-mixer/AudioIOSequences.h"
 #include "au3-project-rate/ProjectRate.h"
+#include "au3-numeric-formats/ProjectTimeSignature.h"
 #include "au3-project-history/ProjectHistory.h"
 #include "au3-stretching-sequence/StretchingSequence.h"
 #include "au3-time-frequency-selection/ViewInfo.h"
@@ -192,6 +193,28 @@ size_t EngineMeterSender::drainNewScopeSamples(uint64_t& cursor,
 // Centralized Safe Stream Teardown (Fixes Pause->Stop->Play & Dangling Track Refs)
 // ============================================================================
 
+static EngineState::RecordingTarget makeDestination(const std::shared_ptr<AudacityProject>& project, double start,
+                                                      int channels, WaveTrack* target, const std::string& nameHint) {
+    auto& tracks = TrackList::Get(*project);
+    auto track = target ? target->SharedPointer<WaveTrack>()
+                        : WaveTrackFactory::Get(*project).Create(channels, floatSample, ProjectRate::Get(*project).GetRate());
+    if (!target) {
+        track->SetName(utf8ToWx(nameHint.empty() ? "Recording " + std::to_string(tracks.Size() + 1) : nameHint));
+        setTrackColor(*track, 0);
+    }
+    // Always start a distinct clip. Otherwise recording in a gap appends to
+    // the previous take and inherits its trim, stretch and envelope.
+    wxString name;
+    int number = 1;
+    do {
+        name = track->GetName() + wxString::Format(wxT(" #%d"), number++);
+    } while (track->HasClipNamed(name));
+    auto clip = track->CreateClip(track->SnapToSample(start), name);
+    track->InsertInterval(clip, true, true);
+    if (!target) tracks.Add(track);
+    return {std::move(track), std::move(clip), !target};
+}
+
 bool EngineState::prepareRecordingTake(double start, bool newTrack, int channels, int64_t targetId) {
     if (!project || recordingTake || !std::isfinite(start) || start < 0 || (channels != 1 && channels != 2)) {
         setError("Invalid recording position or channel count");
@@ -218,50 +241,109 @@ bool EngineState::prepareRecordingTake(double start, bool newTrack, int channels
         if (target->SnapToSample(start) < target->GetEndTime()) target = nullptr;
     }
 
-    auto track = target ? target->SharedPointer<WaveTrack>()
-                        : WaveTrackFactory::Get(*project).Create(channels, floatSample, ProjectRate::Get(*project).GetRate());
-    if (!target) {
-        track->SetName(utf8ToWx("Recording " + std::to_string(tracks.Size() + 1)));
-        setTrackColor(*track, 0);
+    recordingTake = RecordingTake{makeDestination(project, start, channels, target, {})};
+    return true;
+}
+
+bool EngineState::RecordingTake::anyWriterFailed() const {
+    return (writer && writer->failed()) || std::any_of(others.begin(), others.end(),
+        [](const auto& dest) { return dest.writer && dest.writer->failed(); });
+}
+
+bool EngineState::prepareRecordingInputs(double start, const AURecordingInput* inputs, int count,
+                                         std::vector<size_t>& sources) {
+    if (!project || recordingTake || !inputs || count < 1 || count > 32 ||
+        !std::isfinite(start) || start < 0 || start >= 86400) {
+        setError("Choose a recording position and one or more inputs.");
+        return false;
     }
-    // Always start a distinct clip. Otherwise recording in a gap appends to
-    // the previous take and inherits its trim, stretch and envelope.
-    wxString name;
-    int number = 1;
-    do {
-        name = track->GetName() + wxString::Format(wxT(" #%d"), number++);
-    } while (track->HasClipNamed(name));
-    auto clip = track->CreateClip(track->SnapToSample(start), name);
-    track->InsertInterval(clip, true, true);
-    if (!target) tracks.Add(track);
-    recordingTake = RecordingTake{std::move(track), std::move(clip), !target};
+    const auto rate = ProjectRate::Get(*project).GetRate();
+    std::vector<WaveTrack*> targets;
+    std::vector<std::string> names;
+    std::vector<size_t> map;
+    for (int i = 0; i < count; ++i) {
+        const auto [id, channel, width] = inputs[i];
+        if (channel < 0 || channel > 31 || width < 1 || width > 2 || channel + width > 32) {
+            setError("Choose a mono input or an adjacent stereo pair within inputs 1 to 32.");
+            return false;
+        }
+        for (int j = 0; j < width; ++j) {
+            if (std::find(map.begin(), map.end(), channel+j) != map.end()) {
+                setError("Choose each hardware input only once.");
+                return false;
+            }
+            map.push_back(channel+j);
+        }
+        WaveTrack* target = id < 0 ? nullptr : findWaveTrack(id);
+        if (id < -1 || (id >= 0 && (!target || target->NChannels() != width ||
+            std::any_of(inputs, inputs+i, [id](auto& prev) { return prev.track_id == id; })))) {
+            setError("Arm different tracks with channel counts matching each input.");
+            return false;
+        }
+        std::string name = "Input " + std::to_string(channel + 1);
+        if (width == 2) name += " + " + std::to_string(channel + 2);
+        if (target && (target->GetRate() != rate || target->SnapToSample(start) < target->GetEndTime())) {
+            name = wxToUtf8(target->GetName()) + " · " + name;
+            target = nullptr;
+        }
+        targets.push_back(target);
+        names.push_back(std::move(name));
+    }
+    // Validate everything before touching the project. A failed device start
+    // removes every destination without disturbing clips already on the lane.
+    bool ready = false;
+    auto rollback = finally([&] { if (!ready) finishRecordingTake(false); });
+    recordingTake = RecordingTake{makeDestination(project,start,inputs[0].channels,targets.front(),names.front())};
+    recordingTake->others.reserve(count-1);
+    for (int i = 1; i < count; ++i) {
+        recordingTake->others.push_back(makeDestination(project,start,inputs[i].channels,targets[i],names[i]));
+    }
+    sources = std::move(map);
+    ready = true;
     return true;
 }
 
 void EngineState::finishRecordingTake(bool commit) {
     if (!recordingTake) return;
     auto& take = *recordingTake;
+    punchComplete = false;
     if (commit) {
-        if (take.writer) take.writer->finish();
-        else take.clip->Flush();
+        take.each([](auto& item) {
+            if (item.writer) item.writer->finish();
+            else item.clip->Flush();
+        });
     }
     if (commit && take.clip->GetVisibleSampleCount() > 0) {
         // Publish history only after the last block is safe. Keep the take
         // alive if the autosave in PushState fails so Stop can retry it.
+        if (take.punch) archivePunch();
+        take.each([](auto& item) { item.track->CheckStudioRender(); });
         ProjectHistory::Get(*project).PushState(
-            TranslatableString::untranslatable("Recorded Audio"),
+            TranslatableString::untranslatable(take.punch ? "Recorded Takes" : take.others.empty() ? "Recorded Audio" : "Recorded Multiple Inputs"),
             TranslatableString::untranslatable("Record"));
         // The last UI poll predates the final buffer exchange. Use the
         // committed boundary so another take can append to the armed track.
-        playheadFallback = take.clip->GetPlayEndTime();
-        firstRecordingDropout = take.writer ? take.writer->firstDropout() : -1;
+        punchComplete = take.punch && take.punch->archived;
+        playheadFallback = punchComplete ? take.punch->spec.until : take.clip->GetPlayEndTime();
+        firstRecordingDropout = -1;
+        take.each([&](auto& item) {
+            if (item.writer && item.writer->firstDropout() >= 0)
+                firstRecordingDropout = firstRecordingDropout < 0 ? item.writer->firstDropout()
+                    : std::min(firstRecordingDropout, item.writer->firstDropout());
+        });
         recordingTake.reset();
         resetRecoveryTimer();
         return;
     }
     const bool edited = take.pendingEdits;
-    if (take.createdTrack) TrackList::Get(*project).Remove(*take.track);
-    else take.track->RemoveInterval(take.clip);
+    take.each([&](auto& item) {
+        if (take.punch && take.punch->archived) {
+            const auto& spec = take.punch->spec;
+            if (auto owner = findClip(findWaveTrack(spec.track_id),spec.clip_id); owner && !owner->StudioTakes().empty())
+                owner->StudioTakes().pop_back();
+        } else if (item.createdTrack) TrackList::Get(*project).Remove(*item.track);
+        else item.track->RemoveInterval(item.clip);
+    });
     recordingTake.reset();
     if (edited) {
         // Discarding a take must work even while the project disk is full.
@@ -313,6 +395,13 @@ void finishRecordingAndStop(EngineState& st) {
         while (aio->GetAudioCallbackInfoQueue().Get(stale)) {}
     }
 
+    if (st.captureMeter) st.captureMeter->prepareTracks({});
+    st.shuttle = 0.;
+    st.monitoredPictureEnd = 0.;
+    if (st.previewReturnTime) {
+        st.playheadFallback = *st.previewReturnTime;
+        st.previewReturnTime.reset();
+    }
     // A failed flush is retried explicitly by Stop or Save, never on every UI poll.
     st.activeStreamToken = -1;
     st.recordingInterrupted = false;
@@ -373,7 +462,7 @@ static bool pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
             : aio->IsStreamActive();
 
         const bool inputStalled = streamActive && st.activeStreamToken > 0 && st.recordingTake
-            && ((st.recordingTake->writer && st.recordingTake->writer->failed())
+            && (st.recordingTake->anyWriterFailed()
                 || st.recordingTake->inputStalled(aio->CaptureBlockCount(), aio->IsPaused(), steady_clock::now()));
         // A device can remain "active" after it stops delivering input. Use
         // the normal stop path so all buffered audio and failed writes survive.
@@ -386,7 +475,7 @@ static bool pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
             // A final write error is a valid stopped state. Publish it on
             // this very poll, before the UI can display another capture frame.
             if (!tryStopStream(st) && !st.hasPendingRecording()) return false;
-            st.recordingInterrupted = interrupted;
+            st.recordingInterrupted = interrupted && !st.punchComplete;
             playhead = st.playheadFallback;
         } else if (streamActive && st.playbackClockTarget.has_value() && !aio->IsPaused()) {
             const double timeDiff =
@@ -417,12 +506,25 @@ static bool pollTransportSnapshotLocked(EngineState& st, AUTransportSnapshot& ou
         }
     }
 
+    out.count_in_seconds = recording && sr > 0 ? aio->deviceMonitor.click.Remaining() / sr : 0.;
     out.generation = st.transportGeneration;
+    out.punch_passes = out.punch_pass = 0;
+    if (recording && st.recordingTake && st.recordingTake->punch) {
+        const auto& take = *st.recordingTake->punch;
+        out.punch_passes = take.spec.passes;
+        const auto frame = std::llround((playhead-take.spec.from)*take.rate);
+        if (frame >= 0) {
+            const auto repeats = std::min<int64_t>(frame/take.frames, take.spec.passes);
+            out.punch_pass = int(repeats)+1;
+            playhead -= double(std::min<int64_t>(repeats, take.spec.passes-1)*take.frames)/take.rate;
+        }
+    }
     out.playhead = playhead;
     out.sample_rate = sr;
     out.loop_start = st.loopStart;
     out.loop_end = st.loopEnd;
     out.speed = st.playbackSpeed;
+    out.shuttle = playing ? st.shuttle : 0.;
     out.playing = playing;
     out.paused = paused;
     out.recording = recording;
@@ -444,7 +546,49 @@ using namespace au_studio;
 // Transport, Playback, Recording & Live Metering
 // ============================================================================
 
-bool au_transport_play(double start_time, double end_time, bool loop) {
+void au_monitor_output(bool mono, bool dim, int64_t isolated_track_id) {
+    if (auto* aio = AudioIO::Get()) {
+        aio->deviceMonitor.switches.store((mono ? 1u : 0u) | (dim ? 2u : 0u));
+        aio->deviceMonitor.isolatedTrack.store(isolated_track_id);
+    }
+}
+
+bool au_metronome_configure(bool enabled, bool recordOnly, int bars, double levelDb) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!std::isfinite(levelDb) || levelDb < -48 || levelDb > -6 || bars < 0 || bars > 2) {
+            st.setError("Choose 0 to 2 bars and a click level between −48 and −6 dB.");
+            return false;
+        }
+        st.clickEnabled = enabled;
+        st.clickRecordOnly = recordOnly;
+        st.countInBars = static_cast<unsigned>(bars);
+        st.clickLevelDb = levelDb;
+        return true;
+    } AU_CATCH_ALL_RET(false)
+}
+
+static void prepareClick(EngineState& st, AudioIOStartStreamOptions& options, bool capture) {
+    const auto& signature = ProjectTimeSignature::Get(*st.project);
+    const auto tempo = signature.GetTempo();
+    const auto beats = signature.GetUpperTimeSignature();
+    const auto unit = signature.GetLowerTimeSignature();
+    if (!std::isfinite(tempo) || tempo < 1 || tempo > 2000 || beats < 1 || beats > 128 || unit < 1 || unit > 128) return;
+    options.click.secondsPerBeat = 240. / tempo / unit;
+    options.click.beats = static_cast<unsigned>(beats);
+    options.click.gain = static_cast<float>(std::pow(10., st.clickLevelDb / 20.));
+    options.click.speed = capture ? 1. : st.playbackSpeed;
+    options.click.bars = capture ? st.countInBars : 0;
+    options.click.continuous = st.clickEnabled && (capture || !st.clickRecordOnly);
+}
+
+static bool startPlayback(double start_time, double end_time, bool loop, double cutStart, double cutEnd,
+                          int64_t previewTrack = -1, const AUTimeRange* ranges = nullptr, int rangeCount = 0,
+                          const int64_t* lanes = nullptr, int laneCount = 0,
+                          const std::function<void(int64_t, WaveTrack&)>* modify = nullptr,
+                          double shuttle = 0., double pictureEnd = 0.) {
+    const bool preview = cutStart >= 0;
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
@@ -452,10 +596,14 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
         auto* aio = AudioIO::Get();
         if (!aio) return false;
 
-        stopStreamAndReset(st);
-
         auto& tracks = TrackList::Get(*st.project);
-        double trackEnd = tracks.GetEndTime();
+        if (preview && (st.recordingTake || (!modify && !ranges && tracks.Selected<WaveTrack>().empty()))) {
+            st.setError("Select the audio tracks to preview.");
+            return false;
+        }
+        stopStreamAndReset(st);
+        const auto returnTime = st.playheadFallback;
+        double trackEnd = std::max(studioEndTime(tracks), pictureEnd);
         if (trackEnd <= 0.0) {
             st.setError("No audio on timeline to play");
             return false;
@@ -464,6 +612,14 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
         double t0 = std::max(0.0, start_time);
         double t1 = (end_time > t0) ? end_time : trackEnd;
         if (!loop && t0 >= t1) t0 = 0.0;
+        if (shuttle != 0.) {
+            // Reverse the AU3 schedule itself. This preserves clip boundaries,
+            // gain automation and the device clock used to park the playhead.
+            t0 = std::clamp(st.playheadFallback, 0., trackEnd);
+            if (shuttle < 0 && t0 <= 0.) t0 = trackEnd;
+            if (shuttle > 0 && t0 >= trackEnd) t0 = 0.;
+            t1 = shuttle < 0 ? 0. : trackEnd;
+        }
 
         // Preserve existing loop bounds when loop == false!
         double loopStart = st.loopStart;
@@ -490,10 +646,42 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
         st.retainedPlaybackTracks.clear();
         for (const WaveTrack* wt : tracks.Any<const WaveTrack>()) {
             auto sharedWt = wt->SharedPointer<const WaveTrack>();
+            if (modify) {
+                auto copy = std::static_pointer_cast<WaveTrack>(wt->Duplicate(Track::DuplicateOptions{}.Backup()));
+                (*modify)(static_cast<int64_t>(wt->GetId()), *copy);
+                sharedWt = std::move(copy);
+            } else if (lanes) {
+                if (std::find(lanes, lanes+laneCount, static_cast<int64_t>(wt->GetId())) != lanes+laneCount) {
+                    auto copy = std::static_pointer_cast<WaveTrack>(wt->Duplicate(Track::DuplicateOptions{}.Backup()));
+                    for (int i=rangeCount; i-- > 0;) copy->Clear(ranges[i].start,ranges[i].end,true);
+                    sharedWt = std::move(copy);
+                }
+            } else if (ranges) {
+                if (static_cast<int64_t>(wt->GetId()) != previewTrack) continue;
+                auto copy = std::static_pointer_cast<WaveTrack>(wt->Duplicate(Track::DuplicateOptions{}.Backup()));
+                for (int i=rangeCount-1;i>0;--i) copy->Clear(ranges[i-1].end,ranges[i].start,true);
+                copy->SetMute(false);
+                sharedWt = std::move(copy);
+            } else if (preview && wt->GetSelected()) {
+                // Backups share unchanged sample blocks. Clear uses exactly
+                // the join and envelope policy of au_edit_delete(..., true).
+                auto copy = std::static_pointer_cast<WaveTrack>(wt->Duplicate(Track::DuplicateOptions{}.Backup()));
+                copy->Clear(cutStart, cutEnd, true);
+                sharedWt = std::move(copy);
+            }
+            if (sharedWt.get()==wt) sharedWt=wt->ForStudioPlayback().SharedPointer<const WaveTrack>();
             st.retainedPlaybackTracks.push_back(sharedWt);
             seqs.playbackSequences.push_back(
                 StretchingSequence::Create(*sharedWt, sharedWt->GetClipInterfaces()));
             meterTracks.emplace_back(static_cast<int64_t>(wt->GetId()), wt->NChannels() >= 2);
+        }
+        if (seqs.playbackSequences.empty() && pictureEnd > 0.) {
+            // Let the audio device clock a guide before the first cue is added.
+            // No track or sample blocks are written to the project.
+            auto clock = WaveTrackFactory::Get(*st.project).Create(
+                1, floatSample, ProjectRate::Get(*st.project).GetRate());
+            st.retainedPlaybackTracks.push_back(clock);
+            seqs.playbackSequences.push_back(StretchingSequence::Create(*clock, clock->GetClipInterfaces()));
         }
         if (seqs.playbackSequences.empty()) {
             st.retainedPlaybackTracks.clear();
@@ -506,12 +694,15 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
         }
 
         auto& vi = ViewInfo::Get(*st.project);
-        vi.playRegion.SetTimes(loop ? loopStart : t0, loop ? loopEnd : t1);
-        vi.playRegion.SetActive(loop);
+        if (!preview && !shuttle) {
+            vi.playRegion.SetTimes(loop ? loopStart : t0, loop ? loopEnd : t1);
+            vi.playRegion.SetActive(loop);
+        }
 
         auto options = ProjectAudioIO::DefaultOptionsFactory(*st.project, false);
         options.rate = ProjectRate::Get(*st.project).GetRate();
         options.loopEnabled = loop;
+        if (!shuttle && !preview) prepareClick(st, options, false);
         options.variableSpeed = true; // Always allow live speed adjustment via DefaultPlaybackPolicy!
         options.pStartTime = t0;
         options.playbackMeter = st.playbackMeter;
@@ -526,13 +717,14 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
                 *projPtr, policyTrackEnd, policyLoopEnd, t0, loop, true);
         };
 
-        ProjectAudioIO::Get(*st.project).SetPlaySpeed(st.playbackSpeed);
+        ProjectAudioIO::Get(*st.project).SetPlaySpeed(shuttle ? std::abs(shuttle) : st.playbackSpeed);
         aio->SetPaused(false);
 
         // For non-looped playback with unrestricted backward seek, start schedule at 0.0 with pStartTime = t0
         double schedT0 = loop ? loopStart : 0.0;
         double schedT1 = loop ? loopEnd : t1;
-        if (!loop && t0 > schedT1) schedT1 = trackEnd;
+        if (shuttle < 0) schedT0 = t0;
+        else if (!loop && t0 > schedT1) schedT1 = trackEnd;
 
         st.playbackClockTarget.reset();
         st.consumedSamplesSoFar = 0;
@@ -545,7 +737,10 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
 
         ProjectAudioIO::Get(*st.project).SetAudioIOToken(token);
         st.activeStreamToken = token;
-        st.loopEnabled = loop;
+        st.shuttle = shuttle;
+        st.monitoredPictureEnd = pictureEnd;
+        if (preview) st.previewReturnTime = returnTime;
+        else if (!shuttle) st.loopEnabled = loop;
         if (loop) {
             st.loopStart = loopStart;
             st.loopEnd = loopEnd;
@@ -553,6 +748,65 @@ bool au_transport_play(double start_time, double end_time, bool loop) {
         st.playheadFallback = t0;
         ++st.transportGeneration;
         return true;
+    } AU_CATCH_ALL_RET(false)
+}
+
+bool au_studio::previewTrackChanges(double from, double until, const std::function<void(int64_t, WaveTrack&)>& edit) {
+    return startPlayback(from,until,false,0,0,-1,nullptr,0,nullptr,0,&edit);
+}
+
+bool au_transport_play(double start_time, double end_time, bool loop) {
+    return startPlayback(start_time, end_time, loop, -1, -1);
+}
+
+bool au_transport_monitor_picture(double start, double end, bool loop, double pictureEnd, double speed) {
+    if (!std::isfinite(pictureEnd) || pictureEnd <= 0 || pictureEnd > 86400 ||
+        !std::isfinite(start) || !std::isfinite(end) || !std::isfinite(speed) ||
+        (speed && (loop || std::abs(speed) < .25 || std::abs(speed) > 3.))) return false;
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || st.recordingTake) return false;
+        return startPlayback(start,end,loop,-1,-1,-1,nullptr,0,nullptr,0,nullptr,speed,pictureEnd);
+    } AU_CATCH_ALL_RET(false)
+}
+
+bool au_transport_preview_ranges(int64_t id, const AUTimeRange* ranges, int count) {
+    if (!ranges || count <= 0 || count > 10000 || id < 0) return false;
+    double end = ranges[0].start, previous = 0;
+    for (int i=0;i<count;++i) {
+        const auto r = ranges[i];
+        if (!std::isfinite(r.start) || !std::isfinite(r.end) || r.start < previous ||
+            r.end <= r.start || r.end > 604800) return false;
+        previous = r.end;
+        end += r.end-r.start;
+    }
+    return startPlayback(ranges[0].start,end,false,0,0,id,ranges,count);
+}
+
+bool au_preview_edit(const int64_t* lanes, int count, const AUTimeRange* cuts, int cutCount, double from, double until) {
+    if (!lanes || count < 1 || !cuts || cutCount < 1 || !std::isfinite(from) || !std::isfinite(until)
+        || from < 0 || until <= from) return false;
+    for (int i = 0; i < cutCount; ++i)
+        if (!std::isfinite(cuts[i].start) || !std::isfinite(cuts[i].end) || cuts[i].start < 0 ||
+            cuts[i].end <= cuts[i].start || (i && cuts[i].start < cuts[i-1].end)) return false;
+    return startPlayback(from,until,false,0,0,-1,cuts,cutCount,lanes,count);
+}
+
+bool au_transport_preview_cut(double t0, double t1, double handle) {
+    if (!std::isfinite(t0) || !std::isfinite(t1) || !std::isfinite(handle)
+        || t0 < 0 || t1 <= t0 || handle < 0.01 || handle > 30) return false;
+    return startPlayback(std::max(0., t0 - handle), t0 + handle, false, t0, t1);
+}
+
+bool au_transport_shuttle(double speed) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || st.recordingTake || !std::isfinite(speed) || std::abs(speed) > 3.) return false;
+        if (speed == 0.) return tryStopStream(st);
+        if (std::abs(speed) < .25) return false;
+        return startPlayback(0,0,false,-1,-1,-1,nullptr,0,nullptr,0,nullptr,speed);
     } AU_CATCH_ALL_RET(false)
 }
 
@@ -605,6 +859,7 @@ bool au_transport_seek(double time_sec) {
         if (st.recordingTake || (aio && aio->IsCapturing())) {
             return false;
         }
+        if (st.previewReturnTime) stopStreamAndReset(st);
 
         double target = std::max(0.0, std::isfinite(time_sec) ? time_sec : 0.0);
         const bool activePlay = (aio && st.activeStreamToken > 0 && aio->IsStreamActive(st.activeStreamToken));
@@ -612,7 +867,7 @@ bool au_transport_seek(double time_sec) {
             if (st.loopEnabled && st.loopEnd > st.loopStart + 0.01) {
                 target = std::clamp(target, st.loopStart, std::max(st.loopStart, st.loopEnd - 0.01));
             } else if (st.project) {
-                double dur = TrackList::Get(*st.project).GetEndTime();
+                double dur = std::max(studioEndTime(TrackList::Get(*st.project)),st.monitoredPictureEnd);
                 if (dur > 0.0) target = std::min(target, dur);
             }
             st.playheadFallback = target;
@@ -634,8 +889,11 @@ bool au_transport_set_speed(double speed) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!std::isfinite(speed)) return false;
         st.playbackSpeed = std::clamp(speed, 0.25, 3.0);
-        if (st.project) {
+        if (auto aio = AudioIO::Get(); aio && !st.recordingTake)
+            aio->deviceMonitor.click.speed.store(st.playbackSpeed, std::memory_order_relaxed);
+        if (st.project && !st.recordingTake) {
             ProjectAudioIO::Get(*st.project).SetPlaySpeed(st.playbackSpeed);
         }
         ++st.transportGeneration;
@@ -665,7 +923,8 @@ bool au_transport_set_loop(bool enabled, double t0, double t1) {
     } AU_CATCH_ALL_RET(false)
 }
 
-bool au_transport_record_targeted(double start_time, bool overdub, bool new_track, int channels, int64_t target_track_id) {
+static bool recordInputs(double start_time, bool overdub, bool new_track, int channels, int64_t target_track_id,
+                         const AURecordingInput* inputs, int count, const AUPunchSpec* punch = nullptr) {
     try {
         auto& st = EngineState::get();
         std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
@@ -675,11 +934,18 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
 
         stopStreamAndReset(st);
 
-        if (!st.prepareRecordingTake(start_time, new_track, channels, target_track_id)) return false;
+        std::vector<size_t> sources;
+        st.punchComplete = false;
+        if (punch) {
+            st.preparePunch(*punch, sources);
+        } else if (inputs) {
+            if (!st.prepareRecordingInputs(start_time, inputs, count, sources)) return false;
+        } else if (!st.prepareRecordingTake(start_time, new_track, channels, target_track_id)) return false;
         bool started = false;
         auto rollback = finally([&] {
             if (started) return;
             st.finishRecordingTake(false);
+            if (st.captureMeter) st.captureMeter->prepareTracks({});
             st.retainedPlaybackTracks.clear();
         });
         auto& tracks = TrackList::Get(*st.project);
@@ -691,8 +957,10 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
         st.retainedPlaybackTracks.clear();
         if (overdub) {
             for (const WaveTrack* wt : tracks.Any<const WaveTrack>()) {
-                if (wt->GetId() == recTrack->GetId()) continue;
-                auto sharedWt = wt->SharedPointer<const WaveTrack>();
+                bool recording = false;
+                st.recordingTake->each([&](auto& item) { recording |= wt == item.track.get(); });
+                if (recording) continue;
+                auto sharedWt = punch ? st.punchGuide(*wt) : wt->ForStudioPlayback().SharedPointer<const WaveTrack>();
                 st.retainedPlaybackTracks.push_back(sharedWt);
                 seqs.playbackSequences.push_back(
                     StretchingSequence::Create(*sharedWt, sharedWt->GetClipInterfaces()));
@@ -703,12 +971,27 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
             st.playbackMeter->prepareTracks(meterTracks);
         }
 
-        st.recordingTake->writer = std::make_shared<RecordingWriter>(recTrack, st.recordingTake->clip, *aio);
-        seqs.captureSequences.push_back(st.recordingTake->writer);
+        std::vector<std::pair<int64_t, bool>> inputsToMeter;
+        st.recordingTake->each([&](auto& item) {
+            item.writer = std::make_shared<RecordingWriter>(item.track, item.clip, *aio,
+                punch ? size_t(st.recordingTake->punch->length()) : 0);
+            seqs.captureSequences.push_back(item.writer);
+            inputsToMeter.emplace_back(static_cast<int64_t>(item.track->GetId()), item.track->NChannels() > 1);
+        });
+        if (st.captureMeter) st.captureMeter->prepareTracks(inputsToMeter);
 
         auto options = ProjectAudioIO::DefaultOptionsFactory(*st.project, false);
         // AudioIO resamples capture to options.rate before appending.
         options.rate = recTrack->GetRate();
+        options.captureSources = std::move(sources);
+        if (punch) {
+            const auto& plan = *st.recordingTake->punch;
+            options.captureDuration = double(plan.length()) / plan.rate;
+            options.click.passes = static_cast<unsigned>(plan.spec.passes);
+            options.click.passFrom = plan.spec.from;
+            options.click.passUntil = plan.spec.until;
+        }
+        prepareClick(st, options, true);
         options.pStartTime = t0;
         options.captureMeter = st.captureMeter;
         options.playbackMeter = st.playbackMeter;
@@ -716,6 +999,7 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
         // StartStream clamps the recording end to the mixer limit. A take
         // must continue past the current material, even on a blank timeline.
         constexpr double endTime = std::numeric_limits<double>::max();
+        ProjectAudioIO::Get(*st.project).SetPlaySpeed(1.);
         int token = aio->StartStream(seqs, t0, endTime, endTime, options);
         if (token <= 0) {
             st.setError("Failed to start recording: " + wxToUtf8(aio->LastPaErrorString()));
@@ -733,6 +1017,19 @@ bool au_transport_record_targeted(double start_time, bool overdub, bool new_trac
         ++st.transportGeneration;
         return true;
     } AU_CATCH_ALL_RET(false)
+}
+
+bool au_transport_punch(AUPunchSpec spec) {
+    return recordInputs(spec.from, true, true, spec.channels, -1, nullptr, 0, &spec);
+}
+
+bool au_transport_record_targeted(double start_time, bool overdub, bool new_track, int channels, int64_t target_track_id) {
+    return recordInputs(start_time, overdub, new_track, channels, target_track_id, nullptr, 0);
+}
+
+bool au_transport_record_inputs(double start_time, bool overdub, const AURecordingInput* inputs, int count) {
+    if (!inputs || count < 1) return false;
+    return recordInputs(start_time, overdub, true, 0, -1, inputs, count);
 }
 
 bool au_transport_record(double start_time, bool overdub, bool new_track, int channels) {
@@ -803,6 +1100,7 @@ char* au_transport_state_json(void) {
         doc.AddMember("playing", snap.playing, alloc);
         doc.AddMember("paused", snap.paused, alloc);
         doc.AddMember("recording", snap.recording, alloc);
+        doc.AddMember("countInSeconds", snap.count_in_seconds, alloc);
         doc.AddMember("recordingPending", snap.recording_pending, alloc);
         doc.AddMember("recordingInterrupted", snap.recording_interrupted, alloc);
         if (st.firstRecordingDropout >= 0)
@@ -838,9 +1136,10 @@ bool au_meter_poll_fast(AUMeterSnapshot* out_snapshot) {
         out_snapshot->input.rms_r = input.rmsR;
         out_snapshot->input.clipped = input.clipped;
 
-        out_snapshot->track_count = st.playbackMeter
-            ? st.playbackMeter->pollTracksFast(out_snapshot->tracks, AU_MAX_TRACK_METERS)
-            : 0;
+        auto& count = out_snapshot->track_count;
+        count = st.captureMeter ? st.captureMeter->pollTracksFast(out_snapshot->tracks, AU_MAX_TRACK_METERS) : 0;
+        if (st.playbackMeter && count < AU_MAX_TRACK_METERS)
+            count += st.playbackMeter->pollTracksFast(out_snapshot->tracks + count, AU_MAX_TRACK_METERS - count);
         return true;
     } AU_CATCH_ALL_RET(false)
 }

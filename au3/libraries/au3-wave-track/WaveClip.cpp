@@ -293,6 +293,19 @@ WaveClip::WaveClip(
     mIsPlaceholder = orig.GetIsPlaceholder();
 
     mColorIndex = orig.mColorIndex;
+    mSourceName = orig.mSourceName;
+    mStudioComp = orig.mStudioComp;
+    mTakeAnchor = orig.mTakeAnchor;
+    if (!token.emptyCopy) {
+        for (const auto& take : orig.mStudioTakes)
+            mStudioTakes.push_back(WaveClip::NewSharedFrom(*take, factory, false, true));
+    }
+    mStudioRack = orig.mStudioRack;
+    mLoopCell = orig.mLoopCell;
+    mCueSource = orig.mCueSource;
+    mTransitionShape = orig.mTransitionShape;
+    mClipMuted = orig.mClipMuted;
+    mTimeLocked = orig.mTimeLocked;
 
     mSelected = orig.mSelected;
 
@@ -361,6 +374,17 @@ WaveClip::WaveClip(
     }
 
     mColorIndex = orig.mColorIndex;
+    mSourceName = orig.mSourceName;
+    mStudioComp = orig.mStudioComp;
+    mTakeAnchor = orig.mTakeAnchor;
+    for (const auto& take : orig.mStudioTakes)
+        mStudioTakes.push_back(WaveClip::NewSharedFrom(*take, factory, false, true));
+    mStudioRack = orig.mStudioRack;
+    mLoopCell = orig.mLoopCell;
+    mCueSource = orig.mCueSource;
+    mTransitionShape = orig.mTransitionShape;
+    mClipMuted = orig.mClipMuted;
+    mTimeLocked = orig.mTimeLocked;
 
     mSelected = orig.mSelected;
 
@@ -484,6 +508,7 @@ size_t WaveClip::GetAppendBufferLen(size_t iChannel) const
 void WaveClip::DiscardRightChannel()
 {
     mSequences.resize(1);
+    for (const auto& take : mStudioTakes) take->DiscardRightChannel();
     this->Attachments::ForEach([](WaveClipListener& attachment){
         attachment.Erase(1);
     });
@@ -501,6 +526,7 @@ void WaveClip::SwapChannels()
         attachment.SwapChannels();
     });
     std::swap(mSequences[0], mSequences[1]);
+    for (const auto& take : mStudioTakes) take->SwapChannels();
     for (auto& pCutline : mCutLines) {
         pCutline->SwapChannels();
     }
@@ -558,6 +584,7 @@ std::shared_ptr<WaveClip> WaveClip::SplitChannels()
     // of the post of the constructor.
     // And possibly too for cutlines inside of cutlines!
     FixSplitCutlines(mCutLines, result->mCutLines);
+    for (auto& take : mStudioTakes) result->mStudioTakes.push_back(take->SplitChannels());
 
     // Fix attachments in the new clip and assert consistency conditions between
     // the clip and its cutlines
@@ -587,6 +614,21 @@ void WaveClip::MakeStereo(WaveClip&& other, bool mustAlign)
     assert(GetFactory() == other.GetFactory());
     assert(!mustAlign || GetNumSamples() == other.GetNumSamples());
 
+    // AUP3 writes one track element per channel. Zip matching folders
+    // exactly once when the two halves of the clip are reunited.
+    if (mStudioTakes.size() != other.mStudioTakes.size())
+        THROW_INCONSISTENCY_EXCEPTION;
+    for (size_t i = 0; i < mStudioTakes.size(); ++i) {
+        auto& left = *mStudioTakes[i];
+        auto& right = *other.mStudioTakes[i];
+        if (left.StudioComp() != right.StudioComp() ||
+            left.mTakeAnchor.start != right.mTakeAnchor.start ||
+            left.mTakeAnchor.frames != right.mTakeAnchor.frames ||
+            left.mTakeAnchor.detached != right.mTakeAnchor.detached ||
+            left.GetSequenceSamplesCount() != right.GetSequenceSamplesCount())
+            THROW_INCONSISTENCY_EXCEPTION;
+        left.MakeStereo(std::move(right), true);
+    }
     mCutLines.clear();
     mSequences.resize(2);
     mSequences[1] = move(other.mSequences[0]);
@@ -1118,7 +1160,7 @@ static constexpr auto Selected_attr = "isSelected";
 
 bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList& attrs)
 {
-    if (tag == WaveClip_tag) {
+    if (tag == WaveClip_tag || tag == "studiorender" || tag == "studiotake") {
         double dblValue;
         long longValue;
         bool boolValue;
@@ -1189,6 +1231,34 @@ bool WaveClip::HandleXMLTag(const std::string_view& tag, const AttributesList& a
                 if (value.TryGet(colorIndexValue)) {
                     SetColorIndex(static_cast<int>(colorIndexValue));
                 }
+            } else if (attr == "takeoffset" || attr == "takeframes") {
+                long long frames;
+                if (!value.TryGet(frames) || frames < 0 || frames > 1000000000000LL)
+                    return false;
+                if (attr == "takeoffset") mTakeAnchor.start = frames;
+                else mTakeAnchor.frames = frames;
+            } else if (attr == "takedetached" && value.TryGet(boolValue)) {
+                mTakeAnchor.detached = boolValue;
+            } else if (attr == "studiocomp" && value.IsStringView()) {
+                mStudioComp = value.ToWString();
+                if (mStudioComp.size() > 65536) return false;
+            } else if (attr == "studiocliprack" && value.IsStringView()) {
+                mStudioRack = value.ToWString();
+                if (mStudioRack.size() > 32768) return false;
+            } else if (attr == "studioloop" && value.TryGet(boolValue)) {
+                mLoopCell = boolValue;
+            } else if (attr == "studiocue" && value.IsStringView()) {
+                mCueSource = value.ToWString();
+            } else if (attr == "studiosource" && value.IsStringView()) {
+                mSourceName = value.ToWString();
+            } else if (attr == "studiotransition") {
+                long shape;
+                if (value.TryGet(shape) && shape >= 0 && shape < 16)
+                    mTransitionShape = static_cast<int>(shape);
+            } else if (attr == "studiomuted" && value.TryGet(boolValue)) {
+                mClipMuted = boolValue;
+            } else if (attr == "studiotimelock" && value.TryGet(boolValue)) {
+                mTimeLocked = boolValue;
             } else if (attr == Selected_attr && value.TryGet(boolValue)) {
                 SetSelected(boolValue);
             } else if (Attachments::FindIf(
@@ -1210,7 +1280,7 @@ void WaveClip::HandleXMLEndTag(const std::string_view& tag)
     // by the constructor which remains empty.
     mSequences.erase(mSequences.begin());
     mSequences.shrink_to_fit();
-    if (tag == WaveClip_tag) {
+    if (tag == WaveClip_tag || tag == "studiorender" || tag == "studiotake") {
         UpdateEnvelopeTrackLen();
     }
     // A proof of this assertion assumes that nothing has happened since
@@ -1231,6 +1301,9 @@ XMLTagHandler* WaveClip::HandleXMLChild(const std::string_view& tag)
         return mSequences.back().get();
     } else if (tag == "envelope") {
         return mEnvelope.get();
+    } else if (tag == "studiotake" && mStudioComp.empty()) {
+        mStudioTakes.push_back(WaveClip::NewShared(1, pFirst->GetFactory(), floatSample, mRate));
+        return mStudioTakes.back().get();
     } else if (tag == WaveClip_tag) {
         // Nested wave clips are cut lines
         auto format = pFirst->GetSampleFormats().Stored();
@@ -1247,7 +1320,7 @@ XMLTagHandler* WaveClip::HandleXMLChild(const std::string_view& tag)
     }
 }
 
-void WaveClip::WriteXML(size_t ii, XMLWriter& xmlFile) const
+void WaveClip::WriteXML(size_t ii, XMLWriter& xmlFile, bool render, bool take) const
 // may throw
 {
     assert(ii < NChannels());
@@ -1258,7 +1331,7 @@ void WaveClip::WriteXML(size_t ii, XMLWriter& xmlFile) const
         return;
     }
 
-    xmlFile.StartTag(WaveClip_tag);
+    xmlFile.StartTag(take ? "studiotake" : render ? "studiorender" : WaveClip_tag);
     xmlFile.WriteAttr(Offset_attr, mSequenceOffset, 8);
     xmlFile.WriteAttr(TrimLeft_attr, mTrimLeft, 8);
     xmlFile.WriteAttr(TrimRight_attr, mTrimRight, 8);
@@ -1270,6 +1343,21 @@ void WaveClip::WriteXML(size_t ii, XMLWriter& xmlFile) const
     xmlFile.WriteAttr(Name_attr, mName);
     xmlFile.WriteAttr(GroupId_attr, static_cast<long>(mGroupId));
     xmlFile.WriteAttr(ColorIndex_attr, mColorIndex);
+    if (!mStudioComp.empty()) {
+        xmlFile.WriteAttr("studiocomp", mStudioComp);
+        if (mTakeAnchor.start >= 0) {
+            xmlFile.WriteAttr("takeoffset", mTakeAnchor.start);
+            xmlFile.WriteAttr("takeframes", mTakeAnchor.frames);
+        }
+        if (mTakeAnchor.detached) xmlFile.WriteAttr("takedetached", true);
+    }
+    if (!mStudioRack.empty()) xmlFile.WriteAttr("studiocliprack", mStudioRack);
+    if (IsLoopCell()) xmlFile.WriteAttr("studioloop", true);
+    if (!mCueSource.empty()) xmlFile.WriteAttr("studiocue", mCueSource);
+    if (!mSourceName.empty()) xmlFile.WriteAttr("studiosource", mSourceName);
+    if (mTransitionShape >= 0) xmlFile.WriteAttr("studiotransition", mTransitionShape);
+    if (mClipMuted) xmlFile.WriteAttr("studiomuted", true);
+    if (mTimeLocked) xmlFile.WriteAttr("studiotimelock", true);
     xmlFile.WriteAttr(Selected_attr, mSelected);
 
     if (mClipTempo) {
@@ -1290,7 +1378,24 @@ void WaveClip::WriteXML(size_t ii, XMLWriter& xmlFile) const
         clip->WriteXML(ii, xmlFile);
     }
 
-    xmlFile.EndTag(WaveClip_tag);
+    for (const auto& folder : mStudioTakes) folder->WriteXML(ii, xmlFile, false, true);
+    xmlFile.EndTag(take ? "studiotake" : render ? "studiorender" : WaveClip_tag);
+}
+
+void WaveClip::SpliceStudioTakes(long long first, long long removed, long long inserted) noexcept
+{
+    // A cut through a punch makes a later whole-pass replacement ambiguous.
+    // Keep all recordings available to extract, but never overwrite new audio.
+    if (removed == inserted) return;
+    for (const auto& take : mStudioTakes) {
+        auto& anchor = take->mTakeAnchor;
+        if (anchor.start < 0 || anchor.frames <= 0) anchor.detached = true;
+        else if (first + removed <= anchor.start) anchor.start += inserted - removed;
+        else if (first < anchor.start + anchor.frames) {
+            anchor.start = std::min(first, anchor.start);
+            anchor.detached = true;
+        }
+    }
 }
 
 /*! @excsafety{Strong} */
@@ -1407,6 +1512,8 @@ bool WaveClip::Paste(double t0, const WaveClip& o)
     }
 
     sampleCount s0 = TimeToSequenceSamples(t0 - pastePositionShift);
+    // Reserve before committing changes to the underlying sequences.
+    mStudioTakes.reserve(mStudioTakes.size() + newClip->mStudioTakes.size());
 
     // Because newClip was made above as a copy of (a copy of) other
     assert(other.NChannels() == newClip->NChannels());
@@ -1420,6 +1527,14 @@ bool WaveClip::Paste(double t0, const WaveClip& o)
 
     finisher.Commit();
     transaction.Commit();
+    const auto inserted = newClip->GetSequenceSamplesCount().as_long_long();
+    SpliceStudioTakes(s0.as_long_long(), 0, inserted);
+    for (auto& take : newClip->mStudioTakes) {
+        auto& anchor = take->mTakeAnchor;
+        if (anchor.detached || anchor.start < 0 || anchor.start + anchor.frames > inserted) continue;
+        anchor.start += s0.as_long_long();
+        mStudioTakes.push_back(std::move(take));
+    }
     MarkChanged();
 
     SetSequenceStartTime(GetSequenceStartTime() + startPositionShift);
@@ -1464,6 +1579,7 @@ void WaveClip::InsertSilence(double t, double len, double* pEnvelopeValue)
     finisher.Commit();
     transaction.Commit();
 
+    SpliceStudioTakes(s0.as_long_long(), 0, slen.as_long_long());
     OffsetCutLines(t, len);
 
     const auto sampleTime = 1.0 / GetRate();
@@ -1563,7 +1679,7 @@ auto WaveClip::ClearSequence(double t0, double t1) -> ClearSequenceFinisher
         pSequence->Delete(s0, s1 - s0);
     }
 
-    return { this, t0, t1, clip_t0, clip_t1 };
+    return { this, t0, t1, clip_t0, clip_t1, s0.as_long_long(), (s1-s0).as_long_long() };
 }
 
 WaveClip::ClearSequenceFinisher::~ClearSequenceFinisher() noexcept
@@ -1666,6 +1782,7 @@ void WaveClip::ClearAndAddCutLine(double t0, double t1)
         pSequence->Delete(s0, s1 - s0);
     }
 
+    SpliceStudioTakes(s0.as_long_long(), (s1-s0).as_long_long(), 0);
     // Collapse envelope
     auto sampleTime = 1.0 / GetRate();
     GetEnvelope().CollapseRegion(t0, t1, sampleTime);
@@ -1768,6 +1885,7 @@ void WaveClip::CloseLock() noexcept
     for (auto& pSequence : mSequences) {
         pSequence->CloseLock();
     }
+    for (const auto& take : mStudioTakes) take->CloseLock();
     for (const auto& cutline: mCutLines) {
         cutline->CloseLock();
     }
@@ -1923,6 +2041,11 @@ void WaveClip::Resample(int rate, const std::function<void(size_t)>& progressRep
         const auto playStart = GetPlayStartTime();
         const auto playEnd = GetPlayEndTime();
         mSequences = move(newSequences);
+        for (const auto& take : mStudioTakes) {
+            auto& anchor = take->mTakeAnchor;
+            if (anchor.start >= 0) anchor.start = std::llround(anchor.start * factor);
+            anchor.detached = true;
+        }
         mRate = rate;
         Flush();
         // Sample reads are indexed from the sequence, while clip edges
@@ -1954,6 +2077,7 @@ int64_t WaveClip::GetGroupId() const
 
 void WaveClip::SetGroupId(int64_t id)
 {
+    if (mGroupId != id) mLoopCell = false;
     mGroupId = id;
 }
 

@@ -27,6 +27,10 @@
     <button id="stop" aria-label="Stop" title="Stop" data-icon="stop"></button>
     <button id="play" aria-label="Play" title="Play or pause (Space)" data-icon="play"></button>
     <button id="rec" aria-label="Record" title="Record a new track" data-icon="rec"></button>
+    <button id="record-setup" aria-label="Recording inputs" title="Recording inputs">⌄</button>
+    <button id="metronome" aria-label="Metronome and count-in" title="Metronome and count-in" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M4 20 9 4h5l1 3M17 13l2 7H4M11 16l8-13M14 7l4 2M8 16h7"/></svg>
+    </button>
     <button id="loop" aria-label="Loop" title="Loop session" aria-pressed="false" data-icon="loop"></button>
     <div class="display"><canvas width="488" height="86" id="clock" aria-label="Playback position"></canvas></div>
   </div>
@@ -36,12 +40,47 @@
 <nav>
   <button id="new" data-icon="new" title="New session">New</button>
   <button id="add" data-icon="add" title="Open a project or import audio (Ctrl/⌘ O)">Import</button>
+  <details id="media-menu" class="tool-menu"><summary>Media ▾</summary><div>
+    <button id="open-tabs">Open recordings in tabs…</button>
+    <button id="documents">Templates and versions…</button>
+    <button id="recent">Open recent…</button>
+    <button id="edited-copy">Save edited audio as…</button>
+    <button class="engine" id="match-files" hidden>Match loudness across files…</button>
+    <button id="render-queue">Render queue…</button>
+    <button id="export-again">Export again…</button>
+    <button id="preview-media">Preview and insert…</button>
+  </div></details>
+  <input id="tab-files" type="file" multiple accept="audio/*,video/*,.asdp" hidden>
+  <input id="preview-files" type="file" multiple accept="audio/*,video/*" hidden>
   <input id="files" type="file" multiple accept=".aup3,.aup4,.wv,.mp2,.wav,.wave,.bwf,.rf64,.bw64,.aif,.aiff,.mp3,.m4a,.ogg,.flac,.opus,.webm,.asdp,audio/*" hidden>
   <i></i>
   <button id="undo" aria-label="Undo" data-icon="undo" title="Undo"></button>
   <button id="redo" aria-label="Redo" data-icon="redo" title="Redo"></button>
   <i></i>
   <details id="edit-menu"><summary>Edit ▾</summary><div>
+    <button id="shuttle-keys" aria-pressed="false" title="Use J for reverse, K to stop, L for forward. Press again to change speed.">Enable J / K / L shuttle</button>
+    <button id="commands">Find commands… <kbd>Ctrl ⇧ P</kbd></button>
+    <button id="paste-new">Paste to new document</button>
+    <button id="statistics">Selection statistics…</button>
+    <button id="clip-properties" data-edit="properties">Clip settings… <kbd>Enter</kbd></button>
+    <button id="new-mono">Add mono track</button><button id="new-stereo">Add stereo track</button>
+    <button data-edit="up">Move track up</button><button data-edit="down">Move track down</button>
+    <button id="delete-track">Remove track…</button>
+    <button id="send-editor">Routing &amp; sends…</button>
+    <button id="automation-editor">Track automation…</button>
+    <button id="punch-record">Punch recording and loop takes…</button>
+    <button id="choose-takes">Choose takes…</button>
+    <button id="clip-rack">Clip effects…</button>
+    <button id="loop-clip">Loop clip…</button>
+    <button id="linked-edit" data-edit="linked">Linked editing…</button>
+    <button id="fit-bed" class="engine" hidden>Fit to duration…</button>
+    <button id="repair-sounds" class="engine" hidden>Review sounds…</button>
+    <button id="sync-waveforms">Sync by waveform…</button>
+    <button id="duck-edit">Duck music under speech…</button>
+    <button id="speech-edit">Speech edits…</button>
+    <button id="ripple-edit" data-edit="ripple">Ripple edit or close gap…</button>
+    <button data-edit="pair">Make stereo pair…</button>
+    <button data-edit="targets">Snap targets…</button>
     <button id="razor" data-edit="razor" aria-pressed="false">Razor tool <kbd>R</kbd></button>
     <button data-edit="all-cut">Split all tracks <kbd>Shift S</kbd></button>
     <button data-edit="crossfade">Crossfade overlap</button>
@@ -50,8 +89,11 @@
     <button id="audio-tools" hidden>AI Audio Tools…</button>
     <button id="neural-quantize" hidden>Neural Quantize…</button>
     <button id="model-manager" hidden>Model Manager…</button>
+    <button data-edit="preview" title="Skip the selection without changing any audio">Play through cut</button>
+    <button data-edit="split-cut">Split Cut <kbd>Ctrl Alt X</kbd></button>
     <button data-edit="cut">Cut <kbd>Ctrl X</kbd></button>
     <button data-edit="copy">Copy <kbd>Ctrl C</kbd></button>
+    <button id="paste-special">Paste special…</button>
     <button data-edit="paste">Paste <kbd>Ctrl V</kbd></button>
     <button data-edit="duplicate">Duplicate to track <kbd>Ctrl D</kbd></button>
     <button id="automation" data-edit="automation" aria-pressed="false">Volume envelope <kbd>V</kbd></button>
@@ -75,6 +117,14 @@
   <i></i><button id="inspect" aria-label="Track inspector" data-icon="side" aria-pressed="false" title="Toggle track inspector"></button>
 </nav>
 <div id="clip-tools" hidden role="group" aria-label="Clip tools">
+  <button data-action="punch-record">Punch recording and loop takes…</button>
+  <button data-action="choose-takes">Choose takes…</button>
+  <button data-action="clip-rack">Clip effects…</button>
+  <button data-action="loop-clip">Loop clip…</button>
+  <button data-action="linked-edit">Linked editing…</button>
+  <button data-action="ripple-edit">Ripple edit or close gap…</button>
+  <button data-action="clip-properties">Clip settings…</button>
+  <button data-action="repair-sounds">Review sounds…</button>
   <button data-action="restore">Restore Audio…</button>
   <button data-action="split-stems" hidden>Split Stems…</button>
   <button data-action="audio-tools" hidden>AI Audio Tools…</button>
@@ -82,6 +132,8 @@
   <button data-action="spectrum">Spectrum…</button>
   <button data-action="process">Effects…</button>
 </div>
+<div id="documents-bar" hidden aria-label="Open sessions"></div>
+<div id="input-meters" hidden></div>
 <main>
   <section id="view" aria-label="Multitrack timeline">
     <div id="world">
@@ -92,7 +144,7 @@
       <div class="emblem" aria-hidden="true"></div>
       <h1>Start a session</h1>
       <p>Drop audio files here. Each opens on its own track.</p>
-      <div><button id="browse" class="primary" data-icon="add">Open files</button><button id="demo" class="raised" data-icon="play">Try the demo</button></div>
+      <div><button id="browse" class="primary" data-icon="add">Open files</button><button id="browse-recent" class="raised">Open recent</button><button id="demo" class="raised" data-icon="play">Try the demo</button></div>
       <p class="note">Open a saved .asdp session or choose WAV stems for a mix.</p>
     </div>
   </section>
@@ -102,13 +154,132 @@
     <div id="controls"></div>
   </aside>
 </main>
+<section id="picture-panel" aria-label="Reference picture" hidden>
+  <video id="picture-movie" muted playsinline disablepictureinpicture></video>
+  <div>
+    <div class="flex"><strong id="picture-name">Reference picture</strong><span class="spacer"></span>
+      <input type="file" id="picture-file" accept="video/*,.mov,.mkv,.mp4" hidden>
+      <label><input type="checkbox" id="picture-cache"> Cache a local copy</label>
+      <button id="picture-link">Link movie…</button><button id="picture-close" title="Hide picture">×</button>
+    </div>
+    <div id="picture-controls" hidden>
+      <div class="flex"><button id="picture-back" aria-label="Previous picture frame">◀</button>
+        <output id="picture-code"></output><button id="picture-forward" aria-label="Next picture frame">▶</button>
+        <input type="text" id="picture-go" placeholder="Go to TC" aria-label="Go to timecode" title="Enter a timecode and press Return">
+        <label><input type="checkbox" id="picture-snap"> Snap to frames</label>
+      </div>
+      <div class="flex"><label>FPS <select id="picture-fps"></select></label>
+        <label>TC at zero <input type="text" id="picture-offset"></label>
+        <label>Start frame <input type="number" step="1" id="picture-at"></label>
+        <button id="picture-set">Set</button><button id="picture-remove">Remove</button>
+      </div>
+    </div>
+    <small id="picture-notice"></small>
+  </div>
+</section>
 <section id="deck" aria-label="Mixer and meters" hidden>
   <div id="mixer-grip" title="Resize panel · Double-click to reset"></div>
   <div id="strips"></div>
   <div id="scope" hidden><canvas width="720" height="134" aria-label="Left and right waveforms and stereo phase"></canvas><div class="flex"><output></output><button id="fft" aria-pressed="false">Spectrum</button></div></div>
-  <section id="master"><button type="button" id="master-rack">Master FX</button><div><div class="meter"><div></div></div><div class="meter"><div></div></div></div><output></output><button title="Clear peak hold">Reset peak</button></section>
+  <section id="master"><span class="monitor-controls"><button type="button" id="master-rack" title="Master effects">FX</button><button id="bus-editor" title="Routing and sends">Buses</button></span><div><div class="meter"><div></div></div><div class="meter"><div></div></div></div><output></output><span class="monitor-controls"><button id="fold" aria-pressed="false" title="Monitor in mono · exports remain stereo">Mono</button><button id="dim" aria-pressed="false" title="Monitor 20 dB quieter">Dim</button></span><button title="Clear peak hold">Reset peak</button></section>
 </section>
-<footer><button id="mixer" aria-pressed="false" title="Toggle Mixer (Ctrl/⌘ 3)">Mixer</button><button id="analyzer" aria-pressed="false" title="Toggle Meters &amp; Scope (Ctrl/⌘ 4)">Meters &amp; Scope</button><i></i><button id="marks" title="Add a marker or mark the selection (M)">Markers</button><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><button id="hardware" title="Audio settings · Devices, recording and latency">Audio · Auto</button><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
+<footer><button id="mixer" aria-pressed="false" title="Toggle Mixer (Ctrl/⌘ 3)">Mixer</button><button id="analyzer" aria-pressed="false" title="Toggle Meters &amp; Scope (Ctrl/⌘ 4)">Meters &amp; Scope</button><button id="picture-toggle" aria-pressed="false">Picture</button><i></i><button id="monitor-reset" hidden title="Restore stereo monitoring at normal level"></button><button id="solo-reset" hidden title="Clear all solos"></button><button id="marks" title="Add a marker or mark the selection (M)">Markers</button><span id="selection">00:00.000</span><i></i><output id="message" aria-live="polite">Ready</output><span class="spacer"></span><label id="amplitude" hidden title="Display scale only. Auto enlarges quiet details as you zoom in.">↕ <select id="vertical" aria-label="Waveform height"><option value="auto">Auto</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option></select></label><span id="connection" hidden>● MCP connected</span><button id="hardware" title="Audio settings · Devices, recording and latency">Audio · Auto</button><i></i><button id="updates" type="button" hidden>Updates</button><span id="updates-note" hidden></span><span id="edition">Desktop preview</span></footer>
+<dialog id="punch-dialog" aria-label="Punch recording">
+  <div class="flex"><h2>Punch recording</h2><span class="spacer"></span><button data-close class="close" aria-label="Cancel">×</button></div>
+  <p id="punch-target"></p>
+  <div class="flex"><label>Input <input type="number" id="punch-first" min="1" max="32" value="1"></label>
+    <label><input type="checkbox" id="punch-pair"> Stereo pair</label>
+    <span class="spacer"></span><label>Passes <input type="number" id="punch-passes" min="1" max="16" value="1"></label></div>
+  <div class="flex"><label>Lead-in <input type="number" id="punch-lead" min="0" max="30" step=".1" value="2"> s</label>
+    <span class="spacer"></span><label>Tail <input type="number" id="punch-tail" min="0" max="30" step=".1" value="1"> s</label></div>
+  <p id="punch-summary"></p>
+  <p class="note">The original drops out during the selection. Record one replacement or loop the selection to try several passes. Other armed inputs are skipped.</p>
+  <p class="note">The lead-in and tail are recorded. Your original stays in the mix until you choose a take.</p>
+  <div class="flex"><button id="punch-open">Choose takes…</button><span class="spacer"></span>
+    <button data-close>Cancel</button><button id="punch-start" class="primary">Record punch</button></div>
+</dialog>
+<dialog id="takes-dialog" aria-label="Choose takes">
+  <div class="flex"><h2>Choose takes</h2><span class="spacer"></span>
+    <label>Recording <select id="takes-group"></select></label></div>
+  <p class="note">Drag across a waveform to choose a phrase. Select a take name to use the whole pass.</p>
+  <div class="flex" id="takes-times"><span></span><button id="takes-precise" aria-controls="takes-fields" aria-expanded="false">Set phrase</button><span></span></div>
+  <div id="takes-fields" class="flex" hidden title="Frame 0 is the punch start. The end frame belongs to the next phrase.">
+    <select id="takes-source" aria-label="Phrase source"></select>
+    <label>Frames <input id="takes-from" type="number" min="0" step="1" aria-label="Start frame"></label>
+    <label>to <input id="takes-until" type="number" min="1" step="1" aria-label="End frame, exclusive"></label>
+    <span id="takes-length"></span><span class="spacer"></span>
+    <button id="takes-use">Use phrase</button>
+  </div>
+  <div id="takes-rows"></div>
+  <div class="flex">
+    <label>Smooth joins <input type="range" id="takes-join" min="0" max="50" step="1"></label>
+    <output id="takes-ms"></output><span class="spacer"></span><button id="takes-back">Undo choice</button>
+    <select id="takes-copy" aria-label="Copy to muted track"></select>
+  </div>
+  <p id="takes-note" role="status"></p>
+  <div class="flex"><button id="takes-preview">Preview joins</button><span class="note">All takes stay in the project.</span>
+    <span class="spacer"></span><button data-close>Close</button><button id="takes-apply" class="primary">Apply choices</button></div>
+</dialog>
+<dialog id="click-settings" aria-label="Metronome and count-in">
+  <div class="flex"><h2>Metronome &amp; count-in</h2><span class="spacer"></span><button data-close class="close" aria-label="Cancel">×</button></div>
+  <label>Play a click<select id="click-mode"><option value="off">Off</option><option value="record">Recording</option><option value="both">Playback and recording</option></select></label>
+  <label>Count before recording<select id="click-bars"><option value="0">Off</option><option value="1">1 bar</option><option value="2">2 bars</option></select></label>
+  <label>Click level<span class="flex"><input type="range" id="click-level" min="-48" max="-6"><output id="click-level-db"></output></span></label>
+  <div class="flex">
+    <label>Tempo <input id="click-bpm" type="number" min="20" max="400" step="any" aria-label="Tempo in BPM"> BPM</label>
+    <span class="spacer"></span>
+    <label>Meter <input id="click-beats" type="number" min="1" max="16" aria-label="Beats per bar"> /</label>
+    <select id="click-unit" aria-label="Beat unit"><option>1</option><option>2</option><option>4</option><option>8</option><option>16</option><option>32</option></select>
+  </div>
+  <p class="note" id="click-source"></p>
+  <p id="click-detail"></p>
+  <p class="note">The first beat is accented. The click goes only to your output device. Wear headphones to keep it out of the microphone.</p>
+  <div class="flex"><button id="click-reset">Reset</button><span class="spacer"></span>
+    <button data-close>Cancel</button><button id="click-apply" class="primary">Apply</button></div>
+</dialog>
+<dialog id="input-patch" aria-label="Recording inputs">
+  <div class="flex"><h2>Recording inputs</h2><span class="spacer"></span><button data-close class="close" aria-label="Cancel">×</button></div>
+  <p class="note" id="patch-device"></p>
+  <div class="flex"><button id="patch-two">Dual mono</button><button id="patch-four">Four mono</button>
+    <span class="spacer"></span><button id="patch-add">+ Lane</button></div>
+  <div id="patch-list"></div>
+  <p class="note" id="patch-hint"></p>
+  <div class="flex"><button id="patch-reset">Reset to standard</button>
+    <span class="spacer"></span><button data-close>Cancel</button><button id="patch-apply" class="primary">Apply</button></div>
+</dialog>
+<dialog id="mix-desk" aria-label="Mixer">
+  <div class="flex"><h2>Mixer</h2><span class="spacer"></span>
+    <button id="bus-tab">Routing &amp; sends</button><button id="auto-tab">Automation</button>
+  </div>
+  <section id="bus-page">
+    <div class="flex"><strong>Buses &amp; returns</strong><span class="spacer"></span>
+      <button id="add-bus">+ Bus</button><button id="add-room">+ Room return</button></div>
+    <p class="note">Route related tracks to a bus or send a copy to a shared reverb. Solo includes child buses.</p>
+    <div id="bus-list"></div>
+    <h3>Track outputs</h3>
+    <div id="routes"></div>
+    <p class="note">Pre-fader sends follow trim and ignore volume and pan. Each exported stem includes its own buses and returns before the master.</p>
+  </section>
+  <section id="auto-page" hidden>
+    <div class="flex">
+      <select id="auto-track" aria-label="Automation track"></select>
+      <select id="auto-param" aria-label="Automated parameter"></select>
+      <select id="auto-mode" aria-label="Write mode"><option>Read</option><option>Touch</option><option>Latch</option></select>
+      <button id="auto-arm" aria-pressed="false">Arm</button>
+    </div>
+    <p id="auto-help" class="note"></p>
+    <canvas id="auto-plot" width="1440" height="428" aria-label="Automation curve"></canvas>
+    <div class="flex">
+      <output id="auto-time"></output><button id="auto-delete">Delete point</button><span class="spacer"></span>
+      <output id="auto-count"></output><button id="auto-clear">Clear lane</button>
+    </div>
+    <div class="flex"><output id="auto-readout"></output><input type="range" id="auto-control" aria-label="Automation value" step=".001"></div>
+    <p class="note">Pan replaces the track pan. Trim and the 1.5 s room follow track effects, including frozen audio. Apply saves this mix as one edit.</p>
+  </section>
+  <p id="bus-message" role="status"></p>
+  <div class="flex"><button id="bus-play">Play mix</button><output id="mix-time"></output><span class="spacer"></span>
+    <button id="bus-cancel">Cancel</button><button id="bus-apply" class="primary">Apply mix</button></div>
+</dialog>
 <dialog id="layouts" aria-label="Workspaces">
   <div class="flex"><h2>Workspaces</h2><span class="spacer"></span><button class="close" aria-label="Close">×</button></div>
   <section></section>
@@ -116,10 +287,27 @@
   <p class="note">Drag the inspector or mixer divider to resize. Save the open panels and their sizes for another session.</p>
   <form class="flex"><input aria-label="Layout name" required maxlength="60" placeholder="Layout name"><button class="primary">Save layout</button></form>
 </dialog>
+<dialog id="freeze-dialog" aria-label="Freeze track">
+  <div class="flex"><h2>Freeze track</h2><span class="spacer"></span><button data-close class="close" aria-label="Cancel">×</button></div>
+  <p id="freeze-name"></p>
+  <label>Extra tail (s) <input id="freeze-tail" type="number" min="0" max="120" step=".1"></label>
+  <p id="freeze-size" class="note"></p>
+  <p class="note">Volume and pan stay live. Editing a clip or an effect automatically unfreezes this track. Keep time for reverb during playback and full export. Audible tails stay after unfreezing. Enter 0 to stop at the last clip.</p>
+  <p id="freeze-notice" role="status"></p>
+  <div class="flex"><button id="freeze-only">Set tail only</button><span class="spacer"></span><button class="primary" id="freeze-start">Freeze</button></div>
+</dialog>
 <dialog id="rack-dialog" aria-label="Realtime effects">
   <div class="flex"><h2>Realtime effects</h2><span class="spacer"></span><button id="rack-listen">Play / Pause</button></div>
-  <div class="flex"><button data-rack="track">Track</button><button data-rack="master">Master bus</button><output></output></div>
+  <div class="flex"><button data-rack="clip">Clip</button><button data-rack="track">Track</button><button data-rack="master">Master bus</button><output></output></div>
+  <div id="rack-clip-controls" class="flex" hidden><button id="rack-clip-bypass">Bypass clip FX</button>
+    <small>Clip gain → Clip effects → Track effects</small>
+  </div>
   <div class="rack-slots"></div>
+  <div id="rack-room" class="flex" hidden>
+    <strong>Room reverb</strong>
+    <label>Mix % <input type="number" min="0" max="100" step="1" id="room-mix"></label>
+    <label>Decay (s) <input type="number" min=".1" max="20" step=".1" id="room-decay"></label>
+  </div>
   <div class="flex"><select aria-label="Add realtime effect"></select><span class="spacer"></span><button id="rack-done" class="primary">Done</button></div>
 </dialog>
 <dialog id="stretch-dialog"><form method="dialog">
@@ -146,10 +334,230 @@
   <output class="note"></output>
   <div class="right"><button value="cancel" formnovalidate>Cancel</button><button value="save" class="primary">Apply</button></div>
 </form></dialog>
+<dialog id="library"><form method="dialog">
+  <div class="flex"><h2>Session library</h2><span class="spacer"></span><button value="cancel">Done</button></div>
+  <div class="flex"><button type="button" id="templates">Templates</button><button type="button" id="versions">Versions</button></div>
+  <p id="library-description" class="note"></p>
+  <label id="library-audio">Include audio <select id="library-intro"></select></label>
+  <div class="flex"><input type="text" id="library-name" maxlength="120" aria-label="New name">
+    <button type="button" id="library-save" class="primary"></button></div>
+  <input type="search" placeholder="Search this device" id="library-query" aria-label="Search session library">
+  <section class="plan-list" id="library-items"></section>
+  <div id="compare" class="flex" hidden>
+    <button type="button" id="compare-a">A · Current</button>
+    <button type="button" id="compare-b">B · Saved</button>
+    <button type="button" id="compare-stop">Stop</button>
+  </div>
+  <output id="library-notice" aria-live="polite"></output>
+</form></dialog>
+<dialog id="recent-dialog"><form method="dialog">
+  <h2>Open recent</h2>
+  <div class="flex"><input type="search" id="recent-search" placeholder="Search name or folder…" aria-label="Search recent files">
+    <select id="recent-kind" aria-label="Recent file type"><option value="projects">Projects</option><option value="audio">Audio</option></select>
+  </div>
+  <section id="recent-list" class="plan-list"></section>
+  <p class="note" id="recent-notice"></p>
+  <div class="right"><button type="button" id="recent-clear">Clear unpinned</button><button value="cancel">Close</button></div>
+</form></dialog>
+<dialog id="insert-dialog"><form method="dialog">
+  <h2>Preview &amp; insert</h2>
+  <label>Source<select id="source-file"></select></label>
+  <div class="source-canvas"><canvas id="source-wave" width="960" height="142"></canvas><div id="source-mark"></div></div>
+  <div class="flex"><button type="button" id="media-play">Play</button>
+    <input id="media-seek" aria-label="Source position" type="range" min="0" max="1" step="1" value="0">
+    <output id="media-location"></output><label>Loop<input id="media-loop" type="checkbox"></label>
+  </div>
+  <div class="flex source-bounds">
+    <button type="button" id="mark-in">Set in</button><input type="number" aria-label="In seconds" id="media-in" step="any" min="0">
+    <button type="button" id="mark-out">Set out</button><input type="number" aria-label="Out seconds" id="media-out" step="any" min="0">
+  </div>
+  <label>Place<select id="place-mode"><option value="one">Selected file or range</option><option value="stack">Stack aligned</option><option value="sequence">In sequence</option></select></label>
+  <label>Destination<select id="place-track"></select></label>
+  <label>Start (s)<input type="number" id="place-time" step="any" min="0" max="86400" required></label>
+  <p class="note" id="media-notice"></p>
+  <div class="right"><button value="cancel" formnovalidate>Cancel</button><button value="apply" id="place-apply" class="primary">Insert</button></div>
+</form></dialog>
+<dialog id="linked-dialog"><form method="dialog">
+  <h2>Linked editing</h2>
+  <p class="note">Ctrl-click or ⌘-click clip titles to select several. Drag a selected title or edge to move or trim them together.</p>
+  <div id="linked-list" class="plan-list"></div>
+  <div class="link-actions">
+    <button value="column">Select across tracks</button><button value="only">Select just this clip</button>
+    <button value="group">Group</button><button value="ungroup">Ungroup</button>
+    <button value="duplicate">Duplicate after selection</button><button value="cursor">Duplicate at playhead</button>
+    <button value="split">Split at playhead</button><button value="suspend">Ignore groups</button>
+  </div>
+  <div class="right"><button value="cancel">Close</button></div>
+</form></dialog>
+<dialog id="loop-dialog"><form method="dialog">
+  <h2>Loop clip</h2>
+  <label>Total repetitions <input id="loop-count" type="number" step="any" min="1" max="4096" required></label>
+  <output id="loop-duration"></output>
+  <p class="note">Includes the first pass. Use a fraction for a partial ending or drag the last edge. Speed and pitch stay the same.</p>
+  <div class="flex"><button id="loop-convert" value="convert" formnovalidate>Convert to clips</button>
+  <span class="spacer"></span><button value="cancel" formnovalidate>Cancel</button>
+  <button class="primary" value="apply" id="loop-apply">Loop clip</button></div>
+</form></dialog>
+<dialog id="sync-dialog"><form method="dialog">
+  <h2>Sync by waveform</h2>
+  <p class="note">Match two recordings of the same event. Pitch and speed stay unchanged.</p>
+  <label>Keep fixed <select id="sync-reference"></select></label>
+  <label>Move <select id="sync-moving"></select></label>
+  <div class="flex"><button type="button" class="raised" id="sync-find">Find offset</button>
+    <output aria-live="polite" id="sync-notice"></output></div>
+  <div class="flex"><button type="button" id="sync-preview">Preview move</button>
+    <button type="button" id="sync-stop">Stop</button><span class="spacer"></span>
+    <button value="cancel">Cancel</button><button class="primary" value="apply" id="sync-apply">Align clip</button></div>
+</form></dialog>
+<dialog id="fit-dialog" class="review">
+  <div class="flex"><h2>Fit to duration</h2><span id="fit-source"></span><span class="spacer"></span><button data-close>Close</button></div>
+  <p class="note">Omit or repeat a section with a short crossfade. Original speed and the ending stay intact.</p>
+  <div class="review-columns"><aside>
+    <label>Target (s)<input id="fit-duration" type="number" step=".01"></label>
+    <label>Bed BPM<input id="fit-bpm" type="number" min="20" max="400"></label>
+    <label>Keep intro (s)<input type="number" step=".1" min="0" id="fit-intro"></label>
+    <label>Keep ending (s)<input type="number" step=".1" min="0" id="fit-outro"></label>
+    <strong>Aligned tracks</strong><div id="fit-lanes" class="review-tracks"></div>
+  </aside><section>
+    <button id="fit-suggest" class="raised">Suggest beat-aligned joins</button>
+    <div id="fit-joins" class="review-rows"></div>
+    <label>Join at (s) <input type="number" step=".001" id="fit-join"></label>
+    <input type="range" id="fit-slide" aria-label="Adjust join position">
+  </section></div>
+  <output id="fit-notice"></output>
+  <div class="flex"><button id="fit-listen">Listen across join</button><button id="fit-stop">Stop</button>
+    <span class="spacer"></span><button class="primary" id="fit-apply">Fit and mark seam</button></div>
+</dialog>
+<dialog id="rep-dialog" class="review" aria-labelledby="rep-heading">
+  <div class="flex"><h2 id="rep-heading">Review sounds</h2><span id="rep-title"></span><span class="spacer"></span><button data-close>Close</button></div>
+  <div class="flex"><button id="rep-scan" class="raised">Scan track</button>
+    <button id="rep-similar" class="raised" title="Select 20 ms to 3 seconds of noise first">Find similar to selection</button>
+    <span class="spacer"></span><label>Sensitivity <input id="rep-sensitivity" type="range" min="0" max="1" step=".01" value=".5">
+    <output id="rep-sensitivity-value"></output></label></div>
+  <output id="rep-notice" aria-live="polite"></output>
+  <div class="flex"><select id="rep-filter" aria-label="Show sounds"></select><span id="rep-count"></span>
+    <span class="spacer"></span><button id="rep-select">Select shown</button><button id="rep-clear">Clear</button></div>
+  <div class="review-rows" id="rep-list"></div>
+  <button id="rep-more">Show more</button>
+  <div class="flex"><button id="rep-prev">Previous</button><button id="rep-next">Next</button><span class="spacer"></span>
+    <button id="rep-original" class="raised">Original</button><button id="rep-repaired" class="raised">Repaired</button>
+    <button id="rep-removed" class="raised">Removed sound</button><button id="rep-stop">Stop</button></div>
+  <div class="flex"><label>Strength <input type="range" min="0" max="1" step=".01" value=".75" id="rep-strength">
+    <output id="rep-strength-value"></output></label><span class="spacer"></span><button id="rep-mark">Mark only</button>
+    <button id="rep-apply" class="primary">Repair selected</button></div>
+</dialog>
+<dialog id="duck-dialog" class="review">
+  <div class="flex"><h2>Duck music under speech</h2><span class="spacer"></span><button data-close>Close</button></div>
+  <p class="note">These dips are independent of manual clip fades. Refresh them here after you move speech.</p>
+  <div class="review-columns"><aside>
+    <label>Music <select id="duck-bed"></select></label>
+    <strong>Speech tracks</strong><div class="review-tracks" id="duck-mics"></div>
+    <div id="duck-controls"></div></aside>
+    <section><div class="flex"><button id="duck-scan" class="raised">Find / refresh dips</button>
+      <span id="duck-count"></span><span class="spacer"></span><button id="duck-stop">Stop</button></div>
+      <div id="duck-dips" class="review-rows"></div><button id="duck-more">Show more</button></section>
+  </div>
+  <output id="duck-notice"></output>
+  <div class="right"><button id="duck-remove">Remove ducking</button><button id="duck-apply" class="primary">Apply ducking</button></div>
+</dialog>
+<dialog id="speech-dialog" class="review">
+  <div class="flex"><h2>Speech edits</h2><span class="spacer"></span>
+    <select id="speech-mode" aria-label="Edit mode"><option value="pauses">Pauses</option><option value="text">Transcript</option></select>
+    <button data-close>Close</button></div>
+  <div class="review-columns">
+    <aside>
+      <div class="flex"><strong>Track</strong><span class="spacer"></span><small id="speech-listen">Listen</small><small>Edit</small></div>
+      <div id="speech-tracks" class="review-tracks"></div>
+      <div id="speech-inspect">
+        <label>Threshold <output id="speech-dB"></output><input type="range" min="-75" max="-18" value="-44" id="speech-threshold"></label>
+        <label>Minimum pause <output id="speech-min"></output><input type="range" min=".2" max="4" step=".05" value=".65" id="speech-minimum"></label>
+        <label>Keep room <output id="speech-room"></output><input type="range" min=".06" max=".61" step=".02" value=".24" id="speech-retain"></label>
+        <button id="speech-scan" class="raised">Scan for pauses</button>
+        <p class="note">A pause must be quiet on every listening track. Clear Listen for background music. Edit controls which tracks are cut.</p>
+      </div>
+      <div id="speech-import" hidden>
+        <label>Import timed words or captions <input id="speech-file" type="file" accept=".srt,.vtt,.json"></label>
+        <p class="note">Use SRT, WebVTT or JSON with start and end times for each word or phrase. Search by speaker or phrase.</p>
+      </div>
+      <label>Preview context <output id="speech-handles"></output><input id="speech-context" type="range" min=".2" max="3" step=".1" value=".9"></label>
+    </aside>
+    <section>
+      <input id="speech-query" type="search" placeholder="Search words, phrases or speakers" aria-label="Search transcript" hidden>
+      <div class="flex"><small id="speech-count"></small><span class="spacer"></span>
+        <button id="speech-checks" hidden>Review checked</button><button id="speech-include">Include all</button><button id="speech-clear">Clear</button><button id="speech-stop">Stop</button></div>
+      <div id="speech-rows" class="review-rows"></div>
+      <button id="speech-more" hidden>Show more</button>
+    </section>
+  </div>
+  <output id="speech-notice" aria-live="polite"></output>
+  <div class="flex"><span id="speech-summary"></span><span class="spacer"></span>
+    <label><input type="checkbox" id="speech-split"> Split in place</label>
+    <button id="speech-apply" class="primary">Remove &amp; close gaps</button></div>
+  <p class="note">Closing gaps shifts later audio on the checked tracks and retimes captions. Pinned markers stay fixed.</p>
+</dialog>
+<dialog id="ripple-dialog"><form method="dialog">
+  <h2>Ripple edit</h2>
+  <label>Action<select id="ripple-mode"><option value="ripple">Remove range and close gap</option><option value="gap">Close gap at playhead</option><option value="lift">Remove and leave space</option><option value="split">Split at boundaries</option></select></label>
+  <label>Start (s)<input id="ripple-from" type="number" min="0" step="any" required></label>
+  <label>End (s)<input id="ripple-to" type="number" min="0" step="any" required></label>
+  <label>Affect<select id="ripple-scope"><option value="track">This track</option><option value="linked">Linked tracks</option><option value="all">All tracks</option></select></label>
+  <label>Retime timeline markers and captions<input id="ripple-markers" type="checkbox" checked></label>
+  <div id="ripple-list" class="plan-list"></div><p id="ripple-info" class="note"></p>
+  <div class="right"><button value="cancel" formnovalidate>Cancel</button><button value="apply" id="ripple-apply" class="primary">Apply</button></div>
+</form></dialog>
+<dialog id="clip-dialog">
+  <form method="dialog">
+    <h2>Clip settings</h2>
+    <label>Name <input type="text" id="clip-title" maxlength="512"></label>
+    <label>Color <select id="clip-color"></select></label>
+    <label>Track <select id="clip-lane"></select></label>
+    <label>Start (seconds) <input type="number" id="clip-position" min="0" step="any" required></label>
+    <div class="flex"><span>Nudge</span><span class="spacer"></span>
+      <button type="button" data-shift="-1" aria-label="Move earlier">−</button>
+      <select aria-label="Nudge step" id="clip-step"><option value="sample">1 sample</option><option value="ms">1 ms</option><option value="10ms">10 ms</option><option value="grid">Grid</option></select>
+      <button type="button" data-shift="1" aria-label="Move later">+</button>
+    </div>
+    <label>Mute clip <input type="checkbox" id="clip-muted"></label>
+    <label>Lock in time <input type="checkbox" id="clip-locked"></label>
+    <p id="clip-why" class="note"></p>
+    <div class="right"><button type="button" data-close>Cancel</button><button class="primary" value="apply" id="clip-apply">Apply</button></div>
+  </form>
+</dialog>
+<dialog id="pair-dialog"><form method="dialog">
+  <h2>Make stereo pair</h2>
+  <p class="note">Render the two tracks with their fades, levels and effects. Timing stays intact. Track pan and the master effects are excluded.</p>
+  <label>Left <select id="pair-left"></select></label>
+  <label>Right <select id="pair-right"></select></label>
+  <button type="button" id="pair-swap" class="raised">Swap channels</button>
+  <label>Keep original tracks muted <input type="checkbox" id="pair-keep" checked></label>
+  <div class="right"><button type="button" data-close>Cancel</button><button class="primary" id="pair-apply" value="apply">Make Stereo</button></div>
+</form></dialog>
+<dialog id="snap-dialog"><form method="dialog">
+  <h2>Snap targets</h2>
+  <p class="note">Drag near an edge or cue to align it. Hold Alt to move freely.</p>
+  <label>Clip edges <input type="checkbox" id="snap-edges"></label>
+  <label>Markers <input type="checkbox" id="snap-cues"></label>
+  <label>Playhead <input type="checkbox" id="snap-cursor"></label>
+  <label>Grid <input type="checkbox" id="snap-grid"></label>
+  <div class="right"><button type="button" data-close>Cancel</button><button class="primary" value="apply">Apply</button></div>
+</form></dialog>
 <dialog id="marker-dialog">
   <form method="dialog">
     <h2>Markers</h2>
+    <div class="flex"><input type="search" id="cue-search" placeholder="Search markers" aria-label="Search markers">
+      <select id="cue-filter" aria-label="Filter markers by type"></select></div>
     <div id="marker-list"></div>
+    <div id="cue-pages" class="flex" hidden>
+      <button type="button" id="cue-previous">Previous</button><output aria-live="polite" id="cue-page"></output>
+      <button type="button" id="cue-next">Next</button>
+    </div>
+    <div class="flex"><select id="cue-kind" aria-label="Marker type"></select>
+      <select id="cue-mode" aria-label="Marker timing">
+        <option value="0">Follow ripple settings</option>
+        <option value="1">Pin to timeline</option>
+        <option value="2">Attach to clip</option>
+      </select></div>
+    <p class="note">Attached cues follow the marked audio after a move or split. Trimming that audio away pins the cue.</p>
     <label>Name <input type="text" id="marker-title" maxlength="4096" required></label>
     <label>Start (seconds) <input type="number" id="marker-start" min="0" max="86400" step="any" required></label>
     <label>End (seconds) <input type="number" id="marker-end" min="0" max="86400" step="any" required></label>
@@ -190,15 +598,93 @@
   <p id="stem-error" role="alert" hidden></p>
   <div class="right"><button id="stem-cancel">Cancel</button><button class="primary" id="stem-start">Split Stems</button></div>
 </dialog>
+<dialog id="transition-dialog" class="workbench"><form method="dialog">
+  <h2>Crossfade</h2>
+  <svg viewBox="0 0 480 130" role="img" aria-label="Outgoing and incoming fade shapes"><polyline/><polyline/></svg>
+  <div class="flex"><label>Out <select id="transition-out"></select></label>
+    <label>Link<input id="transition-link" type="checkbox"></label><label>In <select id="transition-in"></select></label></div>
+  <label>Duration (ms)<input id="transition-width" type="number" step="any" required></label>
+  <p class="note" id="transition-status"></p>
+  <div class="flex"><button type="button" id="transition-play">Loop preview</button><span class="spacer"></span>
+    <button formnovalidate>Cancel</button><button id="transition-apply" value="apply" class="primary">Apply</button></div>
+</form></dialog>
+<dialog id="paste-dialog"><form method="dialog">
+  <h2>Paste special</h2>
+  <label>Behavior<select id="paste-mode">
+    <option value="insert">Insert · move later clips</option><option value="overwrite">Overwrite · keep later clips</option><option selected value="mix">Mix with destination</option>
+  </select></label>
+  <p class="note" id="paste-details"></p>
+  <label>Clipboard dB<input id="paste-source" type="number" min="-60" max="12" step=".5" value="0" required></label>
+  <label>Destination dB<input id="paste-bed" type="number" min="-60" max="12" step=".5" value="0" required></label>
+  <label>Convert mono / stereo<input id="paste-convert" type="checkbox"></label>
+  <p class="note">Audio is pasted at the start of the selection or at the cursor. −60 dB mutes that input. Mix uses the destination’s gain envelope.</p>
+  <div class="right"><button formnovalidate>Cancel</button><button value="apply" id="paste-apply" class="primary">Paste</button></div>
+</form></dialog>
+<dialog id="range-dialog"><form method="dialog">
+  <h2>Edit selected ranges</h2><p class="note" id="range-details"></p>
+  <label>Gain dB<input id="range-db" type="number" min="-60" max="24" step=".1" value="-6" required></label>
+  <div class="right"><button formnovalidate>Cancel</button><button value="silence">Silence</button><button value="apply" class="primary">Apply gain</button></div>
+</form></dialog>
+<dialog id="command-palette" class="workbench">
+  <div class="flex"><input type="search" placeholder="Search commands or describe an edit…" aria-label="Search commands"><button data-close>Close</button></div>
+  <section class="work-list"></section><p class="note" role="status"></p><button data-reset>Reset all shortcuts</button>
+</dialog>
+<dialog id="stats-dialog" class="workbench">
+  <div class="flex"><h2>Selection statistics</h2><span class="spacer"></span>
+    <select id="stats-mode" aria-label="Measurement"><option value="raw">Raw clip</option><option value="fx">Track with master FX</option></select>
+  </div>
+  <p id="stats-summary"></p>
+  <div id="stats-results"></div>
+  <p class="note">Linear values. Clipped counts samples at or above full scale. Click an extreme to jump to it. Sample positions start at zero within the selection.</p>
+  <div class="flex"><button id="stats-copy">Copy report</button><span class="spacer"></span><button id="stats-close">Close</button></div>
+</dialog>
+<dialog id="match-dialog" class="workbench">
+  <h2>Match loudness across files</h2>
+  <p class="note">Measure, adjust gain and verify new 24-bit WAVs at the original rate. A peak limit can prevent a full match. Studio skips silent files and clips under 400 ms.</p>
+  <div class="flex"><button id="match-add">Add files…</button><button id="match-folder">Folder…</button><input hidden id="match-picked" webkitdirectory multiple type="file">
+    <button id="match-clear">Clear</button><span class="spacer"></span>
+    <label>LUFS <input id="match-target" type="number" min="-60" max="-5" step=".1" value="-16"></label>
+    <label>dBTP <input id="match-ceiling" type="number" min="-30" max="0" step=".1" value="-1"></label>
+  </div>
+  <div id="match-files-list" class="work-list"></div>
+  <p id="match-notice" class="note" role="status"></p>
+  <div class="flex"><button id="match-close">Close</button><button id="match-csv">Export CSV…</button><span class="spacer"></span>
+    <button id="match-stop">Stop after file</button><button id="match-retry">Retry failed…</button>
+    <button id="match-scan">Scan</button><button id="match-write" class="primary">Match &amp; verify…</button>
+  </div>
+</dialog>
+<dialog id="queue-dialog" class="workbench">
+  <h2>Render queue</h2>
+  <p class="note">One file per source and preset. Stems align to the longest track, include muted tracks and skip the master rack. Chapters and mixes use audible tracks and master effects.</p>
+  <section id="queue-choose" class="queue-grid">
+    <div><h3>Sources <button id="queue-all">All</button></h3><div class="work-list" id="queue-inputs"></div></div>
+    <div><h3>Output presets</h3><div class="work-list" id="queue-outputs"></div></div>
+  </section>
+  <div class="work-list" id="queue-files"></div>
+  <p id="queue-notice" role="status" class="note"></p>
+  <div class="flex"><button id="queue-back">New queue</button><span class="spacer"></span>
+    <button id="queue-close">Close</button><button id="queue-stop">Stop after file</button>
+    <button id="queue-review" class="primary">Review files</button><button id="queue-retry">Retry failed</button>
+    <button id="queue-run" class="primary">Render pending</button>
+  </div>
+</dialog>
 <dialog id="render">
   <form method="dialog">
-    <h2>Export mix</h2>
+    <h2 id="delivery-title">Export mix</h2>
+    <div class="flex"><select id="delivery-presets" aria-label="Output presets"></select>
+      <input id="delivery-name" placeholder="Preset name" maxlength="60" aria-label="Preset name">
+      <button type="button" id="delivery-save">Save</button><button type="button" id="delivery-remove">Delete</button>
+    </div>
+    <output id="delivery-alert" role="status"></output>
     <p id="summary"></p>
     <label>Format <select id="format"><option value="wav">WAV</option></select></label>
-    <label id="extent">Range<select id="render-range"><option value="session">Full mix</option><option value="time">Selected time</option><option value="track">Current track</option><option value="stems">All tracks as stems (.zip)</option></select></label>
+    <label id="extent">Range<select id="render-range"><option value="session">Full mix</option><option value="time">Selected time</option><option value="track">Current track</option><option value="edited">Edited track · trim leading gap</option><option value="stems">All tracks as stems (.zip)</option></select></label>
     <label id="sample-rate">Sample rate<select id="export-rate"><option value="44100">44.1 kHz</option><option selected value="48000">48 kHz</option><option value="88200">88.2 kHz</option><option value="96000">96 kHz</option></select></label>
     <label id="depth">Resolution <select id="bits"><option value="float">32-bit float</option><option value="24" selected>24-bit PCM</option><option value="16">16-bit PCM</option></select></label>
     <label id="flac-depth" hidden>Resolution <select id="flac-bits"><option value="24">24-bit PCM</option><option value="16" selected>16-bit PCM</option></select></label>
+    <label id="channel-choice">Channels<select id="export-channels"><option value="1">Mono</option><option value="2" selected>Stereo</option></select></label>
+    <label id="pattern-label">File name<input id="export-pattern" maxlength="140" value="{project} - {scope}" title="{project} · {track} · {scope} · {rate}"></label>
+    <p class="note" id="delivery-path"></p>
     <p id="export-note" class="note">Exports the entire audible mix, including solo, mute, gain, pan and EQ.</p>
     <div class="right"><button>Cancel</button><button class="primary" value="export">Export</button></div>
   </form>

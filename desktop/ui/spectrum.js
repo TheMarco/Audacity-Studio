@@ -6,6 +6,7 @@
 // spectrogram data is the TOP row (highest frequency); the center frequency of
 // row r is unitToLogFreq(1 - (r + 0.5) / rows, fMin, fMax).
 
+import {configureBrush} from "./spectral-brush.js";
 import { captureNoisePrint, spectralDenoiseAsync } from "./noise.js";
 
 export const SPECTRUM = {
@@ -372,6 +373,7 @@ export async function editSpectrum(args) {
     let paintToken = 0;
     let actx = null;
     let srcNode = null;
+    let previewId = 0;
     let zoomed = false;
     let noisePrint = null;
     let noiseStrength = 0.6;
@@ -386,9 +388,17 @@ export async function editSpectrum(args) {
             <h2 id="spx-title">Spectral repair</h2>
             <p class="spx-sub"></p>
           </div>
+          <button type="button" class="spx-paint" aria-pressed="false">Spectral brush</button>
           <button type="button" class="spx-x" aria-label="Close without applying">&times;</button>
         </header>
         <p class="spx-hint">Drag a rectangle on the spectrogram to pick time and frequency, then fine-tune below. Time runs left to right; frequency is log scale, low at the bottom.</p>
+        <div class="spx-brush">
+          <select class="spx-operation" aria-label="Brush operation"><option value="reduce">Attenuate</option><option value="interpolate">Interpolate</option></select>
+          <label>Size <input class="spx-radius" type="range" min="2" max="40" value="9"></label>
+          <label>Feather <input class="spx-feather" type="range" min="0" max="100" value="50"></label>
+          <label>Gain <input class="spx-depth" type="range" min="-96" max="-1" value="-24"></label>
+          <button class="spx-erase" aria-pressed="false">Eraser</button><button class="spx-unpaint">Undo stroke</button>
+        </div>
         <div class="spx-stage">
           <canvas class="spx-view" tabindex="0" role="img"></canvas>
         </div>
@@ -423,6 +433,7 @@ export async function editSpectrum(args) {
         <div class="spx-tools">
           <button type="button" class="spx-reset">Reset</button>
           <button type="button" class="spx-zoom">Zoom selection</button>
+          <button type="button" class="spx-solo">Solo mask</button>
           <button type="button" class="spx-prev-orig">Preview original</button>
           <button type="button" class="spx-prev-proc">Preview processed</button>
           <button type="button" class="spx-stop" disabled>Stop</button>
@@ -466,7 +477,18 @@ export async function editSpectrum(args) {
       errorEl.textContent = msg ?? "";
     };
 
+    const brush=configureBrush({dialog,$,rate,channels,canvas,box:plotBox,point:toPlot,view:()=>view,
+      draw(){syncFields();blit()},busy:()=>busy||settled,
+      notify(text,error=false){fail(error?text:null);status(error?"Check the brush mask.":text)},
+      preparePreview,stopPreview,
+      apply(out){
+        const issue=validateApplyResult(out,channels);
+        if(issue||checksumSamples(channels)!==before)throw Error(issue||"The clip changed. Open the editor again.");
+        finish(out);
+      }
+    });
     function syncFields() {
+      if(brush.active){brush.sync();return}
       if (sel) {
         fields.start.value = (sel.start / rate).toFixed(3);
         fields.end.value = (sel.end / rate).toFixed(3);
@@ -592,6 +614,7 @@ export async function editSpectrum(args) {
         ctx.fillText(formatFreq(f), PLOT.l - 6, y + 3);
         ctx.beginPath(); ctx.moveTo(PLOT.l, y); ctx.lineTo(PLOT.l + pw, y); ctx.stroke();
       }
+      if(brush.active){brush.plot(ctx,pw,ph,PLOT.l,PLOT.t);return}
       // Selection overlay.
       if (sel && job) {
         const box = { w: pw, h: ph };
@@ -619,13 +642,16 @@ export async function editSpectrum(args) {
     // --- Selection interactions -------------------------------------------
     let drag = null;
     canvas.addEventListener("pointerdown", (e) => {
+      if(brush.active)return brush.down(e);
       if (busy || e.button !== 0) return;
+      stopPreview();
       canvas.focus();
       canvas.setPointerCapture?.(e.pointerId);
       const p = toPlot(e);
       drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, moved: false };
     });
     canvas.addEventListener("pointermove", (e) => {
+      if(brush.active)return brush.move(e);
       if (!drag || busy) return;
       const p = toPlot(e);
       drag.x1 = p.x;
@@ -644,6 +670,7 @@ export async function editSpectrum(args) {
       }
     });
     canvas.addEventListener("pointerup", (e) => {
+      if(brush.active)return brush.end(e);
       if (!drag) return;
       if (!drag.moved) {
         sel = null;
@@ -657,6 +684,7 @@ export async function editSpectrum(args) {
       drag = null;
     });
     canvas.addEventListener("keydown", (e) => {
+      if(brush.active)return;
       if (busy) return;
       const tStep = Math.max(1, Math.round(((view.end - view.start) / 200)));
       const fStep = (f) => f * 1.06 + 2;
@@ -784,7 +812,8 @@ export async function editSpectrum(args) {
     });
     async function runDenoise(from, to, mode) {
       if (busy || !noisePrint) return;
-      stopPreview();
+      const preview = mode === "play" ? preparePreview() : null;
+      if (!preview) stopPreview();
       busy = true;
       syncFields();
       fail(null);
@@ -799,6 +828,7 @@ export async function editSpectrum(args) {
           print: noisePrint,
           strength: noiseStrength,
           onProgress: (f) => {
+            if (settled || (preview && !preview.active())) return;
             progressEl.value = f * 100;
             status(`Denoising… ${Math.round(f * 100)}%`);
           },
@@ -809,12 +839,13 @@ export async function editSpectrum(args) {
           throw new Error("The original clip was modified while denoising. Nothing was returned — try again.");
         }
         if (mode === "play") {
-          playSlice(await ensureAudio(), out, from, to);
-          status("Playing denoised audio. Press Stop to end early.");
+          if (await preview.play(out, from, to)) status("Playing denoised audio. Press Stop to end early.");
         } else {
           finish(out);
         }
       } catch (err) {
+        if (preview && !preview.active()) return;
+        stopPreview();
         fail(err?.message ?? String(err));
         status("Denoise failed — fix the error and try again.");
       } finally {
@@ -844,7 +875,26 @@ export async function editSpectrum(args) {
     });
 
     // --- Preview (original vs processed) ------------------------------------
+    // A render or audio context can finish opening after Stop, Cancel, or
+    // another audition. Only the most recent request may start playback.
+    function preparePreview() {
+      stopPreview();
+      const id = previewId;
+      const active = () => !settled && id === previewId;
+      $(".spx-stop").disabled = false;
+      return {
+        active,
+        async play(data, from, to) {
+          if (!active()) return false;
+          const context = await ensureAudio();
+          if (!active()) return false;
+          playSlice(context, data, from, to);
+          return true;
+        }
+      };
+    }
     function stopPreview() {
+      ++previewId;
       try { srcNode?.stop(); } catch { /* already stopped */ }
       try { srcNode?.disconnect(); } catch { /* already gone */ }
       srcNode = null;
@@ -858,7 +908,6 @@ export async function editSpectrum(args) {
       return actx;
     }
     function playSlice(ac, data, from, to) {
-      stopPreview();
       const len = Math.max(1, to - from);
       const buf = ac.createBuffer(data.length, len, rate);
       data.forEach((ch, i) => buf.getChannelData(i).set(ch.subarray(from, to)));
@@ -871,19 +920,25 @@ export async function editSpectrum(args) {
       src.start();
     }
     $(".spx-prev-orig").addEventListener("click", async () => {
+      if(brush.active)return brush.process("original");
       if (busy || !sel) return;
+      const preview = preparePreview();
       try {
         fail(null);
         status("Playing original selection…");
-        playSlice(await ensureAudio(), channels, sel.start, sel.end);
-        status("Playing original selection. Press Stop to end early.");
+        if (await preview.play(channels, sel.start, sel.end)) status("Playing original selection. Press Stop to end early.");
       } catch (err) {
+        if (!preview.active()) return;
+        stopPreview();
         fail(err?.message ?? String(err));
         status("Preview failed.");
       }
     });
     $(".spx-prev-proc").addEventListener("click", async () => {
+      if(brush.active)return brush.process("preview");
       if (busy || !sel) return;
+      const preview = preparePreview();
+      const selection = sel;
       busy = true;
       syncFields();
       try {
@@ -895,9 +950,10 @@ export async function editSpectrum(args) {
         const problem = validateApplyResult(out, channels);
         if (problem) throw new Error(`Engine returned an unusable preview: ${problem}`);
         if (checksumSamples(channels) !== before) throw new Error("The clip changed while rendering. Preview discarded.");
-        playSlice(await ensureAudio(), out, sel.start, sel.end);
-        status("Playing processed selection. Press Stop to end early.");
+        if (await preview.play(out, selection.start, selection.end)) status("Playing processed selection. Press Stop to end early.");
       } catch (err) {
+        if (!preview.active()) return;
+        stopPreview();
         fail(err?.message ?? String(err));
         status("Preview failed.");
       } finally {
@@ -931,11 +987,13 @@ export async function editSpectrum(args) {
       resolve(value);
     }
     applyBtn.addEventListener("click", async () => {
+      if(brush.active)return brush.process("apply");
       if (busy) return;
       if (!sel) {
         fail("Drag a rectangle on the spectrogram first — there is no selection to apply.");
         return;
       }
+      stopPreview();
       busy = true;
       syncFields();
       fail(null);

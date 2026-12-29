@@ -1,0 +1,57 @@
+--- a/src/hostapi/coreaudio/pa_mac_core.c
++++ b/src/hostapi/coreaudio/pa_mac_core.c
+@@ -311,37 +311,6 @@
+ #define PA_AUHAL_SET_LAST_HOST_ERROR( errorCode, errorText ) \
+     PaUtil_SetLastHostErrorInfo( paCoreAudio, errorCode, errorText )
+
+-/*
+- * Callback called when starting or stopping a stream.
+- */
+-static void startStopCallback(
+-    void *               inRefCon,
+-    AudioUnit            ci,
+-    AudioUnitPropertyID  inID,
+-    AudioUnitScope       inScope,
+-    AudioUnitElement     inElement )
+-{
+-    PaMacCoreStream *stream = (PaMacCoreStream *) inRefCon;
+-    UInt32 isRunning;
+-    UInt32 size = sizeof( isRunning );
+-    OSStatus err;
+-    err = AudioUnitGetProperty( ci, kAudioOutputUnitProperty_IsRunning, inScope, inElement, &isRunning, &size );
+-    assert( !err );
+-    if( err )
+-        isRunning = false; //it's very unclear what to do in case of error here. There's no real way to notify the user, and crashing seems unreasonable.
+-    if( isRunning )
+-        return; //We are only interested in when we are stopping
+-    // -- if we are using 2 I/O units, we only need one notification!
+-    if( stream->inputUnit && stream->outputUnit && stream->inputUnit != stream->outputUnit && ci == stream->inputUnit )
+-        return;
+-    PaStreamFinishedCallback *sfc = stream->streamRepresentation.streamFinishedCallback;
+-    if( stream->state == STOPPING )
+-        stream->state = STOPPED ;
+-    if( sfc )
+-        sfc( stream->streamRepresentation.userData );
+-}
+-
+-
+ /*currently, this is only used in initialization, but it might be modified
+   to be used when the list of devices changes.*/
+ static PaError gatherDeviceInfo(PaMacAUHAL *auhalHostApi)
+@@ -1344,11 +1313,11 @@
+         // -- not already registered, just check for errors
+         ERR_WRAP( result );
+     }
+-    /* -- listen for stream start and stop -- */
+-    ERR_WRAP( AudioUnitAddPropertyListener( *audioUnit,
+-                                            kAudioOutputUnitProperty_IsRunning,
+-                                            startStopCallback,
+-                                            (void *)stream ) );
++    /* Studio polls the stream state and never registers a finished
++       callback. Do not install an IsRunning listener here: it can query
++       the AudioUnit under the HAL IO lock while AudioOutputUnitStop holds
++       the unit lock and waits for HAL. FinishStoppingStream sets STOPPED
++       itself, and callback completion sets CALLBACK_STOPPED. */
+
+     /* -- set format -- */
+     bzero( &desiredFormat, sizeof(desiredFormat) );

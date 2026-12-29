@@ -1,5 +1,10 @@
+import {webBuses,automationStage,scheduleLane} from './router-audio.js';
+import {room} from './room.js';
+import {playbackTrack} from './freeze-state.js';
+import {reverseChunks} from './shuttle.js';
 import {connectRack} from './rack.js';
-import {automate} from './envelope.js';
+import {automate,valueAt} from './envelope.js';
+import {scheduleClick} from './metronome.js';
 import {RATE, db, schedule, mixDuration} from './session.js';
 import {decodeWav, openWavSource, allocateChannels, wavWriter, finiteSamples} from './wav.js';
 import {resample,sampleConverter,yieldToEditor} from './resample.js';
@@ -98,7 +103,7 @@ function connectPan(ctx,input,track){
     const output=ctx.createStereoPanner();
     input.connect(output);
     output.pan.value=track.pan;
-    return {output,control:output.pan};
+    return {output,control:output.pan,params:[{param:output.pan,map:x=>x}]};
   }
   // Match WaveTrack::GetChannelVolume and the native mixer. Unlike a
   // StereoPanner, Audacity never folds the quiet side into the loud one.
@@ -113,18 +118,29 @@ function connectPan(ctx,input,track){
     channel.gain.value=level(track.pan,i);
     return channel.gain;
   });
-  return {output,control:{setTargetAtTime(pan,time,seconds){
+  return {output,params:gains.map((param,i)=>({param,map:x=>level(x,i),split:true})),control:{setTargetAtTime(pan,time,seconds){
     gains.forEach((g,i)=>g.setTargetAtTime(level(pan,i),time,seconds));
   }}};
 }
 
 // The live and offline render paths deliberately share one graph.
-export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infinity,master=[]) {
+export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infinity,master=[],shuttle=0,buses=[],click=null) {
+  tracks=tracks.map(playbackTrack);
+  const speed=Math.abs(shuttle)||1;
   const bus=ctx.createGain();
-  const sources=[];
+  const sources=[],reverse=new Set(),pending=[],cleanup=[];
+  let timer;
   const output=ctx.createGain();
   connectRack(ctx,bus,master,output);
-  output.connect(ctx.destination);
+  // Split after the master rack, before monitoring so the meter and
+  // offline graphs always see the original stereo mix.
+  const phones=monitor?ctx.createGain():null;
+  if(phones){
+    phones.channelCountMode='explicit';
+    phones.channelCount=monitor.fold?1:2;
+    phones.gain.value=monitor.dim ? .1 : 1;
+    output.connect(phones);phones.connect(ctx.destination);
+  }else output.connect(ctx.destination);
   const meters=[];
   if(monitor){
     const splitter=ctx.createChannelSplitter(2);
@@ -136,14 +152,21 @@ export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infin
       meters.push(meter);
     }
   }
+  const matrix=webBuses(ctx,bus,buses,monitor,cleanup);
   const strips=tracks.map((t)=>{
     const low=ctx.createBiquadFilter(),high=ctx.createBiquadFilter();
     low.type='lowshelf'; low.frequency.value=160; low.gain.value=t.low;
     high.type='highshelf'; high.frequency.value=4500; high.gain.value=t.high;
     const gain=ctx.createGain();
-    low.connect(high);connectRack(ctx,high,t.rack,gain);
+    low.connect(high);
+    const route=t.route;
+    const post=ctx.createGain();
+    connectRack(ctx,high,t.rack,post);
+    const fx=automationStage(ctx,room(ctx,post,t.room,cleanup),route,cleanup);
+    fx.input.connect(gain);
     const pan=bypassPan?{output:gain}:connectPan(ctx,gain,t);
-    pan.output.connect(bus);
+    if(route?.pan.length&&pan.params)fx.params.pan=pan.params;
+    matrix.connect(fx.input,pan.output,route);
     gain.gain.value=db(t.gain);
     // Do not sum stereo channels for metering. Opposite phases would
     // cancel, making an audible channel look silent. Attach on demand.
@@ -159,37 +182,85 @@ export function graph(ctx,tracks,frame,monitor=false,bypassPan=false,until=Infin
       }
       return taps;
     }
-    return {input:low,low:low.gain,high:high.gain,gain:gain.gain,pan:pan.control,tap};
+    let input=low,duck=null;
+    if(t.duck){input=ctx.createGain();input.connect(low);duck=input.gain}
+    return {input,duck,params:fx.params,low:low.gain,high:high.gain,gain:gain.gain,pan:pan.control,tap};
   });
   const cues=schedule(tracks,frame).filter(c=>frame+c.delay<until);
-  const ramps=[];
+  const ramps=[],stops=[];
   for(const cue of cues){
-    const src=ctx.createBufferSource();
-    src.buffer=bufferFor(ctx,tracks[cue.index].channels);
-    const input=strips[cue.index].input;
+    let input=strips[cue.index].input;
+    if(cue.rack?.length){
+      const source=ctx.createGain(),gate=ctx.createGain();
+      connectRack(ctx,source,cue.rack,gate);gate.connect(input);input=source;
+      // Don't let one filter ring into a neighboring split.
+      stops.push([gate.gain,Math.min(until-frame,cue.delay+cue.frames)]);
+    }
     if(cue.curve){
       const fade=ctx.createGain();
-      src.connect(fade).connect(input);
+      fade.connect(input);input=fade;
       ramps.push([fade.gain,cue]);
-    }else src.connect(input);
+    }
+    if(shuttle<0){pending.push([cue,input]);continue}
+    const src=ctx.createBufferSource();
+    src.buffer=bufferFor(ctx,tracks[cue.index].channels);
+    if(speed!==1)src.playbackRate.value=speed;
+    src.connect(input);
     sources.push(src);
   }
   const start=ctx.currentTime+(monitor ? .021:0);
-  for(const [param,cue] of ramps)automate(param,cue.curve,start+cue.delay/RATE,cue.frames/RATE);
-  cues.forEach(({delay,offset,frames},i)=>sources[i].start(start+delay/RATE,offset/RATE,Math.min(frames,until-frame-delay)/RATE));
-  return {meters,ctx,start,frame,strips,
-    stop(){for(const src of sources){src.stop();src.disconnect()} bus.disconnect();output.disconnect()},
-    update(i,k,value){strips[i][k].setTargetAtTime(k==='gain'?db(value):value,ctx.currentTime,.012)}
+  if(phones&&click&&!shuttle)cleanup.push(scheduleClick(ctx,phones,click,frame,until,start));
+  function lane(i,k,at=start,fade=0){
+    const points=tracks[i].route?.[k];
+    const params=strips[i].params[k];
+    if(params)scheduleLane(params,points,k==='pan'?tracks[i].pan:0,at,frame/RATE+(at+fade-start)*speed,speed,fade);
+  }
+  strips.forEach((s,i)=>Object.keys(s.params).forEach(k=>lane(i,k)));
+  for(const [i,strip] of strips.entries())if(strip.duck){
+    const points=tracks[i].duck.points;
+    strip.duck.setValueAtTime(valueAt(points,frame/RATE),start);
+    for(const [time,gain] of points)if(time>frame/RATE)strip.duck.linearRampToValueAtTime(gain,start+(time-frame/RATE)/speed);
+  }
+  for(const [param,stop] of stops)param.setValueAtTime(0,start+stop/RATE/speed);
+  for(const [param,cue] of ramps)automate(param,cue.curve,start+cue.delay/RATE/speed,cue.frames/RATE/speed);
+  if(shuttle<0){
+    let jobs=pending.map(([cue,input])=>reverseChunks(ctx,tracks[cue.index].channels,cue,input,start,speed,reverse));
+    function fill(){
+      jobs=jobs.filter(queue=>queue());
+      if(jobs.length)timer=setTimeout(fill,120);
+    }
+    fill();
+  }else cues.forEach(({delay,offset,frames},i)=>sources[i].start(start+delay/RATE/speed,offset/RATE,Math.min(frames,until-frame-delay)/RATE));
+  return {meters,ctx,start,frame,strips,busMeters:matrix.meters,
+    stop(){clearTimeout(timer);for(const fn of cleanup)fn();for(const src of [...sources,...reverse]){src.stop();src.disconnect()} bus.disconnect();output.disconnect();phones?.disconnect()},
+    update(i,k,value){
+      if(k==='fold'&&phones){phones.channelCount=value?1:2;return}
+      if(k==='dim'&&phones){phones.gain.setTargetAtTime(value ? .1 : 1,ctx.currentTime,.01);return}
+      if(i>=tracks.length){matrix.adjust(i-tracks.length,k,value);return}
+      if(k.startsWith('write-')){
+        const key=k.slice(6),params=strips[i].params[key]??[];
+        const now=ctx.currentTime;
+        for(const {param,map} of params){
+          param.cancelScheduledValues(now);
+          if(value!==-1000)param.setTargetAtTime(map(value),now,.006);
+        }
+        if(value===-1000)lane(i,key,now,.08);
+        return;
+      }
+      if(k==='pan'&&strips[i].params.pan)return;
+      strips[i][k].setTargetAtTime(k==='gain'?db(value):value,ctx.currentTime,.012)}
   };
 }
 
-export async function render(tracks,bits,{master=[],rate=RATE,frame=0,until=mixDuration(tracks)}={}) {
+export async function render(tracks,bits,{master=[],buses=[],rate=RATE,frame=0,until=mixDuration(tracks,buses),count=2,allowSilence=false}={}) {
+  tracks=tracks.map(playbackTrack);
   const length=until-frame;
-  if(length<=0 || !schedule(tracks,frame).some(c=>c.delay<length)) throw Error('Choose an audible track to export');
-  const ctx=new OfflineAudioContext(2,length,RATE);
-  graph(ctx,tracks,frame,false,false,until,master);
+  if(length<=0 || (!allowSilence&&!schedule(tracks,frame).some(c=>c.delay<length))) throw Error('Choose an audible track to export');
+  const ctx=new OfflineAudioContext(count,length,RATE);
+  const monoSource=count===1&&tracks.length===1&&tracks[0].channels.length===1;
+  graph(ctx,tracks,frame,false,monoSource,until,master,0,buses);
   const b=await ctx.startRendering();
-  const channels=await resample([b.getChannelData(0),b.getChannelData(1)],RATE,rate);
+  const channels=await resample(Array.from({length:count},(_,i)=>b.getChannelData(i)),RATE,rate);
   const {buffer,write}=wavWriter(channels,rate,bits);
   let peak=0,lastYield=performance.now();
   for(let start=0;start<channels[0].length;start+=65536){

@@ -1,4 +1,5 @@
 #include "engine_internal.h"
+#include "engine_edit.h"
 
 #include <cstring>
 #include <limits>
@@ -1219,6 +1220,13 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
     }
 
     auto& factory = WaveTrackFactory::Get(*st.project);
+    CueRebinding cues;
+    if (!list.Any<LabelTrack>().empty()) {
+        for (const auto* lane : list.Selected<WaveTrack>())
+            for (const auto& clip : lane->Intervals())
+                if (!clip->CueSource().empty() && clip->HasPitchOrSpeed() && clip->IntersectsPlayRegion(t0, t1))
+                    cues.remember(*lane, *clip);
+    }
     auto finder = EffectBase::DefaultInstanceFinder(*plugin);
     bool ok = plugin->DoEffect(settings, finder, rate, &list, &factory, region,
                                EffectManager::kConfigured, nullptr);
@@ -1247,12 +1255,90 @@ static bool executeEffectOnProject(EngineState& st, EffectPlugin* plugin, Effect
         // Reports such as Measure RMS do not modify the project.
         if (EffectManager::Get().GetSkipStateFlag()) return ok;
     }
-    if (ok) created.reset();
+    if (ok) {
+        created.reset();
+        cues.apply(st);
+    }
     if (ok && !isNoiseProfile && !group) {
         std::string ename = plugin->GetName().translated().toStdString();
         st.pushUndo("Applied " + ename, ename);
     }
     return ok;
+}
+
+bool au_effect_apply_channel(const char* plugin_id, int64_t track_id, int channel, double t0, double t1,
+                             double f0, double f1, const char* params) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        if (!st.project || !plugin_id || channel < 0 || channel > 1 || !std::isfinite(t0) || !std::isfinite(t1)
+            || t0 < 0 || t1 <= t0 || t1 > 604800) return false;
+        stopStreamAndReset(st);
+        clearLastEffectMessage();
+        auto* original = st.findWaveTrack(track_id);
+        if (!original || original->NChannels() != 2) {
+            st.setError("Choose a stereo track for channel editing.");
+            return false;
+        }
+        const auto found = st.effects.find(plugin_id);
+        auto* plugin = found == st.effects.end() ? nullptr : resolveEffectById(st, plugin_id);
+        if (!plugin || plugin->GetType() != EffectTypeProcess) {
+            st.setError("Choose a length-preserving audio processor.");
+            return false;
+        }
+        auto& settings = found->second->settings;
+        if (params && params[0] && !updateEffectParams(plugin, settings, params)) {
+            st.setError("Invalid channel effect parameters.");
+            return false;
+        }
+        if (auto* nr = dynamic_cast<au::effects::NoiseReductionEffect*>(plugin)) {
+            if (!st.hasNoiseProfile || !nr->mStatistics) {
+                st.setError("Capture a noise print before processing."); return false;
+            }
+            au::effects::NoiseReductionEffect::GetSettings(settings).mDoProfile = false;
+        }
+        for (auto c : original->Intervals()) {
+            if (c->GetPlayStartTime() < t1 && c->GetPlayEndTime() > t0 && c->HasPitchOrSpeed()) {
+                st.setError("Render pitch or speed changes before editing one channel."); return false;
+            }
+        }
+        const auto rate = original->GetRate();
+        const auto begin = original->TimeToLongSamples(t0), end = original->TimeToLongSamples(t1);
+        if (begin >= end) return false;
+        return applyTrackEdit(st, [&] {
+            auto copy = std::static_pointer_cast<WaveTrack>(original->Duplicate());
+            if (channel == 1) copy->SwapChannels();
+            copy->MakeMono();
+            auto& list = TrackList::Get(*st.project);
+            list.Add(copy);
+            const auto id = static_cast<int64_t>(copy->GetId());
+            const std::vector<int64_t> ids{id};
+            if (!executeEffectOnProject(st, plugin, settings, id, t0, t1, f0, f1, false, &ids))
+                throw std::runtime_error(st.lastError.empty() ? "Effect could not process this channel." : st.lastError);
+            auto* printed = st.findWaveTrack(id);
+            if (!printed || printed->GetRate() != rate || printed->NChannels() != 1 ||
+                printed->TimeToLongSamples(printed->GetEndTime()) != original->TimeToLongSamples(original->GetEndTime()))
+                throw std::runtime_error("This effect changes duration. Select both channels instead.");
+            bool edited = false;
+            std::vector<float> block(16384);
+            for (auto c : original->Intervals()) {
+                auto at = std::max(begin, c->GetPlayStartSample());
+                const auto limit = std::min(end, c->GetPlayEndSample());
+                while (at < limit) {
+                    const auto count = limitSampleBufferSize(block.size(), limit - at);
+                    if (!printed->GetChannel(0)->GetFloats(block.data(), at, count))
+                        throw std::runtime_error("Could not read channel after processing.");
+                    c->SetSamples(channel, reinterpret_cast<constSamplePtr>(block.data()), floatSample,
+                                  at-c->GetPlayStartSample(), count, floatSample);
+                    edited = true;
+                    at += static_cast<long long>(count);
+                }
+            }
+            if (!edited) throw std::runtime_error("The selection contains no audio.");
+            list.Remove(*printed);
+            st.pushUndo(channel ? "Processed Right Channel" : "Processed Left Channel", "Channel Edit");
+        });
+    } AU_CATCH_ALL_RET(false)
 }
 
 bool au_effect_apply_targeted(const char* plugin_id, int64_t track_id, double t0, double t1, double f0, double f1, const char* params_json) {
@@ -1413,6 +1499,7 @@ int64_t au_rtfx_add(int64_t track_id, const char* plugin_id) {
         }
         auto* list = rackForTrackId(st, track_id);
         auto idx = list ? list->FindState(state) : std::nullopt;
+        if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
         st.pushUndo("Added Realtime Effect", "Add FX");
         return idx ? static_cast<int64_t>(*idx) : 0;
     } AU_CATCH_ALL_RET(-1)
@@ -1432,6 +1519,7 @@ bool au_rtfx_remove(int64_t track_id, int slot_index) {
         } else {
             RealtimeEffectManager::Get(*st.project).RemoveState(nullptr, group, state);
         }
+        if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
         st.pushUndo("Removed Realtime Effect", "Remove FX");
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -1447,6 +1535,7 @@ bool au_rtfx_move(int64_t track_id, int from_index, int to_index) {
         if (from_index < 0 || to_index < 0 || size_t(from_index) >= count || size_t(to_index) >= count) return false;
         if (from_index == to_index) return true;
         list->MoveEffect(static_cast<size_t>(from_index), static_cast<size_t>(to_index));
+        if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
         st.pushUndo("Reordered Realtime Effects", "Reorder FX");
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -1462,6 +1551,7 @@ bool au_rtfx_set_slot_active(int64_t track_id, int slot_index, bool active) {
         if (!state->GetEffect()) return false;
         if (state->IsEnabled() == active) return true;
         state->SetActive(active);
+        if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
         st.pushUndo(active ? "Enabled Realtime Effect" : "Bypassed Realtime Effect", "Toggle FX");
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -1475,6 +1565,7 @@ bool au_rtfx_set_rack_active(int64_t track_id, bool active) {
         if (!list) return false;
         if (list->IsActive() == active) return true;
         list->SetActive(active);
+        if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
         st.pushUndo(active ? "Enabled Effects Rack" : "Bypassed Effects Rack", "Toggle Rack");
         return true;
     } AU_CATCH_ALL_RET(false)
@@ -1539,6 +1630,104 @@ static std::optional<wxString> committedParams(RealtimeEffectState& state) {
     return std::nullopt;
 }
 
+char* au_rtfx_chain_json(int64_t track_id) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list) return nullptr;
+        rapidjson::Document doc(rapidjson::kObjectType);
+        auto& alloc = doc.GetAllocator();
+        doc.AddMember("active", list->IsActive(), alloc);
+        rapidjson::Value chainSlots(rapidjson::kArrayType);
+        for (size_t i = 0; i < list->GetStatesCount(); ++i) {
+            auto state = list->GetStateAt(i);
+            const auto params = committedParams(*state);
+            const auto pid = wxToUtf8(state->GetID());
+            if (!params) {
+                st.setError("Cannot save the settings of " + pid + ". The chain was not copied.");
+                return nullptr;
+            }
+            rapidjson::Value slot(rapidjson::kObjectType);
+            slot.AddMember("pluginId", jsonStr(pid, alloc), alloc);
+            slot.AddMember("name", jsonStr(state->GetEffect()->GetName().translated().toStdString(), alloc), alloc);
+            slot.AddMember("settings", jsonStr(wxToUtf8(*params), alloc), alloc);
+            slot.AddMember("active", state->GetSettings().extra.GetActive(), alloc);
+            chainSlots.PushBack(slot, alloc);
+        }
+        doc.AddMember("slots", chainSlots, alloc);
+        rapidjson::StringBuffer sb;
+        rapidjson::Writer<rapidjson::StringBuffer> writer(sb);
+        doc.Accept(writer);
+        return dupCString(std::string(sb.GetString(), sb.GetSize()));
+    } AU_CATCH_ALL_RET(nullptr)
+}
+
+bool au_rtfx_apply_chain(int64_t track_id, const char* json, bool append) {
+    try {
+        auto& st = EngineState::get();
+        std::lock_guard<std::recursive_mutex> lock(st.apiMutex);
+        auto* list = rackForTrackId(st, track_id);
+        if (!list || !json || st.recordingTake) return false;
+        rapidjson::Document doc;
+        doc.Parse(json);
+        if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("active") || !doc["active"].IsBool()
+            || !doc.HasMember("slots") || !doc["slots"].IsArray()) return false;
+        std::vector<std::shared_ptr<RealtimeEffectState>> prepared;
+        std::string missing;
+        for (const auto& slot : doc["slots"].GetArray()) {
+            if (!slot.IsObject() || !slot.HasMember("pluginId") || !slot["pluginId"].IsString()
+                || !slot.HasMember("settings") || !slot["settings"].IsString()
+                || !slot.HasMember("active") || !slot["active"].IsBool()) return false;
+            const std::string pid = slot["pluginId"].GetString();
+            auto* plugin = resolveEffectById(st, pid);
+            if (!plugin || plugin->RealtimeSupport() == EffectDefinitionInterface::RealtimeSince::Never) {
+                if (!missing.empty()) missing += ", ";
+                missing += pid;
+                continue;
+            }
+            auto state = std::make_shared<RealtimeEffectState>(utf8ToWx(pid));
+            CommandParameters settings;
+            if (!state->GetEffect() || !settings.SetParameters(utf8ToWx(slot["settings"].GetString()))) {
+                st.setError("Cannot read plug-in settings for " + pid);
+                return false;
+            }
+            auto access = state->GetAccess();
+            if (!access) return false;
+            bool ok = false;
+            access->ModifySettings([&](EffectSettings& value) -> std::unique_ptr<EffectInstance::Message> {
+                ok = plugin->LoadSettings(settings, value);
+                value.extra.SetActive(slot["active"].GetBool());
+                return nullptr;
+            });
+            if (!ok) {
+                st.setError("Incompatible plug-in settings for " + pid);
+                return false;
+            }
+            access->Flush();
+            prepared.push_back(std::move(state));
+        }
+        if (!missing.empty()) {
+            st.setError("Unavailable real-time effects: " + missing);
+            return false;
+        }
+        if (append && prepared.empty()) return true;
+        stopStreamAndReset(st);
+        return applyTrackEdit(st, [&] {
+            if (!append) {
+                list->Clear();
+                list->SetActive(doc["active"].GetBool());
+            }
+            for (auto& state : prepared) {
+                if (!list->AddState(state))
+                    throw std::runtime_error("Could not initialize a real-time effect. Original rack restored.");
+            }
+            if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
+            st.pushUndo(append ? "Appended Effect Chain" : "Replaced Effect Chain", "Effect Chain");
+        });
+    } AU_CATCH_ALL_RET(false)
+}
+
 bool au_rtfx_flush_params(int64_t track_id, int slot_index) {
     try {
         auto& st = EngineState::get();
@@ -1549,8 +1738,10 @@ bool au_rtfx_flush_params(int64_t track_id, int slot_index) {
         if (auto access = state->GetAccess()) {
             const auto before = committedParams(*state);
             access->Flush();
-            if (!before || before != committedParams(*state))
+            if (!before || before != committedParams(*state)) {
+                if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
                 st.pushUndo("Edited Realtime Effect", "Edit FX");
+            }
             return true;
         }
         return false;
@@ -1590,8 +1781,10 @@ bool au_rtfx_load_preset(int64_t track_id, int slot_index, const char* preset_na
         });
         if (loaded) {
             access->Flush();
-            if (!before || before != committedParams(*state))
+            if (!before || before != committedParams(*state)) {
+                if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
                 st.pushUndo("Loaded Realtime Effect Preset", "Load FX Preset");
+            }
         }
         return loaded;
     } AU_CATCH_ALL_RET(false)

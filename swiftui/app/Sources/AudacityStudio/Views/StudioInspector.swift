@@ -411,10 +411,23 @@ private struct ClipInspector: View {
                     .controlSize(.small)
                     .fixedSize()
             }
+            Button(clip.loopCell == true ? "Edit Loop…" : "Loop Clip…") { store.activeSheet = .clipLoop }
+                .disabled(store.telemetry.hasRecordingTake)
+            if let source = clip.sourceName {
+                Label(source, systemImage: "doc").font(StudioTheme.captionFont).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(source)
+            }
             HStack {
-                timeValue("Start", store.formatTime(clip.start))
+                Button { store.arranging = .position(track, clip) } label: {
+                    timeValue("Start", store.formatTime(clip.start))
+                }
+                .buttonStyle(.plain).help("Enter an exact clip start")
+                .disabled(store.telemetry.hasRecordingTake)
                 Divider().frame(height: 23)
                 timeValue("Duration", store.formatTime(clip.duration, duration: true))
+                Menu { ClipArrangementMenu(store: store, track: track, clip: clip) } label: {
+                    Image(systemName: "ellipsis.circle")
+                }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Clip settings")
             }
 
             // Keep drags local so the engine receives a single undoable edit.

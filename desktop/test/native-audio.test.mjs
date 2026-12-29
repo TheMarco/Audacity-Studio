@@ -76,9 +76,39 @@ test('a failed take transfer can restart or save the original without losing its
   }finally{delete globalThis.window}
 });
 
+test('interleaved capture packets never split an odd-width sample frame',async()=>{
+  for(const channels of [3,5,31,32]){
+    const step=Math.floor(2**21/(4*channels)),frames=step*2+7;
+    const info={channels,frames,delay:0,flags:0};
+    function value(i,ch){return (ch*100+(i%97))/4096}
+    const pcm=new Float32Array(frames*channels);
+    for(let i=0;i<frames;i++)for(let ch=0;ch<channels;ch++)pcm[i*channels+ch]=value(i,ch);
+    globalThis.window={__TAURI__:{core:{invoke:async(name,args)=>{
+      assert.equal(name,'audio_take_read');
+      assert(args.frames<=step&&args.start%step===0);
+      return pcm.slice(args.start*channels,(args.start+args.frames)*channels).buffer;
+    }}}};
+    try{
+      const read=[];
+      const take=await readTake(info,0,undefined,n=>read.push(n));
+      assert.deepEqual(read,[step,2*step,frames]);
+      const copy=originalTake(info),wav=new Uint8Array(copy.size);
+      let pos=0;
+      for await(const packet of copy.parts){wav.set(packet,pos);pos+=packet.byteLength}
+      assert.equal(pos,copy.size);
+      const saved=decodeWav(wav.buffer,32);
+      for(let k=0;k<channels;k++){
+        for(const i of [0,step-1,step,step+1,2*step,frames-1])
+          assert.equal(take.channels[k][i],value(i,k));
+        assert.deepEqual(saved.channels[k],take.channels[k]);
+      }
+    }finally{delete globalThis.window}
+  }
+});
+
 test('long recording recovery uses a streaming RF64 header without wrapping the file length',async()=>{
-  for(const channels of [1,2]){
-    const frames=2**30/channels+31981;
+  for(const channels of [1,2,3,5,32]){
+    const frames=Math.ceil(2**30/channels)+31981;
     const {parts,size}=originalTake({channels,frames});
     const {value}=await parts.next(), h=new DataView(value.buffer);
     assert.equal(new TextDecoder().decode(value.subarray(0,4)),'RF64');
@@ -141,5 +171,53 @@ test('large sources use bounded packets, retain sliced offsets and omit alternat
     for await(const part of wave.parts)n+=part.length;
     assert.equal(n,wave.size);assert.equal(wave.peak,.5);assert.ok(ended);
     assert.deepEqual(parts,[[0,.5,0],[524288,0,0],[1048576,0,.75]]);
+  }finally{clearAudio();await nativePlay([],0,0,{},false,()=>true,assert.fail);delete globalThis.__TAURI__;delete globalThis.window}
+});
+
+test('queued WAVs use the playback plan and reject excessive peaks before committing',async()=>{
+  const {renderItem}=await import('../ui/render-queue.js');
+  const track=makeTrack('Piano',[new Float32Array(48000)]);
+  Object.assign(track.clips[0],{takes:[{offset:42}],label:'Piano',first:0});
+  const source={frame:0,until:48000};
+  const preset={rate:32000,channels:2,format:'wav',depth:24};
+  const mix={native:true,master:[],buses:[],tracks:[track]};
+  const commits=[];
+  let end=0,written=0,peak=.85,started=false;
+  globalThis.window=globalThis;
+  globalThis.__TAURI__={core:{invoke:async(cmd,args)=>{
+    if(cmd==='document_begin'){
+      assert.equal(args.kind,'wav');
+      assert(args.queued);
+      assert.equal(args.size,44+32000*6);
+      started=true;return true;
+    }
+    if(cmd==='audio_source'||cmd==='audio_release')return;
+    if(cmd==='audio_mix_begin'){
+      assert(started);assert.equal(args.rate,32000);
+      const clip=args.plan.tracks[0].clips[0];
+      assert(!('takes' in clip)&&!('label' in clip)&&!('first' in clip));
+      assert.equal(clip.frames,48000);
+      return;
+    }
+    if(cmd==='audio_mix_read'){
+      const block=new ArrayBuffer(4+44+32000*6);
+      new DataView(block).setFloat32(0,peak,true);
+      return block;
+    }
+    if(cmd==='audio_mix_end'){end++;return}
+    if(cmd==='document_write'){written+=args.byteLength;return}
+    if(cmd==='document_end'){commits.push(args.commit);return}
+    assert.fail(cmd);
+  }}};
+  try{
+    const save=()=>renderItem({source,preset,name:'Master.wav'},mix);
+    await save();peak=1.01;
+    await assert.rejects(save(),/Clipping/);
+    assert.deepEqual(commits,[true,false]);
+    assert.equal(end,2);
+    assert.equal(written,44+32000*6);
+    track.clips[0].muted=true;
+    assert.throws(()=>nativeWave([track],24),/audible/);
+    assert.equal(nativeWave([track],24,{frame:0,until:440,allowSilence:true}).frames,440);
   }finally{clearAudio();await nativePlay([],0,0,{},false,()=>true,assert.fail);delete globalThis.__TAURI__;delete globalThis.window}
 });

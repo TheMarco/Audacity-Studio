@@ -736,6 +736,23 @@ int main(int argc, char** argv) {
         CHECK(au_transport_set_speed(1.0));
         CHECK(au_transport_stop());
 
+        // J / K / L use the same clock as normal playback. Reverse from a
+        // known location, park at the heard time, then change direction.
+        CHECK(au_transport_seek(3.5));
+        CHECK(au_transport_shuttle(-2.0));
+        auto backwards = pollFor(500);
+        CHECK(backwards.playing && backwards.shuttle == -2.0);
+        CHECK(backwards.playhead > 1.25 && backwards.playhead < 3.35);
+        CHECK(au_transport_shuttle(0.0));
+        auto parked = pollFor(80);
+        CHECK(!parked.playing && parked.shuttle == 0 && parked.speed == 1.);
+        CHECK(std::abs(parked.playhead - backwards.playhead) < .25);
+        CHECK(au_transport_shuttle(1.0));
+        auto forwards = pollFor(410);
+        CHECK(forwards.playing && forwards.playhead > parked.playhead + .05);
+        CHECK(au_transport_stop());
+        std::cout << "[TEST] Reverse / park / resume passed" << std::endl;
+
         // Let a short playback finish without an explicit stop. Poll just
         // as the UI does, including the transition back to the idle state.
         CHECK(au_track_set_selected(calTrack, false));
@@ -760,6 +777,147 @@ int main(int argc, char** argv) {
         CHECK(au_meter_poll_fast(&ms));
         CHECK(ms.master.peak_l > -30 && ms.master.peak_r < -90);
         CHECK(au_transport_stop());
+
+        CHECK(au_track_set_mute(rightTrack,true));
+        auto pair = parseAndFree(au_state_snapshot_json());
+        const auto a = pair["tracks"][0]["clips"][0]["id"].GetInt64();
+        const auto b = pair["tracks"][1]["clips"][0]["id"].GetInt64();
+        CHECK(au_preview_clip_position(rightTrack,b,.327,.45,2.,calTrack,a));
+        CHECK(waitForPlayheadAdvance(.45,800).playing);
+        pollFor(120);
+        CHECK(au_meter_poll_fast(&ms));
+        CHECK(ms.master.peak_l>-30 && ms.master.peak_r>-30);
+        CHECK(au_transport_stop());
+        auto unchangedPair = parseAndFree(au_state_snapshot_json());
+        CHECK(unchangedPair["tracks"][0]["solo"].GetBool() && unchangedPair["tracks"][1]["mute"].GetBool());
+        CHECK(unchangedPair["tracks"][1]["clips"][0]["start"].GetDouble()==0.);
+        std::cout<<"[TEST] Isolated alignment preview preserved source positions and mix"<<std::endl;
+
+        CHECK(au_project_new(48000.0));
+        auto voice = au_track_add_wave("Spoken",1,48000);
+        CHECK(au_effect_apply_targeted("builtin:Tone",voice,0,4,-1,-1,R"({"Frequency":440,"Amplitude":0.125})"));
+        const auto mix = std::string(R"({"buses":[{"id":1,"name":"Dialogue","gain":-6.0206,"mute":false,"solo":false,"output":0}],"tracks":[{"id":)") +
+            std::to_string(voice) + R"(,"route":{"output":1,"sends":[],"pan":[[0,-1],[2,-1],[3,1]]}}]})";
+        CHECK(au_mix_configure(mix.c_str(),true,0,4));
+        CHECK(waitForPlayheadAdvance(0,800).playing);
+        pollFor(200);
+        CHECK(std::abs(au_bus_meter(1) - .0625) < .001);
+        CHECK(au_meter_poll_fast(&ms));
+        CHECK(std::abs(ms.master.peak_l + 24.0824) < 1 && ms.master.peak_r < -90);
+        // Peak meters latch the maximum since the previous poll. Drain
+        // queued device/transition frames before reading a steady plateau.
+        auto settle = [&] {
+            pollFor(370);
+            au_meter_poll_fast(&ms);
+            pollFor(110);
+        };
+        CHECK(au_mix_touch(voice,0,1,true));
+        settle();
+        CHECK(au_meter_poll_fast(&ms));
+        CHECK(ms.master.peak_l < -75 && std::abs(ms.master.peak_r + 24.0824) < 1);
+        CHECK(au_mix_touch(voice,0,0,false));
+        settle();
+        CHECK(au_meter_poll_fast(&ms));
+        CHECK(std::abs(ms.master.peak_l + 24.0824) < 1 && ms.master.peak_r < -75);
+        CHECK(au_bus_control(1,0,true,false));
+        settle();
+        CHECK(au_meter_poll_fast(&ms) && ms.master.peak_l < -75 && ms.master.peak_r < -75);
+        CHECK(au_transport_stop());
+        std::cout << "[TEST] Live bus, touch pan return and mute passed" << std::endl;
+
+        // A held solo must override mute and another solo for monitoring
+        // only, even when a frozen playback track goes through a submix.
+        const auto other = au_track_add_wave("Other",1,48000);
+        CHECK(au_effect_apply_targeted("builtin:Tone",other,0,4,-1,-1,R"({"Frequency":350,"Amplitude":0.04})"));
+        CHECK(au_mix_configure(mix.c_str(),false,0,4));
+        CHECK(au_track_freeze(voice,0));
+        CHECK(au_track_set_mute(voice,true) && au_track_set_solo(other,true));
+        CHECK(au_transport_play(0,4,false));
+        CHECK(waitForPlayheadAdvance(0,800).playing);
+        au_monitor_output(false,false,voice);
+        settle();
+        CHECK(au_meter_poll_fast(&ms));
+        std::cout<<"[TEST] Frozen listen L/R "<<ms.master.peak_l<<" "<<ms.master.peak_r<<std::endl;
+        CHECK(std::abs(ms.master.peak_l+24.0824)<1 && ms.master.peak_r < -75);
+        bool metered=false;
+        for (int i=0; i<ms.track_count; ++i)
+            if (ms.tracks[i].track_id==voice && ms.tracks[i].meter.peak_l > -35) metered=true;
+        CHECK(metered);
+        au_monitor_output(false,false,-1);
+        settle();
+        CHECK(au_meter_poll_fast(&ms) && ms.master.peak_r > -35);
+        CHECK(au_transport_stop());
+        auto afterListen=parseAndFree(au_state_snapshot_json());
+        CHECK(afterListen["tracks"][0]["mute"].GetBool() && afterListen["tracks"][1]["solo"].GetBool());
+
+        CHECK(au_project_new(48000));
+        voice=au_track_add_wave("Room tail",1,48000);
+        CHECK(au_effect_apply_targeted("builtin:Tone",voice,0,.15,-1,-1,R"({"Frequency":330,"Amplitude":0.035})"));
+        const auto send=std::string(R"({"buses":[{"id":1,"name":"Room","gain":0,"mute":false,"solo":false,"output":0,"room":{"mix":1,"decay":1.5}}],"tracks":[{"id":)")+
+            std::to_string(voice)+R"(,"route":{"output":1,"sends":[]}}]})";
+        CHECK(au_mix_configure(send.c_str(),false,0,0));
+        CHECK(au_transport_play(0,0,false));
+        CHECK(waitForPlayheadAdvance(0,800).playing);
+        pollFor(290);
+        CHECK(au_meter_poll_fast(&ms));
+        const auto ringing=pollFor(100);
+        CHECK(ringing.playing && ringing.playhead>.25);
+        CHECK(au_meter_poll_fast(&ms));
+        std::cout<<"[TEST] Room level after source end "<<ms.master.peak_l<<" dBFS"<<std::endl;
+        CHECK(ms.master.peak_l>-85 && ms.master.peak_l < -10);
+        CHECK(au_transport_stop());
+
+        // The picture dock must not wrap at the end of a shorter soundtrack,
+        // even with no audio tracks yet. The monitor is never a project track.
+        const auto audioEnd=parseAndFree(au_state_snapshot_json())["duration"].GetDouble();
+        CHECK(audioEnd<4);
+        CHECK(au_transport_monitor_picture(4.,0.,false,7.,0.));
+        auto afterAudio=pollFor(390);
+        CHECK(afterAudio.playing && afterAudio.playhead>4.05);
+        CHECK(au_transport_seek(5.));
+        CHECK(pollFor(390).playhead>5.);
+        CHECK(au_transport_monitor_picture(0.,0.,false,7.,-1.));
+        auto reverseVideo=pollFor(440);
+        CHECK(reverseVideo.playing && reverseVideo.playhead>4. && reverseVideo.playhead<5.25);
+        CHECK(au_transport_stop());
+        CHECK(parseAndFree(au_state_snapshot_json())["duration"].GetDouble()==audioEnd);
+        CHECK(au_project_new(48000));
+        CHECK(au_transport_monitor_picture(1.,0.,false,4.,0.));
+        const auto blank=pollFor(380);
+        CHECK(blank.playing && blank.playhead>1.05);
+        CHECK(au_transport_stop());
+        auto noAudio=parseAndFree(au_state_snapshot_json());
+        CHECK(noAudio["tracks"].Empty() && noAudio["duration"].GetDouble()==0.);
+        std::cout<<"[TEST] Picture-only monitoring and reverse after audio passed"<<std::endl;
+    }
+
+    // Opt in on a machine with real audio output. Vary the stop point
+    // around startup, pause and completion, then reopen the device. CTest
+    // supplies the external deadline even if the main thread blocks.
+    if (std::getenv("STUDIO_TEST_STOP_STRESS")) {
+        using namespace std::chrono;
+        CHECK(hasOutputs && au_project_new(48000));
+        const auto track = au_track_add_wave("Stop test", 2, 48000);
+        CHECK(track >= 0 && au_effect_apply_targeted("builtin:Tone", track, 0, 5, -1, -1,
+                                                     R"({"Frequency":440,"Amplitude":0.0001})"));
+        milliseconds longest{0};
+        int cycles = 0;
+        for (int pass = 0; pass < 16; ++pass) {
+            for (int delay : {0, 2, 5, 10, 20, 40, 80, 350}) {
+                const bool shortPlay = pass % 4 == 3;
+                CHECK(au_transport_play(0, shortPlay ? .055 : 5., false));
+                std::this_thread::sleep_for(milliseconds(delay));
+                if (pass % 4 == 1) CHECK(au_transport_pause(true));
+                const auto start = steady_clock::now();
+                CHECK(au_transport_stop());
+                const auto elapsed = duration_cast<milliseconds>(steady_clock::now() - start);
+                if (elapsed > longest) longest = elapsed;
+                AUTransportSnapshot stopped{};
+                CHECK(au_transport_poll_fast(&stopped) && !stopped.playing && !stopped.paused && !stopped.recording);
+                ++cycles;
+            }
+            std::cout << "[TEST] " << cycles << " stops, longest " << longest.count() << " ms" << std::endl;
+        }
     }
 
     std::cout << "[TEST] ALL AUDACITY STUDIO ACCEPTANCE TESTS PASSED!" << std::endl;

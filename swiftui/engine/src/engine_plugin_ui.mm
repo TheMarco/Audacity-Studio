@@ -283,6 +283,7 @@ bool au_plugin_ui_commit_realtime_view(void* view_handle, int64_t track_id, int 
                 access->Flush();
             }
             if (ok) {
+                if (auto* lane = st.findWaveTrack(track_id)) lane->SetStudioRender({});
                 st.pushUndo("Edited Plug-in", "Edit FX");
                 host->initialSettings = std::move(current);
             }

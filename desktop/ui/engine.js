@@ -1,6 +1,10 @@
+import {validRack} from './rack.js';
 import {frozenHint} from './source-fx.js';
+import {rebaseTakes} from './take-state.js';
 import {spliceCurve} from './envelope.js';
-import {RATE,clamp,makeTrack,audacityLevels} from './session.js';
+import {RATE,clamp,makeTrack,audacityLevels,validGrid,validDuck} from './session.js';
+import {attachCue} from './cues.js';
+import {emptyRoute,validRouting} from './routing.js';
 import {decodeWav,encodeWav,finiteSamples} from './wav.js';
 
 // Header (little-endian length + JSON), followed by raw media buffers. Tauri
@@ -92,40 +96,119 @@ export async function importProject(data,extension,chooseMaster){
     if(mode!=='mix'&&mode!=='tracks')return null;
     ({files,state}=await load(mode));
   }
-  if(!files.length||files.length!==state.tracks?.length)throw Error('Project has no readable tracks');
-  const tracks=files.map((file,i)=>{
-    const track=state.tracks[i];
-    const t=makeTrack(track.name.slice(0,512),pcm(file));
-    const clips=renderedLayout(t.channels,(track.clips||[]).map(c=>{
+  return readRenderedProject(state,files);
+}
+
+// AUP3 interchange carries the compatible, visible timeline. Each rendered
+// track starts at zero, so its file offsets equal timeline frame positions.
+export function readRenderedProject(state,files){
+  if(!state.tracks?.length||files.length!==state.tracks.filter(t=>!t.empty).length)
+    throw Error('Project has missing audio tracks.');
+  let index=0;
+  const warnings=new Set(),anchors=new Map();
+  const buses=state.buses?JSON.parse(state.buses):[];
+  const tracks=state.tracks.map(track=>{
+    const channels=track.empty?Array.from({length:track.channels===2?2:1},()=>new Float32Array()):pcm(files[index++]);
+    const t=makeTrack(track.name.slice(0,512),channels);
+    const ordered=[...(track.clips||[])].sort((a,b)=>a.start-b.start);
+    const clips=renderedLayout(channels,ordered.map(c=>{
       const at=Math.round(c.start*RATE);
       return {at,frames:Math.round(c.end*RATE)-at};
     }));
-    if(clips.length)t.clips=clips.map(c=>({...c,start:c.at}));
+    if(track.empty)t.clips=[];
+    if(clips.length)t.clips=clips.map(({at,frames},i)=>{
+      const c=ordered[i],part={start:at,at,frames,first:at,last:at+frames};
+      if(c.name)part.label=c.name.slice(0,512);
+      if(c.sourceName)part.sourceName=c.sourceName.slice(0,1024);
+      if(c.timeLocked)part.locked=true;
+      if(c.muted&&track.editableMute)part.muted=true;
+      if(c.clipRack&&track.editableClipRack){
+        const rack=JSON.parse(c.clipRack);
+        if(!Array.isArray(rack.slots)||!validRack(rack.slots)||typeof rack.bypass!=='boolean')
+          throw Error('Check the clip effects on '+track.name+'.');
+        part.rack=rack.slots;
+        part.bypass=rack.bypass;
+      }
+      if(Number.isSafeInteger(c.groupId)&&c.groupId>0)part.group=c.groupId;
+      if(c.loopCell&&part.group)part.loopCell=true;
+      if(c.colorIndex!=null&&(c.inheritsTrackColor===false||c.colorIndex!==track.colorIndex))
+        part.color=c.colorIndex;
+      if(c.cueSource){
+        if(!anchors.has(c.cueSource))anchors.set(c.cueSource,[]);
+        anchors.get(c.cueSource).push(part);
+      }
+      return part;
+    });
+    if(ordered.some(c=>c.clipRack)){
+      if(track.editableClipRack&&!clips.length)
+        throw Error('The clip effects on '+track.name+' could not be isolated. Open a master mix instead.');
+      if(!track.editableClipRack)warnings.add('Some clip effects are rendered into track audio.');
+    }
+    if(!clips.length&&track.editableMute&&ordered.some(c=>c.muted))
+      throw Error('The muted clips on '+track.name+' could not be isolated. Export a mix from the original project.');
+    if(ordered.some(c=>c.muted)&&!track.editableMute)warnings.add('Some muted clips are rendered as silence.');
+    if(ordered.some(c=>c.takeFolders))warnings.add('Only the chosen takes are included.');
+    if(track.extraTail>0)t.extraTail=track.extraTail;
+    if(track.voiceKey)t.voiceKey=track.voiceKey;
+    if(track.duck){
+      if(!validDuck(track.duck))throw Error('The music ducking on '+track.name+' could not be restored. Open a mix instead.');
+      t.duck=track.duck;
+    }else if(track.duckSettings)warnings.add('Some music ducking is rendered into track audio.');
+    if(track.route)t.route={...emptyRoute(),...JSON.parse(track.route)};
+    if(track.colorIndex!=null)t.color=track.colorIndex;
     return {...t,gain:clamp(track.gainDb,...audacityLevels),pan:track.pan,audacityMix:true,mute:track.mute,solo:track.solo};
   });
-  const markers=(state.markers||[]).map(({title,t0,t1})=>({
-    title:String(title).slice(0,4096),t0:clamp(t0,0,86400),t1:clamp(Math.max(t0,t1),0,86400)
-  }));
-  return {tracks,markers};
+  if(!validRouting(buses,tracks))throw Error('This project contains unsupported mix routing.');
+  const markers=(state.markers||[]).map(({title,t0,t1,cueKind,cueMode,cueSource})=>{
+    const marker={title:String(title).slice(0,4096),t0:clamp(t0,0,86400),t1:clamp(Math.max(t0,t1),0,86400)};
+    if(cueKind>=1&&cueKind<=4)marker.kind=cueKind;
+    if(cueMode===2){
+      const start=Math.round(marker.t0*RATE),end=Math.round(marker.t1*RATE);
+      const clip=anchors.get(cueSource)?.find(c=>start>=c.at&&start<c.at+c.frames&&end<=c.at+c.frames);
+      if(clip){
+        const linked=attachCue(marker,clip);
+        clip.cueKey=linked.clip.cueKey;
+        return linked.marker;
+      }
+      warnings.add('Some clip notes are pinned at their current time.');
+    }
+    if(cueMode>0)marker.pinned=true;
+    return marker;
+  });
+  const grid={mode:'musical',bpm:state.tempo,beats:state.beats,unit:state.unit,division:'1/4',triplet:false};
+  return {tracks,markers,buses,grid:validGrid(grid)?grid:undefined,warning:[...warnings].join(' ')};
 }
 export function clipAudio(track,c){
   return track.channels.map(ch=>ch.subarray(c.start,c.start+c.frames));
 }
 // Slip edits still need the source outside visible clips. Splice in source
 // order, detaching just the edited clip if another clip uses its samples.
-export function replaceClip(track,index,processed){
+export function replaceClip(track,index,processed,region=null){
   if(track.sourceFX)throw Error(frozenHint);
   if(!track.clips[index]||processed.length!==track.channels.length||!processed[0]?.length||
     processed.some(ch=>ch.length!==processed[0].length||!finiteSamples(ch)))
     throw Error('The effect did not return compatible audio');
   const target=track.clips[index],frames=processed[0].length;
+  if(target.locked&&frames!==target.frames)throw Error('Unlock this clip before changing its duration.');
   if(target.at+frames>86400*RATE)throw Error('The result exceeds the timeline length');
   const shared=track.clips.some((c,i)=>i!==index&&c.start<target.start+target.frames&&target.start<c.start+c.frames);
   const start=shared?track.channels[0].length:target.start;
   const end=shared?start:start+target.frames;
   const delta=frames-(end-start);
-  const clips=track.clips.map((c,i)=>i===index?{...c,start,frames}:
-    {...c,start:c.start>=end?c.start+delta:c.start});
+  const clips=track.clips.map((c,i)=>{
+    const next=i===index?{...c,start,frames}:{...c,start:c.start>=end?c.start+delta:c.start};
+    if(i===index&&shared){
+      next.first=start;next.last=start+frames;
+    }else if(!shared){
+      if(c.first!==undefined&&c.first>=end)next.first=c.first+delta;
+      if(c.last!==undefined&&c.last>=end)next.last=c.last+delta;
+    }
+    if(c.takes){
+      if(i===index)rebaseTakes(c,next,frames-target.frames,region?.start??0,region?.end??target.frames);
+      else rebaseTakes(c,next);
+    }
+    return next;
+  });
   const channels=track.channels.map((ch,k)=>{
     const next=new Float32Array(ch.length+delta);
     next.set(ch.subarray(0,start));
@@ -151,7 +234,7 @@ export function replaceRange(track,index,range,changed,pasted){
     out.set(changed[i],start);
     out.set(source.subarray(end),start+changed[i].length);
     return out;
-  }));
+  }),range);
   if(curve)result.clips[index].curve=curve;
   else delete result.clips[index].curve;
   return result;

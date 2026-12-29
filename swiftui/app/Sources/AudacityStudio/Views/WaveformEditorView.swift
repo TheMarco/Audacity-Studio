@@ -74,6 +74,7 @@ struct WaveformEditorView: View {
     @State private var selEdgeStartT0: Double? = nil
     @State private var selEdgeStartT1: Double? = nil
     @State private var pressPlayheadSnapshot: Double? = nil
+    @State private var heldSelections = [Range<Double>]()
 
     private var activeTrack: TrackModel? { store.selectedTrack }
 
@@ -187,6 +188,7 @@ struct WaveformEditorView: View {
             Spacer(minLength: 6)
 
             HStack(spacing: 6) {
+                WaveSelectionActions(store: store)
                 // Waveform Zoom controls (playhead-anchored!)
                 HStack(spacing: 2) {
                     ProIconButton(systemName: "minus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom Out Waveform (-)") {
@@ -226,6 +228,9 @@ struct WaveformEditorView: View {
                 }
 
                 if store.showSpectralDisplay {
+                    ProIconButton(systemName:"paintbrush.pointed",size:22,iconSize:12,helpText:"Open Spectral Brush") {
+                        store.activeSheet = .spectralBrush
+                    }.disabled(!hasClips || store.telemetry.hasRecordingTake)
                     if compact {
                         Menu { spectralOptions } label: {
                             Image(systemName: "slider.horizontal.3")
@@ -272,6 +277,16 @@ struct WaveformEditorView: View {
                         .frame(width: CGFloat(hi - lo) * scale)
                         .contentShape(Rectangle())
                         .contextMenu {
+                            Button("Punch Recording & Loop Takes…") {
+                                store.selectPart(track,clip)
+                                store.activeSheet = .punchRecording
+                            }.disabled(store.telemetry.hasRecordingTake)
+                            if (clip.takeFolders ?? 0) > 0 {
+                                Button("Choose Takes…") {
+                                    store.selectPart(track,clip)
+                                    store.activeSheet = .takeEditor
+                                }.disabled(store.telemetry.hasRecordingTake)
+                            }
                             Button("Split Stems…") { store.openStemSplit(track: track, clip: clip) }
                                 .disabled(store.telemetry.hasRecordingTake)
                             Button("AI Audio Tools…") { store.openAudioTools(.speech, track: track, clip: clip) }
@@ -476,11 +491,11 @@ struct WaveformEditorView: View {
                                 DragGesture(minimumDistance: 0)
                                     .onChanged { val in
                                         let u = max(0, min(1, Double(val.location.x / max(1, canvasW))))
-                                        store.seek(to: viewT0 + u * viewDur, coalesced: true)
+                                        store.seek(to: store.pictureTime(viewT0 + u * viewDur, bypass: NSEvent.modifierFlags.contains(.option)), coalesced: true)
                                     }
                                     .onEnded { val in
                                         let u = max(0, min(1, Double(val.location.x / max(1, canvasW))))
-                                        store.seek(to: viewT0 + u * viewDur, coalesced: false)
+                                        store.seek(to: store.pictureTime(viewT0 + u * viewDur, bypass: NSEvent.modifierFlags.contains(.option)), coalesced: false)
                                     }
                             )
 
@@ -509,7 +524,7 @@ struct WaveformEditorView: View {
                                         accentColor: accent,
                                         backgroundColor: StudioTheme.bgVoid,
                                         gainScale: verticalScale,
-                                        preview: preview
+                                        preview: store.focusedChannel == .right ? nil : preview
                                     )
                                     if let sliceR {
                                         MetalWaveformView(
@@ -518,7 +533,7 @@ struct WaveformEditorView: View {
                                             accentColor: accent,
                                             backgroundColor: StudioTheme.bgVoid,
                                             gainScale: verticalScale,
-                                            preview: preview
+                                            preview: store.focusedChannel == .left ? nil : preview
                                         )
                                     }
                                 }
@@ -557,18 +572,20 @@ struct WaveformEditorView: View {
                                             .onChanged { val in
                                                 if pressPlayheadSnapshot == nil {
                                                     pressPlayheadSnapshot = store.telemetry.playhead
+                                                    heldSelections = NSEvent.modifierFlags.contains(.command) ? store.waveformSelections : []
                                                 }
-                                                let tA = viewT0 + Double(max(0, min(1, val.startLocation.x / canvasW))) * viewDur
-                                                let tB = viewT0 + Double(max(0, min(1, val.location.x / canvasW))) * viewDur
+                                                let tA = store.pictureTime(viewT0 + Double(max(0, min(1, val.startLocation.x / canvasW))) * viewDur, bypass: NSEvent.modifierFlags.contains(.option))
+                                                let tB = store.pictureTime(viewT0 + Double(max(0, min(1, val.location.x / canvasW))) * viewDur, bypass: NSEvent.modifierFlags.contains(.option))
                                                 if abs(val.translation.width) >= 6 {
                                                     store.setSelection(t0: min(tA, tB), t1: max(tA, tB))
+                                                    store.collectedRanges = heldSelections
                                                 } else if !NSEvent.modifierFlags.contains(.shift) {
                                                     store.seek(to: tB, coalesced: true)
                                                 }
                                             }
                                             .onEnded { val in
                                                 if abs(val.translation.width) < 6 {
-                                                    let tB = viewT0 + Double(max(0, min(1, val.location.x / canvasW))) * viewDur
+                                                    let tB = store.pictureTime(viewT0 + Double(max(0, min(1, val.location.x / canvasW))) * viewDur, bypass: NSEvent.modifierFlags.contains(.option))
                                                     if NSEvent.modifierFlags.contains(.shift) {
                                                         let sel = store.snapshot.selection
                                                         let prevPh = pressPlayheadSnapshot ?? store.telemetry.playhead
@@ -579,10 +596,15 @@ struct WaveformEditorView: View {
                                                     }
                                                     store.seek(to: tB, coalesced: false)
                                                 }
+                                                if !heldSelections.isEmpty && abs(val.translation.width) >= 6 {
+                                                    store.accumulate(store.waveformSelections)
+                                                }
+                                                heldSelections = []
                                                 pressPlayheadSnapshot = nil
                                             }
                                     )
 
+                                OtherRanges(ranges: store.collectedRanges, start: viewT0, span: viewDur, width: canvasW, height: waveH)
                                 // Selection Overlay + Draggable Left/Right Boundary Handles
                                 if store.snapshot.selection.hasTimeRange {
                                     let sel = store.snapshot.selection
@@ -680,8 +702,16 @@ struct WaveformEditorView: View {
                             // Calibrated Per-Channel dB Amplitude Axis (0, -6, -12, -∞, -12, -6, 0 for EACH channel!)
                             VStack(spacing: 1) {
                                 channelAmplitudeAxis(label: isStereo ? "L" : "M", scale: verticalScale)
+                                    .background(store.focusedChannel == .left ? StudioTheme.auditionCyan.opacity(0.24) : .clear)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { if isStereo { store.editingChannel = store.editingChannel == .left ? .both : .left } }
+                                    .help(isStereo ? "Select left channel. Click again for both." : "Mono")
                                 if isStereo {
                                     channelAmplitudeAxis(label: "R", scale: verticalScale)
+                                        .background(store.focusedChannel == .right ? StudioTheme.auditionCyan.opacity(0.24) : .clear)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture { store.editingChannel = store.editingChannel == .right ? .both : .right }
+                                        .help("Select right channel. Click again for both.")
                                 }
                             }
                             .frame(width: axisW, height: waveH)
@@ -789,7 +819,7 @@ struct WaveformEditorView: View {
                                             // Single-click in spectrogram seeks playhead cleanly!
                                             if abs(val.translation.width) < 4 && abs(val.translation.height) < 4 {
                                                 let u = max(0, min(1, Double(val.location.x / max(1, canvasW))))
-                                                let clickT = viewT0 + u * viewDur
+                                                let clickT = store.pictureTime(viewT0 + u * viewDur, bypass: NSEvent.modifierFlags.contains(.option))
                                                 store.focusWaveform(at: clickT)
                                                 store.seek(to: clickT, coalesced: false)
                                             }

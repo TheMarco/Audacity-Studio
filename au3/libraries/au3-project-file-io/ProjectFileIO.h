@@ -125,6 +125,7 @@ public:
     bool UpdateSaved(const TrackList* tracks = nullptr);
     bool SaveProject(const FilePath& fileName, const TrackList* lastSaved);
     bool SaveCopy(const FilePath& fileName);
+    bool SaveTemplate(const FilePath& fileName, const TrackList& setup, const AudacityProject& settings);
 
     wxLongLong GetFreeDiskSpace() const;
 
@@ -237,7 +238,7 @@ private:
     void OnCheckpointFailure();
 
     void WriteXMLHeader(XMLWriter& xmlFile) const;
-    void WriteXML(XMLWriter& xmlFile, const TrackList* tracks = nullptr) /* not override */;
+    void WriteXML(XMLWriter& xmlFile, const TrackList* tracks = nullptr, const AudacityProject* templateSettings = nullptr) /* not override */;
 
     // XMLTagHandler callback methods
     bool HandleXMLTag(const std::string_view& tag, const AttributesList& attrs) override;
@@ -289,7 +290,8 @@ private:
          That list, plus any others, contain tracks whose sample blocks must be kept
       */,
                 bool keepSavedDoc = false, /*!< Copy the stored project doc and keep only the blocks it references */
-                ProjectSerializer* saveDocument = nullptr /*!< Save As writes the journal and returns the committed document */
+                ProjectSerializer* saveDocument = nullptr /*!< Save As writes the journal and returns the committed document */,
+                const AudacityProject* templateSettings = nullptr
                 );
 
     //! Just set stored errors

@@ -7,6 +7,8 @@ struct SidebarPanelsView: View {
     @State private var showAddEffectPopover: Bool = false
     @State private var editingMarkerKey: String? = nil
     @State private var draftMarkerTitle: String = ""
+    @State private var markerSearch = ""
+    @State private var markerKind = -1
     @FocusState private var focusedMarkerKey: String?
     @State private var hoveredTab: SidebarTab?
     @State private var filteringMedia = false
@@ -88,6 +90,7 @@ struct SidebarPanelsView: View {
 
         return VStack(spacing: 0) {
             sectionBar(title: "MEDIA POOL") {
+                ProIconButton(systemName: "play.circle", size: 22, iconSize: 12, helpText: "Preview and Insert Audio") { store.browseMedia() }
                 ProIconButton(systemName: "magnifyingglass", isActive: filteringMedia,
                               size: 22, iconSize: 11, helpText: "Filter media and session tracks") {
                     if filteringMedia { endMediaFilter() }
@@ -171,6 +174,9 @@ struct SidebarPanelsView: View {
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 2)
                                         .background(StudioTheme.bgVoid.opacity(0.65), in: RoundedRectangle(cornerRadius: 3))
+                                }
+                                ProIconButton(systemName: "play.fill", size: 22, iconSize: 10, helpText: "Preview and set In and Out") {
+                                    store.placement = MediaPlacement(files: [item.url], at: store.telemetry.playhead, lane: nil, preview: true)
                                 }
                                 ProIconButton(systemName: "plus", size: 22, iconSize: 10.5, helpText: "Insert at Playhead") {
                                     store.importAudioURL(item.url, targetTrackId: store.selectedTrackId ?? -1, insertTime: store.telemetry.playhead)
@@ -321,6 +327,7 @@ struct SidebarPanelsView: View {
     private func rackContents(targetTrackId: Int64, rack: RealtimeRackModel, targetTitle: String) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
+                EffectChainMenu(store: store, target: targetTrackId, empty: rack.slots.isEmpty)
                 Text(targetTitle)
                     .font(StudioTheme.labelFont)
                     .foregroundStyle(StudioTheme.textPrimary)
@@ -544,6 +551,11 @@ struct SidebarPanelsView: View {
             .filter(\.isLabel)
             .flatMap { tr in (tr.labels ?? []).map { MarkerRowItem(trackId: tr.id, label: $0) } }
 
+        let visible = allLabels.filter { item in
+            (markerSearch.isEmpty || item.label.title.localizedCaseInsensitiveContains(markerSearch)) &&
+                (markerKind < 0 || (item.label.cueKind ?? 0) == markerKind)
+        }.sorted { $0.label.t0 < $1.label.t0 }
+
         return VStack(spacing: 0) {
             sectionBar(title: "MARKERS (\(allLabels.count))") {
                 HStack(spacing: 4) {
@@ -556,21 +568,30 @@ struct SidebarPanelsView: View {
                 }
             }
 
+            HStack(spacing: 5) {
+                TextField("Find markers", text: $markerSearch)
+                    .onSubmit {
+                        if let hit = visible.first { store.jumpToCue(hit.label) }
+                    }
+                Picker("Type", selection: $markerKind) {
+                    Text("All").tag(-1)
+                    ForEach(LabelModel.kinds.indices, id: \.self) { i in Text(LabelModel.kinds[i]).tag(i) }
+                }.labelsHidden().frame(width: 91)
+            }.padding(8)
             ScrollView {
-                VStack(spacing: 5) {
+                LazyVStack(spacing: 5) {
                     if allLabels.isEmpty {
                         Text("No markers yet. Press M or '+' to add a marker.")
                             .font(StudioTheme.captionFont)
                             .foregroundStyle(StudioTheme.textMuted)
                             .padding(16)
                     } else {
-                        ForEach(allLabels) { entry in
+                        if visible.isEmpty { Text("No matching markers").foregroundStyle(.secondary) }
+                        ForEach(visible) { entry in
                             let lbl = entry.label
                             let isEditing = editingMarkerKey == entry.id
                             HStack(spacing: 8) {
-                                Image(systemName: lbl.t1 - lbl.t0 > 0.001 ? "flag.2.crossed.fill" : "flag.fill")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(StudioTheme.soloYellow)
+                                CueMenu(store: store, lane: entry.trackId, marker: lbl)
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     if isEditing {
@@ -614,7 +635,7 @@ struct SidebarPanelsView: View {
                                     let timeStr = (lbl.t1 - lbl.t0 > 0.001)
                                         ? "\(store.formatTime(lbl.t0)) – \(store.formatTime(lbl.t1))"
                                         : store.formatTime(lbl.t0)
-                                    Text(timeStr)
+                                    Text(lbl.kind + " · " + timeStr)
                                         .font(StudioTheme.scaleFont)
                                         .foregroundStyle(StudioTheme.textMuted)
                                         .lineLimit(1)
@@ -679,12 +700,7 @@ struct SidebarPanelsView: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 guard editingMarkerKey != entry.id else { return }
-                                if lbl.t1 - lbl.t0 > 0.001 {
-                                    store.setSelection(t0: lbl.t0, t1: lbl.t1)
-                                } else {
-                                    store.setSelection(t0: lbl.t0, t1: lbl.t0)
-                                }
-                                store.seek(to: lbl.t0)
+                                store.jumpToCue(lbl)
                             }
                         }
                     }

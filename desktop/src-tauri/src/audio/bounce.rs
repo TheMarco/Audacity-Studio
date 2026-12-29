@@ -10,9 +10,15 @@ pub(super) struct Bounce {
     header: Option<Vec<u8>>,
     peak: f32,
 }
+// These are file rates, independent of the connected audio device.
+// Keep in sync with rates in ui/delivery.js.
+pub(super) const WAV_RATES: [u32; 12] = [
+    8000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000,
+];
+
 impl Bounce {
     pub(super) fn new(mut mixer: Mixer, length: u64, rate: u32, bits: u16) -> Result<Self> {
-        if ![44100, 48000, 88200, 96000].contains(&rate)
+        if !WAV_RATES.contains(&rate)
             || ![16, 24, 32].contains(&bits)
             || length == 0
             || length > 86400 * RATE as u64

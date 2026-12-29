@@ -21,8 +21,8 @@ namespace au_studio {
 // capture and hold just the uncommitted tail for the usual Stop/Save retry.
 class RecordingWriter final : public RecordableSequence {
 public:
-    RecordingWriter(std::shared_ptr<WaveTrack> track, std::shared_ptr<WaveClip> clip, AudioIO& io)
-        : mTrack(std::move(track)), mClip(std::move(clip)), mIO(io) {}
+    RecordingWriter(std::shared_ptr<WaveTrack> track, std::shared_ptr<WaveClip> clip, AudioIO& io, size_t limit = 0)
+        : mTrack(std::move(track)), mClip(std::move(clip)), mIO(io), mLimit(limit) {}
 
     sampleFormat GetSampleFormat() const override { return mTrack->GetSampleFormat(); }
     double GetRate() const override { return mTrack->GetRate(); }
@@ -33,6 +33,11 @@ public:
     // Called on the buffer exchange worker, never the device callback.
     bool Append(size_t channel, constSamplePtr data, sampleFormat format, size_t frames,
                 unsigned stride, sampleFormat effective) override {
+        if (mLimit) {
+            if (channel >= 2 || mAccepted[channel] >= mLimit) return false;
+            frames = std::min(frames, mLimit - mAccepted[channel]);
+            mAccepted[channel] += frames;
+        }
         if (!failed()) {
             const auto before = length(channel);
             try {
@@ -115,6 +120,7 @@ private:
     std::shared_ptr<WaveTrack> mTrack;
     std::shared_ptr<WaveClip> mClip;
     AudioIO& mIO;
+    size_t mLimit{}, mAccepted[2]{};
     std::atomic<bool> mFailed{false};
     std::deque<Block> mPending;
     double mFirstDropout = -1;

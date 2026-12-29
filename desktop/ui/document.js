@@ -1,8 +1,8 @@
 // Native file writes stay bounded and sequential. In a regular web browser
 // a Blob supplies the corresponding download without one giant array buffer.
-export async function saveParts(kind,parts,size=null,progress=()=>{},invoke=globalThis.__TAURI__?.core.invoke) {
+export async function saveParts(kind,parts,size=null,progress=()=>{},invoke=globalThis.__TAURI__?.core.invoke,suggestedName,queued=false) {
   const pieces=[];
-  if(invoke&&!await invoke('document_begin',{kind,size}))return false;
+  if(invoke&&!await invoke('document_begin',{kind,size,...(queued?{queued}:{}),...(suggestedName?{suggestedName}:{})}))return false;
   try {
     let count=0,lastYield=performance.now();
     for await(const part of parts){
@@ -29,7 +29,7 @@ export async function saveParts(kind,parts,size=null,progress=()=>{},invoke=glob
     else {
       const a=document.createElement('a');
       a.href=URL.createObjectURL(new Blob(pieces,{type:kind==='zip'?'application/zip':'application/octet-stream'}));
-      a.download=kind==='zip'?'Stems.zip':'Studio.'+kind;
+      a.download=suggestedName||(kind==='zip'?'Stems.zip':'Studio.'+kind);
       document.body.append(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(a.href),60000);
     }

@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum StudioVersion {
-    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.0.12"
+    static let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "4.1.0"
 }
 
 // ============================================================================
@@ -428,6 +428,7 @@ enum SidebarTab: String, CaseIterable, Identifiable, Codable {
 enum BottomDockTab: String, CaseIterable, Identifiable, Codable {
     case mixer    = "Mixer"
     case analysis = "Meters & Scope"
+    case picture = "Picture"
     var id: String { rawValue }
 }
 
@@ -458,6 +459,8 @@ struct ProjectSnapshot: Codable {
     var timeSigLower: Int = 4
     var duration: Double = 0
     var masterGainDb: Float = 0
+    var buses: String?
+    var picture: String?
     var hasNoiseProfile: Bool = false
     var dirty: Bool = false
     var selection: SelectionModel = SelectionModel()
@@ -521,6 +524,12 @@ struct TrackModel: Codable, Identifiable, Equatable {
     var channels: Int?
     var sampleRate: Double?
     var gainDb: Float?
+    var duckSettings: String? = nil
+    var voiceKey: String? = nil
+    var route: String? = nil
+    var frozenUntil: Double? = nil
+    var extraTail: Double? = nil
+    var routedEnd: Double? = nil
     var pan: Float?
     var mute: Bool?
     var solo: Bool?
@@ -545,6 +554,15 @@ struct ClipModel: Codable, Identifiable, Equatable {
     var stretchRatio: Double
     var centShift: Int
     var colorIndex: Int
+    var inheritsTrackColor: Bool? = nil
+    var sourceName: String? = nil
+    var transitionShape: Int? = nil
+    var muted: Bool? = nil
+    var timeLocked: Bool? = nil
+    var loopCell: Bool? = nil
+    var clipRack: String? = nil
+    var takeFolders: Int? = nil
+    var groupId: Int64? = nil
     var version: Int64
     var envelope: [EnvelopePointModel]
     var envelopeStartGain: Double?
@@ -575,6 +593,13 @@ struct EnvelopePointModel: Codable, Identifiable, Equatable {
 }
 
 struct LabelModel: Codable, Identifiable, Equatable {
+    static let kinds = ["Marker", "Chapter", "Note", "Speech", "Repair"]
+    var cueKind: Int?
+    var cueMode: Int?
+    var kind: String {
+        let i = cueKind ?? 0
+        return Self.kinds.indices.contains(i) ? Self.kinds[i] : Self.kinds[0]
+    }
     var id: Int64
     var t0: Double
     var t1: Double
@@ -871,6 +896,28 @@ enum ActiveStudioSheet: Identifiable {
     case loudness
     case mcpStudio
     case agentHub
+    case deliveryQueue
+    case matchFiles
+    case selectionStatistics
+    case commands
+    case transition(JoinPoint)
+    case pasteSpecial
+    case documents
+    case speechReview
+    case ducking
+    case syncWaveforms
+    case clipLoop
+    case repairReview
+    case spectralBrush
+    case fitBed
+    case clipInserts
+    case freezeTrack
+    case mixDesk
+    case writeAutomation
+    case recordingInputs
+    case metronome
+    case punchRecording
+    case takeEditor
     case exportAudio
     case importRaw
     case metadata
@@ -890,6 +937,28 @@ enum ActiveStudioSheet: Identifiable {
         case .loudness:      return "loudness"
         case .mcpStudio:     return "mcpStudio"
         case .agentHub:      return "agentHub"
+        case .deliveryQueue: return "deliveryQueue"
+        case .matchFiles: return "matchFiles"
+        case .selectionStatistics: return "selectionStatistics"
+        case .commands: return "commands"
+        case .transition(let point): return "transition_\(point.id)"
+        case .pasteSpecial: return "pasteSpecial"
+        case .documents: return "documents"
+        case .speechReview: return "speechReview"
+        case .ducking: return "ducking"
+        case .syncWaveforms: return "syncWaveforms"
+        case .clipLoop: return "clipLoop"
+        case .repairReview: return "repairReview"
+        case .spectralBrush: return "spectralBrush"
+        case .fitBed: return "fitBed"
+        case .clipInserts: return "clipInserts"
+        case .freezeTrack: return "freezeTrack"
+        case .mixDesk: return "mixDesk"
+        case .writeAutomation: return "writeAutomation"
+        case .recordingInputs: return "recordingInputs"
+        case .metronome: return "metronome"
+        case .punchRecording: return "punchRecording"
+        case .takeEditor: return "takeEditor"
         case .exportAudio:   return "exportAudio"
         case .importRaw:     return "importRaw"
         case .metadata:      return "metadata"

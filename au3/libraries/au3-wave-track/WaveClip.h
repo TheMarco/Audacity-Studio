@@ -832,7 +832,7 @@ public:
      @param ii identifies the channel
      @pre `ii < NChannels()`
      */
-    void WriteXML(size_t ii, XMLWriter& xmlFile) const;
+    void WriteXML(size_t ii, XMLWriter& xmlFile, bool render = false, bool take = false) const;
 
     // AWD, Oct 2009: for pasting whitespace at the end of selection
     bool GetIsPlaceholder() const { return mIsPlaceholder; }
@@ -840,12 +840,42 @@ public:
 
     void SetName(const wxString& name);
     const wxString& GetName() const;
+    // Shared by split halves, distinct for independent duplicates.
+    // Alternate recordings live outside the timeline. A take stores its
+    // contiguous passes and the original selection as immutable sample blocks.
+    // A take's anchor is in the owning clip's untrimmed sample coordinates.
+    // Keep this independent of the opaque comp data so sequence splices can
+    // move it atomically, with no JSON dependency on the audio thread.
+    struct TakeAnchor {
+        long long start{-1}, frames{0};
+        bool detached{false};
+    };
+    TakeAnchor StudioAnchor() const noexcept { return mTakeAnchor; }
+    void SetStudioAnchor(TakeAnchor anchor) noexcept { mTakeAnchor = anchor; }
+    const WaveClipHolders& StudioTakes() const { return mStudioTakes; }
+    WaveClipHolders& StudioTakes() { return mStudioTakes; }
+    const wxString& StudioComp() const { return mStudioComp; }
+    void SetStudioComp(wxString value) { mStudioComp = std::move(value); }
+    const wxString& GetStudioRack() const { return mStudioRack; }
+    void SetStudioRack(wxString settings) { mStudioRack = std::move(settings); }
+    bool IsLoopCell() const { return mLoopCell && mGroupId >= 0; }
+    void SetLoopCell(bool loop) { mLoopCell = loop; }
+    const wxString& CueSource() const { return mCueSource; }
+    void SetCueSource(const wxString& value) { mCueSource = value; }
+    const wxString& GetSourceName() const { return mSourceName; }
+    void SetSourceName(const wxString& name) { mSourceName = name; }
 
     int64_t GetGroupId() const;
     void SetGroupId(int64_t id);
 
     void SetColorIndex(int colorIndex);
     int GetColorIndex() const;
+    int TransitionShape() const noexcept { return mTransitionShape; }
+    void SetTransitionShape(int value) noexcept { mTransitionShape = value; }
+    bool IsClipMuted() const noexcept { return mClipMuted; }
+    void SetClipMuted(bool value) noexcept { mClipMuted = value; }
+    bool IsTimeLocked() const noexcept { return mTimeLocked; }
+    void SetTimeLocked(bool value) noexcept { mTimeLocked = value; }
 
     //! Selection state for clip selection persistence
     void SetSelected(bool selected);
@@ -983,9 +1013,11 @@ private:
          @param clip_t1 t1 clamped to previous play region
          */
         ClearSequenceFinisher(WaveClip* pClip,
-                              double t0, double t1, double clip_t0, double clip_t1) noexcept
+                              double t0, double t1, double clip_t0, double clip_t1,
+                              long long start, long long removed) noexcept
             : pClip{pClip}
             , t0{t0}, t1{t1}, clip_t0{clip_t0}, clip_t1{clip_t1}
+            , start{start}, removed{removed}
         {}
         ClearSequenceFinisher& operator =(ClearSequenceFinisher&& other)
         {
@@ -995,13 +1027,18 @@ private:
         }
 
         ~ClearSequenceFinisher() noexcept;
-        void Commit() noexcept { committed = true; }
+        void Commit() noexcept {
+            if (pClip && !committed)
+                pClip->SpliceStudioTakes(start, removed, 0);
+            committed = true;
+        }
 
     private:
         ClearSequenceFinisher&
         operator =(const ClearSequenceFinisher& other) = default;
         WaveClip* pClip{};
         double t0{}, t1{}, clip_t0{}, clip_t1{};
+        long long start{}, removed{};
         bool committed = false;
     };
 
@@ -1068,10 +1105,21 @@ private:
     bool mIsPlaceholder { false };
 
     wxString mName;
+    wxString mSourceName;
+    wxString mStudioRack;
+    void SpliceStudioTakes(long long first, long long removed, long long inserted) noexcept;
+    TakeAnchor mTakeAnchor;
+    WaveClipHolders mStudioTakes;
+    wxString mStudioComp;
+    bool mLoopCell = false;
+    wxString mCueSource;
 
     int64_t mGroupId = -1;
 
     int mColorIndex = 0;
+    int mTransitionShape = -1; // -1 is ordinary audio. Low and high bits store the fade laws.
+    bool mClipMuted = false;
+    bool mTimeLocked = false;
 
     bool mSelected{ false };
 };

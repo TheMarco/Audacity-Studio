@@ -1000,7 +1000,8 @@ bool ProjectFileIO::CopyTo(const FilePath& destpath,
                            bool prune /* = false */,
                            const std::vector<const TrackList*>& tracks /* = {} */,
                            bool keepSavedDoc /* = false */,
-                           ProjectSerializer* saveDocument /* = nullptr */)
+                           ProjectSerializer* saveDocument /* = nullptr */,
+                           const AudacityProject* templateSettings)
 {
     using namespace BasicUI;
 
@@ -1048,7 +1049,7 @@ bool ProjectFileIO::CopyTo(const FilePath& destpath,
     auto& doc = saveDocument ? *saveDocument : localDocument.emplace();
     if (!keepSavedDoc) {
         WriteXMLHeader(doc);
-        WriteXML(doc, tracks.empty() ? nullptr : tracks[0]);
+        WriteXML(doc, tracks.empty() ? nullptr : tracks[0], templateSettings);
     }
 
     auto db = DB();
@@ -1237,9 +1238,9 @@ bool ProjectFileIO::CopyTo(const FilePath& destpath,
             }
         }
 
-        // Copy the project journal. Columns are named for the same reason as
-        // in the sampleblocks copy above.
-        if (sqlite3_exec(db,
+        // Templates have no prior saves. Copying the source journal would
+        // reveal the old project and reference deliberately discarded blocks.
+        if (!templateSettings && sqlite3_exec(db,
                          "INSERT INTO outbound.project_history"
                          "  (generation, saved_at, dict, doc)"
                          "  SELECT generation, saved_at, dict, doc"
@@ -1951,7 +1952,7 @@ void ProjectFileIO::WriteXMLHeader(XMLWriter& xmlFile) const
 }
 
 void ProjectFileIO::WriteXML(XMLWriter& xmlFile,
-                             const TrackList* tracks /* = nullptr */)
+                             const TrackList* tracks /* = nullptr */, const AudacityProject* templateSettings)
 // may throw
 {
     // Prevent the recording from changing the sequences during serialization
@@ -1968,7 +1969,7 @@ void ProjectFileIO::WriteXML(XMLWriter& xmlFile,
     xmlFile.WriteAttr(wxT("version"), wxT(AUDACITY_FILE_FORMAT_VERSION));
     xmlFile.WriteAttr(wxT("audacityversion"), AUDACITY_VERSION_STRING);
 
-    ProjectFileIORegistry::Get().CallWriters(proj, xmlFile);
+    ProjectFileIORegistry::Get().CallWriters(templateSettings ? *templateSettings : proj, xmlFile);
 
     tracklist.Any().Visit([&](const Track& t) {
         if (t.GetId() == TrackId {}) {
@@ -1982,7 +1983,7 @@ void ProjectFileIO::WriteXML(XMLWriter& xmlFile,
 
     // A recovery snapshot follows the live tracks, including unsaved edits
     // to the master rack. A saved track snapshot has its own rack copy.
-    const auto& master = &tracklist == &TrackList::Get(proj)
+    const auto& master = templateSettings || &tracklist == &TrackList::Get(proj)
                          ? RealtimeEffectList::Get(proj)
                          : SavedMasterEffectList::Get(proj).List();
     master.WriteXML(xmlFile);
@@ -2568,6 +2569,14 @@ bool ProjectFileIO::SaveProject(
     SetProjectTitle();
 
     return true;
+}
+
+// Serialize a filtered track list, excluding its unused blocks while
+// retaining the current master rack. Never alter the caller's saved state.
+bool ProjectFileIO::SaveTemplate(const FilePath& fileName, const TrackList& setup, const AudacityProject& settings)
+{
+    return CopyTo(fileName, TranslatableString("project-file-io", "Saving template"),
+                  false, true, { &setup }, false, nullptr, &settings);
 }
 
 bool ProjectFileIO::SaveCopy(const FilePath& fileName)

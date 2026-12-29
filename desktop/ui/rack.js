@@ -118,11 +118,26 @@ export function connectRack(ctx,source,rack,dest){
   source.connect(dest);
 }
 
-export function rackEditor(target,track,master,onChange){
+let copiedRack;
+export function rackEditor(target,track,master,onChange,clip){
   const d=document.querySelector('#rack-dialog'),tabs=d.querySelectorAll('[data-rack]');
   const add=d.querySelector('select'),list=d.querySelector('.rack-slots');
-  let racks={track:track.rack??[],master},active=target;
-  const change=rack=>{armed=null;racks[active]=rack;onChange(active,rack);draw()};
+  let racks={track:track.rack??[],master,clip:clip?.rack??[]},active=target;
+  let bypass=!!clip?.bypass;
+  const controls=d.querySelector('#rack-clip-controls'),toggle=d.querySelector('#rack-clip-bypass');
+  if(toggle)toggle.onclick=()=>{bypass=!bypass;onChange('clip',racks.clip,bypass);draw()};
+  for(const tab of tabs)if(tab.dataset.rack==='clip')tab.disabled=!clip;
+  const room=d.querySelector('#rack-room');
+  if(room){
+    const mix=d.querySelector('#room-mix'),decay=d.querySelector('#room-decay');
+    mix.value=Math.round((track.room?.mix??0)*100);
+    decay.value=track.room?.decay??1.5;
+    mix.onchange=decay.onchange=()=>{
+      if(mix.value&&decay.value&&mix.checkValidity()&&decay.checkValidity())
+        onChange('room',{mix:mix.valueAsNumber/100,decay:decay.valueAsNumber});
+    };
+  }
+  const change=rack=>{if(active==='clip'&&!rack.length)bypass=false;armed=null;racks[active]=rack;onChange(active,rack,active==='clip'?bypass:undefined);draw()};
   add.replaceChildren(new Option('Add effect…',''),...Object.entries(types).map(([key,[label]])=>new Option(label,key)));
   add.onchange=()=>{if(add.value)change([...racks[active],slot(add.value)])};
   for(const tab of tabs)tab.onclick=()=>{active=tab.dataset.rack;armed=null;say('');renderSaved();draw()};
@@ -162,6 +177,30 @@ export function rackEditor(target,track,master,onChange){
     }
   });
   const userRow=document.createElement('div');userRow.className='rack-user-row';
+  const transfer=document.createElement('div');
+  transfer.className='flex';
+  function rackAction(name,action){
+    const button=document.createElement('button');
+    button.textContent=name;button.type='button';button.onclick=action;transfer.append(button);
+    return button;
+  }
+  function appendRack(slots){
+    const next=[...racks[active],...cloneRack(slots)];
+    if(!validRack(next)){say('This chain would exceed 16 inserts.');return}
+    say('');change(next);
+  }
+  const copy=rackAction('Copy rack',()=>{copiedRack=cloneRack(racks[active]);armed=null;say('Rack copied');sync()});
+  const paste=rackAction('Paste rack',()=>{
+    if(racks[active].length&&armed!=='paste'){armed='paste';sync();return}
+    say('');change(cloneRack(copiedRack));
+  });
+  const append=rackAction('Append copied',()=>appendRack(copiedRack));
+  painters.push(()=>{
+    copy.disabled=!racks[active].length;
+    paste.disabled=append.disabled=!copiedRack;
+    paste.textContent=armed==='paste'?'Replace rack? Click again':'Paste rack';
+  });
+  presetBox.append(transfer);
   const nameLabel=document.createElement('label');
   nameLabel.append('Chain name ');
   const nameInput=document.createElement('input');
@@ -240,15 +279,24 @@ export function rackEditor(target,track,master,onChange){
         if(!removeChain(store,name))say('Could not delete. Storage is unavailable.');
         renderSaved();sync();
       };
-      li.append(apply,del);savedList.append(li);
+      const plus=document.createElement('button');
+      plus.type='button';plus.title='Append '+name;plus.textContent='Append';
+      plus.onclick=()=>appendRack(rack);
+      li.append(apply,plus,del);savedList.append(li);
     }
     sync();
   }
   renderSaved();
   function draw(){
     const rack=racks[active];
+    if(room)room.hidden=active!=='track';
+    if(controls){
+      controls.hidden=active!=='clip';
+      toggle.disabled=!rack.length;toggle.textContent=bypass?'Enable clip FX':'Bypass clip FX';
+      toggle.setAttribute('aria-pressed',String(bypass));
+    }
     add.value='';add.disabled=rack.length>=16;
-    d.querySelector('output').textContent=(active==='track'?track.name:'Master bus')+' · '+rack.length+' / 16';
+    d.querySelector('output').textContent=(active==='clip'?(clip?.label||'Selected clip'):active==='track'?track.name:'Master bus')+' · '+rack.length+' / 16';
     for(const tab of tabs)tab.setAttribute('aria-pressed',String(tab.dataset.rack===active));
     list.replaceChildren();
     if(!rack.length)list.textContent='Add a filter, EQ or trim. Effects run from top to bottom.';
@@ -278,7 +326,7 @@ export function rackEditor(target,track,master,onChange){
           if(input.checkValidity()){
             const updated={...s,[key]:input.valueAsNumber};
             racks[active]=racks[active].map((e,j)=>j===i?{...e,[key]:updated[key]}:e);
-            onChange(active,racks[active]);
+            onChange(active,racks[active],active==='clip'?bypass:undefined);
           }else input.value=racks[active][i][key];
         };
         input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();input.blur()}};

@@ -22,7 +22,7 @@ export function correlation(left,right){
   return l&&r?Math.max(-1,Math.min(1,dot/Math.sqrt(l*r))):null;
 }
 
-export function createMixer({linkSlider,toggle,choose,color}){
+export function createMixer({linkSlider,toggle,choose,color,dragTrack,bindSolo}){
   const panel=document.querySelector('#deck'), strips=document.querySelector('#strips');
   const scope=document.querySelector('#scope'), display=scope.querySelector('canvas');
   const ctx=display.getContext('2d');
@@ -96,6 +96,7 @@ export function createMixer({linkSlider,toggle,choose,color}){
       [fader.min,fader.max]=gainRange(t);
       labelStrip(strip,t.name);
       strip.querySelector('.strip-name').onclick=()=>choose(i);
+      dragTrack?.(strip.querySelector('.strip-name'),strip,i);
       for(const key of ['gain','pan']){
         const slider=strip.querySelector('.strip-'+key);
         linkSlider(slider,i,key);
@@ -103,7 +104,8 @@ export function createMixer({linkSlider,toggle,choose,color}){
       for(const key of ['mute','solo']){
         const btn=strip.querySelector('.'+key);
         btn.setAttribute('aria-pressed',String(t[key]));
-        btn.onclick=()=>toggle(i,key);
+        if(key==='solo'&&bindSolo)bindSolo(btn,i);
+        else btn.onclick=e=>toggle(i,key,e);
       }
       return strip;
     });
@@ -155,6 +157,6 @@ export function createMixer({linkSlider,toggle,choose,color}){
     ctx.restore();
   }
   const reset=()=>{peak=0;last=0;draw(null)};
-  document.querySelector('#master button[title]').onclick=reset;
+  document.querySelector('#master button[title="Clear peak hold"]').onclick=reset;
   return {build,select,sync,draw,reset};
 }

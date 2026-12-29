@@ -60,6 +60,23 @@ final class AudioComparison {
         if resume { toggle() }
     }
 
+    func audition(_ samples: [Float], channels: Int, rate: Int) throws {
+        guard channels == 1 || channels == 2, !samples.isEmpty, samples.count % channels == 0 else {
+            throw StemFailure("The preview has no audio.")
+        }
+        pause()
+        before = nil
+        after = nil
+        useResult = false
+        scratch = try AudioWorker()
+        let n = samples.count / channels
+        try samples.withUnsafeBufferPointer { pcm in
+            let l = pcm.baseAddress!
+            try load(l, channels == 1 ? l : l.advanced(by: n), n, rate, wet: false)
+        }
+        toggle()
+    }
+
     private func load(_ left: UnsafePointer<Float>, _ right: UnsafePointer<Float>,
                       _ n: Int, _ rate: Int, wet: Bool) throws {
         guard let directory = scratch?.directory,

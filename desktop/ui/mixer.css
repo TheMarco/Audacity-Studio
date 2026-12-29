@@ -28,3 +28,70 @@
 #scope canvas{background:#101216;height:calc(100% - 24px);width:100%;max-width:920px;border-radius:7px}
 #scope output{white-space:pre}
 @media(max-width:1100px){footer #edition{display:none}body>footer{gap:5px;padding-inline:7px}}
+.monitor-controls{display:flex;gap:4px}
+#master .monitor-controls button{padding:3px 7px;font-size:11px}
+#master .monitor-controls [aria-pressed=true],#monitor-reset,.solo.listening{background:#ffc861;color:#15171a}
+#monitor-reset[hidden]{display:none}
+#mix-desk{width:min(832px,94vw);max-height:92vh;overflow:auto}
+#mix-desk [hidden]{display:none}
+#mix-desk .flex{gap:9px}
+#mix-desk .flex+div,#mix-desk section{margin-top:14px}
+#mix-desk .note{margin:10px 0;color:#acb4c2;font-size:12px;line-height:1.4}
+#mix-desk .route-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:5px 0;padding:9px;background:#1b1d22;border-radius:7px}
+#mix-desk .route-row input[type=text],#mix-desk .track-label{width:148px;min-width:92px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#mix-desk select{max-width:183px}
+#mix-desk input[type=range]{flex:1;min-width:75px;accent-color:#46c9b1}
+#mix-desk .send-row{flex-basis:100%;display:flex;gap:10px;align-items:center;margin:0 0 0 12px}
+#mix-desk output{min-width:76px;font:12px var(--mono);color:#cad9e3;text-align:right}
+#mix-desk meter{height:12px;width:130px;accent-color:#44bbb2}
+#mix-desk #auto-track{flex:1;max-width:unset;min-width:95px}
+#mix-desk #auto-arm[aria-pressed=true],#mix-desk .bus-mute[aria-pressed=true]{background:#c34356;color:white}
+#mix-desk .bus-solo[aria-pressed=true]{background:#ffc75b;color:#141619}
+#mix-desk #auto-plot{display:block;background:#14161b;border-radius:7px;touch-action:none;cursor:crosshair;width:100%;height:clamp(134px,29vh,244px);margin:10px 0}
+#mix-desk #auto-readout{color:#5fdfcc}
+#mix-desk #bus-message{color:#ffba79;font-size:12px}
+#mix-desk #bus-message:empty{min-height:4px}
+#mix-desk :is(#auto-tab,#bus-tab)[aria-pressed=true]{background:#425265}
+#bus-page,#auto-page{max-height:calc(90vh - 182px);overflow:auto;padding-right:5px}
+
+#record-setup{font-size:12px;padding:5px 3px;color:#c2cbd4;min-width:17px;margin-left:-5px}
+.channel .arm-input[aria-pressed=true]{background:#d53d53;color:white}
+#input-patch{width:min(94vw,596px)}
+#input-patch .note{font-size:13px;color:#bec1c9;line-height:1.45}
+#patch-list{max-height:41vh;overflow:auto;margin:14px 0}
+#patch-list .flex{padding:5px 2px}
+#patch-list select:last-of-type{flex:1;min-width:92px}
+#input-meters:not([hidden]){display:flex;gap:14px;align-items:center;background:#17191e;color:#d7dfe9;overflow:auto;padding:8px 18px;flex-shrink:0}
+#input-meters label{display:flex;flex-direction:column;gap:4px;min-width:98px;font:11px var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#input-meters meter{height:11px;width:100%}
+
+#metronome[aria-pressed=true]{color:#80eece;background:#183f3c}
+#click-settings{width:min(94vw,460px)}
+#click-settings label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#click-settings>label{margin:14px 0}
+#click-settings select,#click-settings input[type=number]{min-height:30px}
+#click-bpm{width:78px}#click-beats{width:54px}#click-unit{width:62px}
+#click-settings .note{line-height:1.4;color:#bec1c9;font-size:13px}
+#click-detail{color:#83e3cc}
+#click-level-db{min-width:52px;font:12px var(--mono)}
+#punch-dialog{width:min(94vw,490px)}
+#punch-dialog>.flex,#takes-dialog>.flex{margin:10px 0}
+#punch-dialog input[type=number]{width:70px;padding:5px 8px}
+#punch-dialog .note,#takes-dialog .note{font-size:13px;color:#bdc2cb;line-height:1.45}
+#punch-summary{color:#88e5d0}
+#punch-summary.invalid,#takes-note{color:#ffc780}
+#takes-dialog{width:min(94vw,775px)}
+#takes-dialog label{display:flex;align-items:center;gap:10px}
+#takes-dialog select{padding:5px}
+#takes-ms{width:48px;font:12px var(--mono)}
+#takes-times{padding:0 10px 0 99px;justify-content:space-between;font:12px var(--mono);color:#c9cfdb}
+#takes-fields[hidden]{display:none}
+#takes-fields{flex-wrap:wrap;margin:8px 0;font-variant-numeric:tabular-nums}
+#takes-fields input{width:116px}
+#takes-precise{padding:3px 8px;font-size:12px}
+#takes-rows{max-height:min(42vh,380px);overflow-y:auto;padding-right:8px}
+.take-lane{display:flex;gap:10px;align-items:center;margin-bottom:6px}
+.take-lane button{width:88px;flex-shrink:0}
+.take-lane canvas{height:54px;flex:1;min-width:0;border-radius:6px;cursor:crosshair;touch-action:none}
+#takes-dialog #takes-join{width:127px}
+#takes-note{min-height:16px;font-size:13px;line-height:1.35}

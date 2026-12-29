@@ -1,8 +1,10 @@
 #include "audacity_engine.h"
 #include "test_workspace.h"
+#include "../../../au3/libraries/au3-audio-io/DeviceMonitor.h"
 
 #include <rapidjson/document.h>
 #include <sqlite3.h>
+#include <sstream>
 #include <QDataStream>
 #include <QProcess>
 #include <QStandardPaths>
@@ -101,6 +103,10 @@ static int checkMetadata(const fs::path& dir) {
         return tags.HasMember("ARTIST") && tags["ARTIST"] == "Déjà vu"
             && tags.HasMember("Custom") && tags["Custom"] == "🎵";
     };
+    const auto picture = R"({"id":"test","label":"Clap & Cut","rate":"ntsc24","offset":86401})";
+    CHECK(au_project_set_picture(picture));
+    CHECK(au_project_set_picture(""));
+    CHECK(au_history_undo() && snapshot()["picture"] == picture);
     CHECK(au_tags_set_json(first));
     CHECK(au_project_save_as(file.c_str()));
     CHECK(au_tags_set_json(first) && !snapshot()["dirty"].GetBool());
@@ -112,7 +118,8 @@ static int checkMetadata(const fs::path& dir) {
     CHECK(au_history_undo() && parse(au_tags_get_json()).ObjectEmpty());
     CHECK(au_history_redo() && hasFirst());
     CHECK(au_history_redo() && parse(au_tags_get_json())["TITLE"] == "New");
-    CHECK(au_project_new(48000) && au_project_open(file.c_str()) && hasFirst());
+    CHECK(au_project_new(48000) && snapshot()["picture"] == "");
+    CHECK(au_project_open(file.c_str()) && hasFirst() && snapshot()["picture"] == picture);
     const auto mp3 = dir / "Metadata.mp3";
     CHECK(au_tags_set_json(R"({"ARTIST":"Déjà vu","Custom":"🎵","Second":"Other","COMMENTS":"First take"})"));
     CHECK(au_export_audio(mp3.c_str(), "MP3", 48000, 1, false, 0, 0, nullptr));
@@ -162,7 +169,702 @@ static int pcmDepth(const fs::path& path) {
     return static_cast<unsigned char>(header[chunk + (aiff ? 15 : 22)]);
 }
 
+static int checkFitToTime(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    AUClipRef refs[2]{};
+    const auto trim=R"({"bypass":false,"slots":[{"type":"gain","db":-12,"hz":0,"q":1,"bypass":false}]})";
+    float tails[2][128]{};
+    for (int i=0;i<2;++i) {
+        auto id=au_track_add_wave("Guide",1,48000);
+        CHECK(au_effect_apply_targeted("builtin:Tone",id,0,6,-1,-1,R"({"Frequency":440,"Amplitude":0.5})"));
+        refs[i]={id,snapshot()["tracks"][i]["clips"][0]["id"].GetInt64()};
+        CHECK(au_clip_rack(id,refs[i].clip_id,trim,false));
+        float right[128]{};
+        CHECK(au_clip_edit_range(id,refs[i].clip_id,6*48000-128,tails[i],right,128)==128);
+    }
+    CHECK(!au_fit_bed(refs,2,3,3.1,false));
+    CHECK(au_fit_bed(refs,2,4.25,1.5,false));
+    auto s=snapshot();
+    CHECK(s["duration"].GetDouble()==4.25);
+    CHECK(s["tracks"][2]["labels"][0]["t0"].GetDouble()==1.5);
+    // The blend must not jump back to full volume for just 20 ms.
+    const auto path=dir/"fitted-with-gain.wav";
+    CHECK(au_track_set_selected(refs[0].track_id,true) && au_track_set_selected(refs[1].track_id,false));
+    CHECK(au_export_audio_ex(path.c_str(),"WAV",48000,1,true,true,1.34,1.66,"{}"));
+    const double peak=parse(au_measure_audio_json(path.c_str(),nullptr,0,0))["stats"][0]["peak"].GetDouble();
+    std::cout<<"Fitted -12dB seam peak "<<peak<<"\n";
+    CHECK(std::abs(peak-.1256)<.002);
+    for (int i=0;i<2;++i) {
+        auto& clips=s["tracks"][i]["clips"];
+        CHECK(clips.Size()==3);
+        for (int k=0;k<3;++k) {
+            CHECK(clips[k]["groupId"].GetInt64()>=0);
+            CHECK(clips[k].HasMember("clipRack") && clips[k]["clipRack"]==trim);
+            CHECK(clips[k]["groupId"].GetInt64()==s["tracks"][0]["clips"][k]["groupId"].GetInt64());
+        }
+        auto& last=clips[2];
+        const int n=int(std::llround(last["duration"].GetDouble()*48000));
+        float tail[128]{},right[128]{};
+        CHECK(au_clip_edit_range(refs[i].track_id,last["id"].GetInt64(),n-128,tail,right,128)==128);
+        CHECK(std::equal(tail,tail+128,tails[i]));
+    }
+    CHECK(au_history_undo());
+    s=snapshot();
+    CHECK(s["duration"].GetDouble()==6 && s["tracks"].Size()==2);
+    for (int i=0;i<2;++i) refs[i].clip_id=s["tracks"][i]["clips"][0]["id"].GetInt64();
+    CHECK(au_fit_bed(refs,2,8,4,false));
+    CHECK(snapshot()["duration"].GetDouble()==8);
+    return 0;
+}
+
+static int checkMixGraph(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    const auto a = au_track_add_wave("Host",1,48000), b = au_track_add_wave("Guest",1,48000);
+    for (auto id : {a,b})
+        CHECK(au_effect_apply_targeted("builtin:Tone",id,0,3,-1,-1,R"({"Frequency":440,"Amplitude":0.25})"));
+    const auto configure = [&](bool pre, bool mute, bool solo, double wet, int output, bool write) {
+        const auto truth = [](bool b) { return b ? "true" : "false"; };
+        std::ostringstream text;
+        text << R"({"buses":[{"id":1,"name":"Dialogue","gain":-6.0206,"mute":false,"solo":false,"output":)"
+             << output << R"(},{"id":2,"name":"Room","gain":0,"output":0,"mute":)" << truth(mute)
+             << R"(,"solo":)" << truth(solo) << R"(,"room":{"mix":)" << wet << R"(,"decay":1.5}}],"tracks":[)";
+        for (auto id : {a,b}) {
+            if (id == b) text << ',';
+            text << R"({"id":)" << id << R"(,"route":{"output":1,"sends":[{"bus":2,"pre":)" << truth(pre)
+                 << R"(,"gain":-6.0206}])";
+            if (write) text << R"(,"pan":[[0,-1],[1,-1],[2,1]],"trim":[[0,0],[1,0],[2,-6.0206]])";
+            text << "}}";
+        }
+        text << "]}";
+        return au_mix_configure(text.str().c_str(),false,0,0);
+    };
+    int renders = 0;
+    const auto peak = [&](double t, int channel) {
+        auto path = dir / ("submix-" + std::to_string(++renders) + ".wav");
+        if (!au_export_audio_ex(path.c_str(),"WAV",48000,2,true,false,t,t+.25,R"({"bitDepth":32})")) return -1.;
+        return parse(au_measure_audio_json(path.c_str(),nullptr,0,0))["stats"][channel]["peak"].GetDouble();
+    };
+    CHECK(!configure(false,false,false,0,1,false)); // reject feedback without changing any routes
+    CHECK(!snapshot()["tracks"][0].HasMember("route"));
+    CHECK(configure(false,true,false,0,0,false));
+    CHECK(std::abs(peak(0,0)-.25)<.001);
+    CHECK(au_history_undo() && std::abs(peak(0,1)-.5)<.001);
+    CHECK(au_history_redo() && std::abs(peak(0,0)-.25)<.001);
+    CHECK(au_track_set_gain_db(a,-6.0206) && au_track_set_gain_db(b,-6.0206));
+    CHECK(configure(false,false,false,0,0,false) && std::abs(peak(.5,1)-.25)<.001);
+    CHECK(configure(true,false,false,0,0,false) && std::abs(peak(.5,1)-.375)<.001);
+    CHECK(configure(true,false,true,0,0,false) && std::abs(peak(.5,1)-.25)<.001);
+    CHECK(configure(true,false,true,1,0,false));
+    const auto room = peak(0,0);
+    CHECK(room>.008 && std::abs(room-.25)>.002);
+    const auto withRoom = dir/"return.wav";
+    CHECK(au_export_audio_ex(withRoom.c_str(),"WAV",48000,2,false,false,0,0,"{}"));
+    CHECK(parse(au_measure_audio_json(withRoom.c_str(),nullptr,0,0))["frames"].GetInt()==261600);
+    CHECK(std::abs(snapshot()["duration"].GetDouble()-5.45)<.00001);
+    CHECK(configure(true,false,false,1,2,false)); // send and main reach one return
+    CHECK(std::abs(snapshot()["duration"].GetDouble()-5.45)<.00001);
+    CHECK(configure(true,true,false,1,0,true));
+    CHECK(snapshot()["duration"].GetDouble()==3.);
+    CHECK(peak(.5,1)<.001 && std::abs(peak(.5,0)-.125)<.001);
+    CHECK(peak(2.5,0)<.001 && std::abs(peak(2.5,1)-.0625)<.001);
+    CHECK(!au_mix_configure(R"({"buses":[],"tracks":[]})",false,0,0));
+    CHECK(au_track_freeze(b,0));
+    CHECK(peak(2.5,0)<.001 && std::abs(peak(2.5,1)-.0625)<.001);
+    const auto file = dir / "Voices.aup3";
+    CHECK(au_project_save_as(file.c_str()) && au_project_new(48000) && au_project_open(file.c_str()));
+    auto state = snapshot();
+    CHECK(state["tracks"][0].HasMember("route") && state["tracks"][1].HasMember("frozenUntil"));
+    CHECK(std::abs(peak(.5,0)-.125)<.001 && std::abs(peak(2.5,1)-.0625)<.001);
+    return 0;
+}
+
+
+static int checkFreeze(const fs::path& dir) {
+    for (const int count : {1,2}) {
+        CHECK(au_project_new(48000));
+        auto id=au_track_add_wave("Room",count,48000);
+        CHECK(au_effect_apply_targeted("builtin:Tone",id,0,2,-1,-1,R"({"Frequency":220,"Amplitude":0.25})"));
+        CHECK(au_rtfx_add(id,"builtin:Reverb")==0);
+        const auto db=[&](double at, const std::string& label) {
+            const auto path=dir/(label+std::to_string(count)+".wav");
+            // A range for the reverb must include the sound exciting it.
+            if (!au_export_audio_ex(path.c_str(),"WAV",48000,count,true,false,0,at,"{}")) return -1.;
+            return parse(au_measure_audio_json(path.c_str(),nullptr,0,0))["stats"][0]["peak"].GetDouble();
+        };
+        auto live=db(2,"room-live");
+        CHECK(live>.01);
+        auto cancelled=au_freeze_begin(id,6);
+        CHECK(cancelled);
+        auto progress=au_freeze_step(cancelled);
+        CHECK(progress>0 && progress<1);
+        au_freeze_dispose(cancelled);
+        CHECK(!snapshot()["tracks"][0].HasMember("frozenUntil"));
+        CHECK(au_track_freeze(id,6));
+        CHECK(snapshot()["tracks"][0].HasMember("frozenUntil"));
+        CHECK(snapshot()["duration"].GetDouble()==8);
+        auto wet=db(8,"room-wet");
+        CHECK(std::abs(wet-live)<.01);
+        auto tail=dir/("tail"+std::to_string(count)+".wav");
+        CHECK(au_export_audio_ex(tail.c_str(),"WAV",48000,count,true,false,2.01,2.1,"{}"));
+        CHECK(parse(au_measure_audio_json(tail.c_str(),nullptr,0,0))["stats"][0]["peak"].GetDouble()>.0005);
+        CHECK(au_track_set_gain_db(id,-6));
+        CHECK(std::abs(db(8,"room-down")-wet*.501187)<.001);
+        auto file=dir/("Frozen"+std::to_string(count)+".aup3");
+        CHECK(au_project_save_as(file.c_str()) && au_project_new(48000) && au_project_open(file.c_str()));
+        auto s=snapshot();
+        id=s["tracks"][0]["id"].GetInt64();
+        CHECK(s["tracks"][0].HasMember("frozenUntil") && s["duration"].GetDouble()==8);
+        CHECK(std::abs(db(8,"room-reopen")-wet*.501187)<.001);
+        CHECK(au_track_freeze(id,-1));
+        CHECK(!snapshot()["tracks"][0].HasMember("frozenUntil"));
+        CHECK(snapshot()["tracks"][0]["extraTail"].GetDouble()==6);
+        CHECK(snapshot()["duration"].GetDouble()==8);
+        CHECK(std::abs(db(2,"room-restore")-live*.501187)<.001);
+        const auto full=dir/("decay"+std::to_string(count)+".wav");
+        CHECK(au_export_audio_ex(full.c_str(),"WAV",48000,count,false,false,0,0,"{}"));
+        CHECK(parse(au_measure_audio_json(full.c_str(),nullptr,0,0))["frames"].GetInt()==8*48000);
+        CHECK(!au_track_set_tail(id,121));
+        CHECK(au_track_set_tail(id,1.5) && snapshot()["duration"].GetDouble()==3.5);
+        CHECK(au_track_set_tail(id,0) && snapshot()["duration"].GetDouble()==2);
+        CHECK(au_history_undo() && snapshot()["duration"].GetDouble()==3.5);
+        CHECK(au_history_undo() && snapshot()["duration"].GetDouble()==8);
+        CHECK(au_history_undo() && snapshot()["tracks"][0].HasMember("frozenUntil"));
+        CHECK(au_clip_split_at(id,.7));
+        CHECK(!snapshot()["tracks"][0].HasMember("frozenUntil"));
+    }
+    CHECK(au_project_new(48000));
+    const auto dry=au_track_add_wave("Dry",1,48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone",dry,0,1,-1,-1,"{}"));
+    CHECK(au_track_freeze(dry,2) && au_track_freeze(dry,-1));
+    CHECK(snapshot()["duration"].GetDouble()==1);
+    return 0;
+}
+
+static int checkClipFX(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    auto t=au_track_add_wave("Clips",1,48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone",t,0,4,-1,-1,R"({"Frequency":440,"Amplitude":0.5})"));
+    CHECK(au_clip_split_at(t,2));
+    auto id=snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    const auto fx=R"({"bypass":false,"slots":[{"type":"gain","hz":0,"q":1,"db":-12,"bypass":false}]})";
+    const auto off=R"({"bypass":true,"slots":[{"type":"gain","hz":0,"q":1,"db":-12,"bypass":false}]})";
+    CHECK(!au_clip_rack(t,id,"{ }",false));
+    CHECK(au_clip_rack(t,id,fx,false));
+    CHECK(au_clip_move(t,id,5,-1));
+    CHECK(au_clip_trim_right(t,id,7.5));
+    auto path=dir/"ClipFX.aup3";
+    CHECK(au_project_save_as(path.c_str()) && au_project_new(48000) && au_project_open(path.c_str()));
+    auto s=snapshot();
+    t=s["tracks"][0]["id"].GetInt64();
+    for(const auto& c:s["tracks"][0]["clips"].GetArray()) {
+        if(c["start"].GetDouble()==5) {
+            CHECK(c["clipRack"]==fx);
+            id=c["id"].GetInt64();
+        } else CHECK(!c.HasMember("clipRack"));
+    }
+    auto peak=[&](double sec, const char* file, int rate=48000) {
+        auto p=dir/file;
+        if(!au_export_audio_ex(p.c_str(),"WAV",rate,1,true,false,sec,sec+.2,"{}")) return -1.;
+        return parse(au_measure_audio_json(p.c_str(),nullptr,0,0))["stats"][0]["peak"].GetDouble();
+    };
+    CHECK(std::abs(peak(3,"dry.wav")-.5)<.002);
+    CHECK(std::abs(peak(6,"wet.wav")-.1256)<.002);
+    CHECK(std::abs(peak(7.2,"extended.wav",44100)-.1256)<.012);
+    CHECK(au_clip_rack(t,id,off,false));
+    CHECK(std::abs(peak(6,"bypass.wav")-.5)<.002);
+    CHECK(au_history_undo() && std::abs(peak(6,"again.wav")-.1256)<.002);
+    // A single joined clip cannot express mixed mute or FX settings.
+    CHECK(!au_clip_join(t,0,8));
+    const auto others=snapshot();
+    for (auto& c:others["tracks"][0]["clips"].GetArray()) {
+        const auto key=c["id"].GetInt64();
+        if (key!=id) CHECK(au_clip_rack(t,key,fx,false));
+        CHECK(au_clip_set_color(t,key,4));
+        CHECK(au_clip_set_flags(t,key,true,key==id));
+    }
+    CHECK(!au_clip_join(t,0,8));
+    CHECK(au_clip_set_flags(t,id,false,false));
+    CHECK(!au_clip_join(t,0,8));
+    CHECK(au_clip_set_flags(t,id,true,false));
+    CHECK(au_clip_join(t,0,8));
+    CHECK(au_history_undo() && snapshot()["tracks"][0]["clips"].Size()==2);
+    CHECK(au_history_redo());
+    CHECK(au_project_save() && au_project_new(48000) && au_project_open(path.c_str()));
+    const auto result=snapshot();
+    const auto& joined=result["tracks"][0]["clips"];
+    CHECK(joined.Size()==1 && joined[0]["muted"].GetBool());
+    CHECK(joined[0]["colorIndex"].GetInt()==4 && joined[0]["clipRack"]==fx);
+    const auto silent=dir/"joined-muted.wav";
+    CHECK(au_export_audio_ex(silent.c_str(),"WAV",48000,1,true,false,6,6.2,R"({"bitDepth":32})"));
+    CHECK(parse(au_measure_audio_json(silent.c_str(),nullptr,0,0))["stats"][0]["peak"].GetDouble()<1.e-6);
+    return 0;
+}
+
+// Rendering happens before Join compares the final audio, and inside
+// ordinary effects. Exercise both entrances with actual time/pitch processing.
+static int checkRenderedClips(const fs::path& dir) {
+    const auto fx=R"({"bypass":false,"slots":[{"type":"gain","hz":0,"q":1,"db":-12,"bypass":false}]})";
+    for (const bool speed : {false,true}) {
+        for (const auto* effect : {"builtin:Reverse","builtin:Normalize"}) {
+            CHECK(au_project_new(48000));
+            const auto t=au_track_add_wave("Lead",1,48000);
+            CHECK(au_effect_apply_targeted("builtin:Tone",t,0,2,-1,-1,"{}"));
+            const auto id=snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+            CHECK(au_clip_trim_left(t,id,.25));
+            CHECK(au_clip_rack(t,id,fx,false));
+            CHECK(speed ? au_clip_set_stretch_ratio(t,id,1.25) : au_clip_set_pitch_cents(t,id,200));
+            CHECK(au_clip_set_color(t,id,4) && au_clip_set_flags(t,id,true,true));
+            const AUCue cue{.75,1,"line",2};
+            const AUCueBinding binding{t,false};
+            CHECK(au_label_add_set_bound("Cues",&cue,&binding,1));
+            const double end=snapshot()["tracks"][0]["clips"][0]["end"].GetDouble();
+            CHECK(au_effect_apply_targeted(effect,t,.25,end,-1,-1,nullptr));
+            const auto doc=snapshot();
+            const auto& clips=doc["tracks"][0]["clips"];
+            CHECK(clips.Size()==1);
+            const auto& c=clips[0];
+            CHECK(c["muted"].GetBool() && c["timeLocked"].GetBool());
+            CHECK(c.HasMember("clipRack") && c["clipRack"]==fx && c["colorIndex"].GetInt()==4);
+            CHECK(c["stretchRatio"].GetDouble()==1 && c["centShift"].GetInt()==0);
+            const auto& label=doc["tracks"][1]["labels"][0];
+            CHECK(label["cueMode"].GetInt()==2 && label["t0"].GetDouble()==.75 && label["t1"].GetDouble()==1);
+            CHECK(au_clip_set_flags(t,c["id"].GetInt64(),true,false));
+            CHECK(au_clip_move(t,c["id"].GetInt64(),2.25,-1));
+            CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble()==2.75);
+        }
+    }
+
+    // A partial effect renders just the middle. Markers in the original
+    // halves must not jump to a matching offset in the rendered middle.
+    CHECK(au_project_new(48000));
+    const auto line=au_track_add_wave("Line",1,48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone",line,0,2,-1,-1,"{}"));
+    const auto source=snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_set_stretch_ratio(line,source,1.25));
+    const AUCue phrases[]={{.25,.25,"a",0},{1,1.125,"b",0},{2,2,"c",0}};
+    const AUCueBinding bind[]={{line,false},{line,false},{line,false}};
+    CHECK(au_label_add_set_bound("Words",phrases,bind,3));
+    CHECK(au_effect_apply_targeted("builtin:Normalize",line,.5,1.5,-1,-1,nullptr));
+    const auto parts=snapshot();
+    CHECK(parts["tracks"][0]["clips"].Size()==3);
+    for (const auto& part : parts["tracks"][0]["clips"].GetArray())
+        if (part["start"].GetDouble()==.5) CHECK(au_clip_move(line,part["id"].GetInt64(),3,-1));
+    const auto shifted=snapshot();
+    const auto& words=shifted["tracks"][1]["labels"];
+    CHECK(words[0]["t0"].GetDouble()==.25 && words[1]["t0"].GetDouble()==2);
+    CHECK(words[2]["t0"].GetDouble()==3.5 && words[2]["t1"].GetDouble()==3.625);
+    for (const auto& word : words.GetArray()) CHECK(word["cueMode"].GetInt()==2);
+
+    for (int mode : {0,1,2,3}) {
+        CHECK(au_project_new(48000));
+        auto t=au_track_add_wave("Parts",1,48000);
+        CHECK(au_effect_apply_targeted("builtin:Tone",t,0,4,-1,-1,"{}"));
+        CHECK(au_clip_split_at(t,2));
+        const auto initial=snapshot();
+        for (const auto& part : initial["tracks"][0]["clips"].GetArray()) {
+            const auto id=part["id"].GetInt64();
+            CHECK(au_clip_rack(t,id,fx,false) && au_clip_set_flags(t,id,true,false));
+            if (part["start"].GetDouble()==0) {
+                if (mode==1) CHECK(au_clip_set_pitch_cents(t,id,200));
+                if (mode==2) CHECK(au_clip_set_stretch_ratio(t,id,.75));
+            } else if (mode==3) CHECK(au_clip_set_pitch_cents(t,id,-200));
+        }
+        // Two independent source keys, plus an unjoined sibling sharing the
+        // second key. Only markers inside the join may follow the result.
+        const AUCue cues[]={{.5,.75,"one",0},{2.25,2.5,"two",0},{3.25,3.25,"three",0},{8,8,"fixed",1}};
+        const AUCueBinding links[]={{t,false},{t,false},{t,false},{-1,true}};
+        CHECK(au_label_add_set_bound("Cues",cues,links,4));
+        CHECK(au_clip_split_at(t,3));
+        CHECK(au_clip_join(t,0,3));
+        const auto joined=snapshot();
+        CHECK(joined["tracks"][0]["clips"].Size()==2);
+        for (const auto& part : joined["tracks"][0]["clips"].GetArray()) {
+            CHECK(part["muted"].GetBool() && part.HasMember("clipRack") && part["clipRack"]==fx);
+        }
+        CHECK(au_history_undo() && snapshot()["tracks"][0]["clips"].Size()==3 && au_history_redo());
+        const auto path=dir/("joined-cues-"+std::to_string(mode)+".aup3");
+        CHECK(au_project_save_as(path.c_str()) && au_project_new(48000) && au_project_open(path.c_str()));
+        const auto saved=snapshot();
+        t=saved["tracks"][0]["id"].GetInt64();
+        for (const auto& part : saved["tracks"][0]["clips"].GetArray())
+            if (part["start"].GetDouble()==0) CHECK(au_clip_move(t,part["id"].GetInt64(),5,-1));
+        const auto moved=snapshot();
+        const auto& marks=moved["tracks"][1]["labels"];
+        CHECK(marks.Size()==4 && marks[0]["t0"].GetDouble()==3.25 && marks[0]["cueMode"].GetInt()==2);
+        CHECK(marks[1]["t0"].GetDouble()==5.5 && marks[1]["t1"].GetDouble()==5.75 && marks[1]["cueMode"].GetInt()==2);
+        CHECK(marks[2]["t0"].GetDouble()==7.25 && marks[2]["t1"].GetDouble()==7.5 && marks[2]["cueMode"].GetInt()==2);
+        CHECK(marks[3]["t0"].GetDouble()==8 && marks[3]["cueMode"].GetInt()==1);
+    }
+    return 0;
+}
+
+static int checkLoopClip(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    auto t = au_track_add_wave("Phrase", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", t, 0, 2, -1, -1, "{}"));
+    auto id = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(!au_clip_loop(t, id, 1.75, false));
+    CHECK(au_clip_loop(t, id, 7.5, false));
+    auto s = snapshot();
+    CHECK(s["tracks"][0]["clips"].Size() == 4 && s["duration"].GetDouble() == 7.5);
+    const auto path = dir / "Loop.aup3";
+    CHECK(au_project_save_as(path.c_str()) && au_project_new(48000) && au_project_open(path.c_str()));
+    s = snapshot();
+    t = s["tracks"][0]["id"].GetInt64();
+    auto& clips = s["tracks"][0]["clips"];
+    CHECK(clips[3]["loopCell"].GetBool());
+    for (int i=0; i<4; ++i) CHECK(clips[i]["start"].GetDouble() == 2*i);
+    id = clips[3]["id"].GetInt64();
+    CHECK(au_clip_loop(t,id,7,false));
+    CHECK(snapshot()["duration"].GetDouble()==7.);
+    CHECK(au_clip_loop(t,id,8.25,false));
+    CHECK(snapshot()["tracks"][0]["clips"].Size()==5 && snapshot()["duration"].GetDouble()==8.25);
+    CHECK(au_history_undo());
+    s = snapshot();
+    CHECK(s["duration"].GetDouble()==7.);
+    CHECK(au_clip_loop(t,s["tracks"][0]["clips"][3]["id"].GetInt64(),0,true));
+    s = snapshot();
+    CHECK(s["tracks"][0]["clips"].Size()==4 && s["tracks"][0]["clips"][0]["groupId"].GetInt64()==-1);
+    return 0;
+}
+
+static int checkLinkedEditing(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    AUClipRef refs[6]{};
+    int64_t tracks[6]{};
+    for (int i = 0; i < 6; ++i) {
+        auto t = tracks[i] = au_track_add_wave("Stem", 1, 48000);
+        CHECK(au_effect_apply_targeted("builtin:Tone", t, 0, 1, -1, -1, "{}"));
+        refs[i] = { t, snapshot()["tracks"][i]["clips"][0]["id"].GetInt64() };
+    }
+    CHECK(au_arrange_clips(refs, 6, "group", 0));
+    CHECK(au_arrange_clips(refs, 6, "move", .01));
+    CHECK(!au_arrange_clips(refs, 6, "duplicate", .99));
+    CHECK(au_arrange_clips(refs, 6, "duplicate", 3.));
+    auto s = snapshot();
+    const auto group = s["tracks"][0]["clips"][0]["groupId"].GetInt64();
+    CHECK(group >= 0);
+    for (int i = 0; i < 6; ++i) {
+        auto& clips = s["tracks"][i]["clips"];
+        CHECK(clips.Size() == 2 && clips[0]["groupId"].GetInt64() == group);
+        CHECK(clips[1]["groupId"].GetInt64() != group);
+        refs[i].clip_id = clips[1]["id"].GetInt64();
+    }
+    CHECK(au_arrange_clips(refs, 6, "left", .25));
+    CHECK(au_history_undo());
+    CHECK(au_label_add(-1, 4, 4, "Chapter") >= 0);
+    CHECK(au_clip_set_flags(tracks[5], refs[5].clip_id, false, true));
+    AUTimeRange gap{1.5, 2.75};
+    CHECK(!au_arrange_ranges(tracks, 6, &gap, 1, 2, true));
+    CHECK(au_clip_set_flags(tracks[5], refs[5].clip_id, false, false));
+    CHECK(au_arrange_ranges(tracks, 6, &gap, 1, 2, true));
+    s = snapshot();
+    for (int i = 0; i < 6; ++i) CHECK(std::abs(s["tracks"][i]["clips"][1]["start"].GetDouble() - 1.76) < 1.e-8);
+    CHECK(s["tracks"][6]["labels"][0]["t0"].GetDouble() == 2.75);
+    CHECK(au_history_undo());
+    CHECK(au_arrange_clips(refs, 6, "split", 3.5));
+    CHECK(snapshot()["tracks"][5]["clips"].Size() == 3);
+    CHECK(au_history_undo());
+    const auto path = dir / "Grouped.aup3";
+    CHECK(au_project_save_as(path.c_str()) && au_project_new(48000) && au_project_open(path.c_str()));
+    s = snapshot();
+    CHECK(s["tracks"][5]["clips"][0]["groupId"].GetInt64() == group);
+    CHECK(std::abs(s["tracks"][0]["clips"][1]["start"].GetDouble() - 3.01) < 1.e-8);
+    return 0;
+}
+
+static int checkClipSettings(const fs::path& dir) {
+    CHECK(au_project_new(48000));
+    const auto t = au_track_add_wave("Pickup", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", t, 0, 1, -1, -1, "{}"));
+    const auto clip = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_envelope_set_point(t, clip, 0.5, 0.42));
+    CHECK(au_clip_set_flags(t, clip, true, true));
+    CHECK(!au_clip_move(t, clip, .25, -1));
+    CHECK(!au_clip_trim_left(t, clip, .1) && !au_clip_delete(t, clip, true));
+    CHECK(au_track_set_selected(t, true));
+    CHECK(!au_edit_delete(.1, .25, true) && !au_edit_cut(.1, .25, false));
+    const auto lockedStep = snapshot()["historyIndex"].GetInt();
+    CHECK(!au_clip_split_at(t,.4) && !au_clip_split_all_tracks_at(.4));
+    CHECK(!au_edit_trim_to_selection(.2,.8));
+    CHECK(!au_edit_insert_silence(0,.5) && !au_edit_insert_silence(.25,.5));
+    CHECK(snapshot()["historyIndex"].GetInt()==lockedStep);
+    CHECK(au_edit_silence(.25,.5));
+    CHECK(snapshot()["duration"].GetDouble()==1.0 && au_history_undo());
+    const auto project = dir / "Clip settings.aup3";
+    const auto path = dir / "Muted pickup.wav";
+    CHECK(au_project_save_as(project.c_str()));
+    CHECK(au_project_new(48000) && au_project_open(project.c_str()));
+    auto s = snapshot();
+    auto& c = s["tracks"][0]["clips"][0];
+    CHECK(c["muted"].GetBool() && c["timeLocked"].GetBool());
+    // Full mixes require at least one audible clip. An explicit range can
+    // still be exported as silence and must preserve its exact duration.
+    CHECK(!au_export_audio(path.c_str(), "WAV", 48000, 1, false, 0, 0, R"({"bitDepth":32})"));
+    CHECK(!fs::exists(path));
+    CHECK(au_export_audio(path.c_str(), "WAV", 48000, 1, true, 0, 1, R"({"bitDepth":32})"));
+    CHECK(au_clip_set_flags(s["tracks"][0]["id"].GetInt64(), c["id"].GetInt64(), false, false));
+    CHECK(std::abs(snapshot()["tracks"][0]["clips"][0]["envelopeStartGain"].GetDouble() - .42) < 1e-5);
+    CHECK(au_project_new(48000) && au_import_file(path.c_str(), -1, 0));
+    CHECK(snapshot()["duration"].GetDouble() == 1);
+    float peaks[2]{};
+    CHECK(au_waveform_get_track_peaks(snapshot()["tracks"][0]["id"].GetInt64(), 0, 0, 1, 1, peaks));
+    CHECK(std::max(std::abs(peaks[0]), std::abs(peaks[1])) < 1.e-6);
+    const char* sources[] = { path.c_str(), path.c_str() };
+    const char* names[] = { "Take A", "Take B" };
+    const auto target = snapshot()["tracks"][0]["id"].GetInt64();
+    CHECK(au_import_audio_set(sources, names, 1, target, 12.5, false, .2, .8));
+    s = snapshot();
+    auto& placed = s["tracks"][0]["clips"][1];
+    CHECK(placed["start"].GetDouble() == 12.5 && std::abs(placed["duration"].GetDouble() - .6) < 1.e-6);
+    CHECK(std::string(placed["sourceName"].GetString()) == "Muted pickup.wav");
+    CHECK(!au_import_audio_set(sources, names, 2, target, 12., true, 0, -1));
+    CHECK(au_history_undo() && snapshot()["tracks"][0]["clips"].Size() == 1);
+    CHECK(au_import_audio_set(sources, names, 2, target, 12.5, true, 0, -1));
+    CHECK(snapshot()["tracks"][0]["clips"][2]["start"].GetDouble() == 13.5);
+    CHECK(au_history_undo() && au_import_audio_set(sources, names, 2, -1, 12.5, false, 0, -1));
+    CHECK(snapshot()["tracks"][2]["clips"][0]["start"].GetDouble() == 12.5);
+    return 0;
+}
+
+static int checkWaveSync() {
+    const int n = 48000*4, delay = 15696;
+    std::vector<float> ref(n),mic(n),noise(n);
+    uint32_t seed=777;
+    auto sample=[&] {
+        seed=seed*1664525u+1013904223u;
+        return float(seed>>8)/16777216.f-.5f;
+    };
+    for (int i=0; i<n; ++i) {
+        ref[i]=sample();
+        noise[i]=sample();
+        if (i>=delay) mic[i]=ref[i-delay]*-.56f+noise[i]*.015f;
+    }
+    AUAlignment result{};
+    CHECK(au_match_audio(ref.data(),n,48000,mic.data(),n,48000,&result));
+    CHECK(std::abs(result.offset+.327)<.000001 && result.inverted && result.confidence>.95);
+    CHECK(au_match_audio(mic.data(),n,48000,ref.data(),n,48000,&result));
+    CHECK(std::abs(result.offset-.327)<.000001);
+    CHECK(au_match_audio(ref.data(),n,48000,noise.data(),n,48000,&result) && result.confidence<.3);
+    CHECK(au_match_audio(ref.data(),n,48000,ref.data(),n,48000,&result));
+    CHECK(result.offset==0 && result.confidence>.95);
+    const int sparseDelay=15699;
+    ref.assign(48000*12,0.f);
+    mic=ref;
+    ref[13637]=mic[13637+sparseDelay]=.81f;
+    CHECK(au_match_audio(ref.data(),ref.size(),48000,mic.data(),mic.size(),48000,&result));
+    CHECK(std::llround(result.offset*48000)==-sparseDelay && result.confidence>.95);
+    CHECK(std::llround(result.anchor*48000)==13637);
+    ref.assign(ref.size(),.125f);
+    CHECK(au_match_audio(ref.data(),ref.size(),48000,ref.data(),ref.size(),48000,&result));
+    CHECK(result.confidence<.1);
+    return 0;
+}
+
+static int checkDuck(const fs::path& dir) {
+    CHECK(checkWaveSync()==0);
+    CHECK(au_project_new(48000));
+    auto track = au_track_add_wave("Bed", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", track, 0, 4, -1, -1, R"({"Frequency":440,"Amplitude":0.5})"));
+    const auto clip = snapshot()["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_envelope_set_point(track,clip,0,.5));
+    CHECK(au_envelope_set_point(track,clip,3,.5));
+    CHECK(au_envelope_set_point(track,clip,4,.08));
+    const auto before = snapshot();
+    const AUGainPoint points[] = {{0,1},{.25,1},{.5,.2},{1,.2},{1.25,1}};
+    CHECK(au_track_duck(track,points,5,"settings",0,0));
+    auto project = dir / "duck.aup3";
+    CHECK(au_project_save_as(project.c_str()) && au_project_new(48000) && au_project_open(project.c_str()));
+    auto loaded = snapshot();
+    CHECK(loaded["tracks"][0].HasMember("duckSettings"));
+    track = loaded["tracks"][0]["id"].GetInt64();
+    auto peak = [&](double t, const char* file) {
+        auto path = dir / file;
+        if (!au_export_audio_ex(path.c_str(),"WAV",48000,1,true,false,t,t+.2,"{}")) return -1.;
+        return parse(au_measure_audio_json(path.c_str(),nullptr,0,0))["stats"][0]["peak"].GetDouble();
+    };
+    CHECK(std::abs(peak(.6,"duck-region.wav")-.05)<.001);
+    CHECK(std::abs(peak(2,"duck-flat.wav")-.25)<.001);
+    const auto tail = peak(3.7,"duck-tail.wav");
+    CHECK(tail > 0. && tail < .2);
+    const AUGainPoint moved[] = {{0,1},{1.5,1},{1.75,.2},{2.2,.2},{2.5,1}};
+    CHECK(au_track_duck(track,moved,5,"new",0,0));
+    CHECK(std::abs(peak(.6,"duck-updated.wav")-.25)<.001);
+    CHECK(std::abs(peak(2,"duck-voice.wav")-.05)<.001);
+    CHECK(std::abs(peak(3.7,"duck-manual.wav")-tail)<.001);
+    CHECK(au_history_undo());
+    CHECK(std::abs(peak(.6,"duck-restored.wav")-.05)<.001);
+
+    // The selected mic is the second of two identically named tracks.
+    // TrackId is transient. The saved assignment must follow that mic.
+    const auto mic1=au_track_add_wave("Mic",1,48000);
+    const auto mic2=au_track_add_wave("Mic",1,48000);
+    CHECK(mic1>=0 && mic2>=0);
+    const auto settings=std::string(R"({"voices":["Mic"],"sourceIds":[)")+std::to_string(mic2)+"]}";
+    CHECK(!au_track_duck(track,points,5,R"({"sourceIds":[-1]})",0,0));
+    CHECK(au_track_duck(track,points,5,settings.c_str(),0,0));
+    auto assigned=snapshot();
+    CHECK(!assigned["tracks"][1].HasMember("voiceKey"));
+    CHECK(assigned["tracks"][2].HasMember("voiceKey"));
+    const std::string key=assigned["tracks"][2]["voiceKey"].GetString();
+    CHECK(!key.empty());
+    CHECK(au_history_undo() && !snapshot()["tracks"][2].HasMember("voiceKey"));
+    CHECK(au_history_redo() && key==snapshot()["tracks"][2]["voiceKey"].GetString());
+    CHECK(au_track_duplicate(mic2)>=0);
+    CHECK(au_track_rename(mic2,"Guest") && au_track_move(mic2,1));
+    auto saved=dir/"duck-sources.aup3";
+    CHECK(au_project_save_as(saved.c_str()) && au_project_new(48000) && au_project_open(saved.c_str()));
+    auto restored=snapshot();
+    rapidjson::Document sourcePlan;
+    sourcePlan.Parse(restored["tracks"][0]["duckSettings"].GetString());
+    CHECK(!sourcePlan.HasParseError());
+    CHECK(sourcePlan.HasMember("voiceKeys") && !sourcePlan.HasMember("sourceIds"));
+    CHECK(sourcePlan["voiceKeys"].Size()==1 && key==sourcePlan["voiceKeys"][0].GetString());
+    CHECK(key==restored["tracks"][1]["voiceKey"].GetString());
+    CHECK(!restored["tracks"][2].HasMember("voiceKey") && !restored["tracks"][3].HasMember("voiceKey"));
+    return 0;
+}
+
+static int checkManyPauses(const fs::path& dir) {
+    constexpr int frames=693517, origin=3587;
+    // Different, exactly representable values on every sample and side.
+    // The compacted audio crosses multiple database blocks.
+    std::vector<float> stereo(2*frames), expected;
+    for (int i=0; i<frames; ++i) {
+        stereo[2*i]=float(i+1)/1048576;
+        stereo[2*i+1]=-float(i+7)/1048576;
+    }
+    const auto raw=dir/"Conversation.f32";
+    std::ofstream(raw,std::ios::binary).write(reinterpret_cast<const char*>(stereo.data()),stereo.size()*4);
+    for (int rate : {44100, 48000}) {
+        CHECK(au_project_new(rate) && au_import_raw(raw.c_str(),2,rate,32,true,false,0));
+        const auto original=snapshot();
+        const auto id=original["tracks"][0]["id"].GetInt64();
+        const auto when=[&](int n) { return double(n+origin)/rate; };
+        CHECK(au_clip_move(id,original["tracks"][0]["clips"][0]["id"].GetInt64(),when(0),-1));
+        std::vector<AUTimeRange> cuts;
+        expected.clear();
+        int prev=0;
+        for (int i=0;i<197;++i) {
+            int a=17+3501*i, b=a+(211*i)%617+1;
+            expected.insert(expected.end(),stereo.begin()+2*prev,stereo.begin()+2*a);
+            cuts.push_back({when(a),when(b)});
+            prev=b;
+        }
+        expected.insert(expected.end(),stereo.begin()+2*prev,stereo.end());
+        const AUCue words[]={{when(1),when(3),"Before",3},{cuts[17].start,cuts[17].end,"Remove",3},
+                             {when(prev+1),when(prev+3),"After",3},{when(prev+5),when(prev+5),"Chapter",1}};
+        const AUCueBinding links[]={{-1,false},{-1,false},{-1,false},{-1,true}};
+        CHECK(au_label_add_set_bound("Script",words,links,4));
+        const auto check=[&](const std::vector<float>& samples) {
+            const auto data=snapshot();
+            const auto& t=data["tracks"][0];
+            CHECK(t["clips"].Size()==1 && t["channels"].GetInt()==2);
+            const auto& c=t["clips"][0];
+            const auto n=static_cast<int>(samples.size()/2);
+            CHECK(std::llround(c["start"].GetDouble()*rate)==origin);
+            CHECK(std::llround(c["end"].GetDouble()*rate)==origin+n);
+            std::vector<float> l(n),r(n);
+            CHECK(au_clip_edit_range(t["id"].GetInt64(),c["id"].GetInt64(),0,l.data(),r.data(),n)==n);
+            for (int i=0;i<n;++i) CHECK(l[i]==samples[2*i] && r[i]==samples[2*i+1]);
+            const auto& cues=data["tracks"][1]["labels"];
+            CHECK(cues.Size()==(n==frames?4:3));
+            CHECK(std::llround(cues[cues.Size()-2]["t0"].GetDouble()*rate)==origin+prev+1+n-frames);
+            CHECK(std::llround(cues[cues.Size()-1]["t0"].GetDouble()*rate)==origin+prev+5);
+            return 0;
+        };
+        CHECK(au_arrange_ranges(&id,1,cuts.data(),int(cuts.size()),0,true));
+        CHECK(check(expected)==0);
+        CHECK(au_history_undo() && check(stereo)==0);
+        CHECK(au_history_redo() && check(expected)==0);
+        const auto saved=dir/("Conversation-"+std::to_string(rate)+".aup3");
+        CHECK(au_project_save_as(saved.c_str()) && au_project_new(rate) && au_project_open(saved.c_str()));
+        CHECK(check(expected)==0);
+    }
+    return 0;
+}
+
+static int checkSpeechCut() {
+    CHECK(au_project_new(48000));
+    const int64_t ids[] = {au_track_add_wave("Host", 1, 48000), au_track_add_wave("Guest", 1, 48000)};
+    for (const auto id : ids) CHECK(au_effect_apply_targeted("builtin:Tone", id, 0, 4, -1, -1, "{}"));
+    const AUCue words[] = {{.1,.4,"Take",3},{.4,.6,"two",3},{1,1.4,"Take",3},{1.4,1.5,"two",3},{2,2.3,"Next",3}};
+    CHECK(au_label_add_set("Speaker",words,5));
+    const auto history = snapshot()["historyIndex"].GetInt();
+    const AUTimeRange cut {1.,1.5};
+    CHECK(au_arrange_ranges(ids,2,&cut,1,0,true));
+    auto applied = snapshot();
+    CHECK(applied["tracks"][2]["labels"].Size()==3);
+    CHECK(applied["tracks"][2]["labels"][2]["t0"].GetDouble()==1.5);
+    for (int lane=0;lane<2;++lane) CHECK(applied["tracks"][lane]["clips"][0]["end"].GetDouble()==3.5);
+    CHECK(au_history_undo() && snapshot()["historyIndex"].GetInt()==history);
+    CHECK(snapshot()["tracks"][2]["labels"].Size()==5);
+    return 0;
+}
+
+static int checkAttachedMarkers(const fs::path& dir) {
+    CHECK(checkManyPauses(dir)==0);
+    CHECK(checkSpeechCut()==0);
+    CHECK(au_project_new(48000));
+    const auto wave = au_track_add_wave("Host", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", wave, 0, 3, -1, -1, "{}"));
+    const AUCue cues[] = {{1.75, 1.8, "breath", 2}, {60, 60, "chapter", 1}};
+    CHECK(au_label_add_set("Cues", cues, 2));
+    auto doc = snapshot();
+    auto markers = doc["tracks"][1]["id"].GetInt64();
+    const auto& first = doc["tracks"][1]["labels"][0];
+    auto clip = doc["tracks"][0]["clips"][0]["id"].GetInt64();
+    CHECK(au_label_properties(markers, first["id"].GetInt64(), 2, 2, wave, clip));
+    CHECK(au_label_properties(markers, doc["tracks"][1]["labels"][1]["id"].GetInt64(), 1, 1, -1, -1));
+    CHECK(au_track_set_selected(wave, true));
+    CHECK(au_edit_delete(.25, .5, true));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 1.5);
+    CHECK(au_history_undo());
+    CHECK(au_edit_cut(.25, .5, false));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 1.5);
+    CHECK(au_history_undo());
+    CHECK(au_edit_paste(.5));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 2);
+    CHECK(au_history_undo());
+    CHECK(au_edit_paste_replacing(.25, .75));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 1.5);
+    CHECK(au_history_undo());
+    CHECK(au_clip_set_flags(wave, clip, false, true));
+    const auto locked = snapshot()["historyIndex"].GetInt();
+    CHECK(!au_edit_paste(.25) && !au_edit_paste_replacing(.25, .75));
+    CHECK(snapshot()["historyIndex"].GetInt() == locked && snapshot()["tracks"][0]["clips"].Size() == 1);
+    CHECK(au_history_undo());
+    CHECK(au_edit_delete(1.5, 2, true));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["cueMode"].GetInt() == 1);
+    CHECK(au_history_undo());
+    CHECK(au_clip_split_at(wave, 1));
+    clip = snapshot()["tracks"][0]["clips"][1]["id"].GetInt64();
+    CHECK(au_clip_move(wave, clip, 2, -1));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 2.75);
+    const auto path = dir / "cue-check.aup3";
+    CHECK(au_project_save_as(path.c_str()));
+    CHECK(au_project_new(48000));
+    CHECK(au_project_open(path.c_str()));
+    auto next = snapshot();
+    auto host = next["tracks"][0]["id"].GetInt64();
+    const auto& list = next["tracks"][1]["labels"];
+    CHECK(list[0]["cueMode"].GetInt() == 2 && list[0]["cueKind"].GetInt() == 2);
+    AUTimeRange cut{2.125, 2.375};
+    CHECK(au_arrange_ranges(&host, 1, &cut, 1, 0, true));
+    auto after = snapshot();
+    const auto& moved = after["tracks"][1]["labels"];
+    CHECK(moved[0]["t0"].GetDouble() == 2.5 && moved[1]["t0"].GetDouble() == 60);
+    CHECK(au_history_undo());
+    CHECK(snapshot()["tracks"][1]["labels"][0]["t0"].GetDouble() == 2.75);
+    clip = snapshot()["tracks"][0]["clips"][1]["id"].GetInt64();
+    CHECK(au_clip_trim_left(host, clip, 3.0));
+    CHECK(snapshot()["tracks"][1]["labels"][0]["cueMode"].GetInt() == 1);
+    return 0;
+}
+
 static int checkMarkers(const fs::path& dir) {
+    CHECK(checkDuck(dir) == 0);
+    CHECK(checkAttachedMarkers(dir) == 0);
     CHECK(au_project_new(48000));
     auto wave = au_track_add_wave("Tone", 1, 48000);
     CHECK(au_effect_apply_targeted("builtin:Tone", wave, 0, 2, -1, -1, R"({"Frequency":440,"Amplitude":0.5})"));
@@ -508,6 +1210,18 @@ static int checkRackHistory(const fs::path& dir) {
     CHECK(au_rtfx_flush_params(-1, 0));
     CHECK(au_rtfx_set_slot_active(copy, 0, false));
     CHECK(au_rtfx_set_rack_active(-1, false));
+    char* savedChain = au_rtfx_chain_json(copy);
+    CHECK(savedChain);
+    std::string chain(savedChain);
+    au_engine_free_string(savedChain);
+    CHECK(au_rtfx_apply_chain(id, chain.c_str(), false));
+    CHECK(room(id) == 21 && !snapshot()["tracks"][0]["rack"]["slots"][0]["active"].GetBool());
+    CHECK(au_history_undo() && room(id) == initial);
+    CHECK(au_rtfx_apply_chain(id, chain.c_str(), true));
+    CHECK(snapshot()["tracks"][0]["rack"]["slots"].Size() == 2);
+    CHECK(au_history_undo() && snapshot()["tracks"][0]["rack"]["slots"].Size() == 1);
+    CHECK(!au_rtfx_apply_chain(id, R"({"active":true,"slots":[{"pluginId":"missing","active":true,"settings":""}]})", false));
+    CHECK(room(id) == initial);
     const auto file = dir / "Racks.aup3";
     CHECK(au_project_save_as(file.c_str()));
     CHECK(au_rtfx_flush_params(-1, 0));
@@ -1210,7 +1924,177 @@ static int checkTempoAutomation(const fs::path& dir) {
     return 0;
 }
 
+static int checkChannelEdits() {
+    CHECK(au_project_new(48000));
+    const auto id = au_track_add_wave("Spoken", 2, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", id, 0, 2, -1, -1, R"({"Frequency":997,"Amplitude":0.3})"));
+    CHECK(au_track_set_selected(id,true));
+    auto clip = [&] { return snapshot()["tracks"][0]["clips"][0]["id"].GetInt64(); };
+    std::vector<float> l(96000), r(96000), a(96000), b(96000);
+    CHECK(au_clip_edit_range(id,clip(),0,l.data(),r.data(),96000)==96000);
+    const AUTimeRange spans[] = {{0.01,0.1},{0.15,0.25},{0.5,0.55},{0.6,0.61}};
+    CHECK(au_ranges_gain(id,spans,4,0,.5));
+    CHECK(au_clip_edit_range(id,clip(),0,a.data(),b.data(),96000)==96000 && b==r);
+    for (int i=0;i<96000;++i) {
+        const double t = i/48000.0;
+        const bool inside = std::any_of(std::begin(spans),std::end(spans),[t](auto range){
+            return range.start <= t && t < range.end;
+        });
+        CHECK(a[i] == (inside ? l[i]*0.5f : l[i]));
+    }
+    CHECK(au_history_undo());
+    CHECK(au_clip_edit_range(id,clip(),0,a.data(),b.data(),96000)==96000 && a==l && b==r);
+    CHECK(au_effect_apply_channel("builtin:Amplify",id,1,0.2,0.3,-1,-1,R"({"Ratio":0.5,"AllowClipping":true})"));
+    CHECK(au_clip_edit_range(id,clip(),0,a.data(),b.data(),96000)==96000 && a==l && b!=r);
+    CHECK(au_history_undo());
+    CHECK(au_effect_apply_channel("builtin:Repair",id,0,0.5,0.501,-1,-1,"{}"));
+    CHECK(au_clip_edit_range(id,clip(),0,a.data(),b.data(),96000)==96000 && a!=l && b==r);
+    CHECK(au_history_undo());
+    CHECK(au_clip_edit_range(id,clip(),0,a.data(),b.data(),96000)==96000 && a==l && b==r);
+    CHECK(au_edit_copy(0,0.5));
+    AUClipboardInfo info{};
+    CHECK(au_clipboard_info(&info) && info.duration==0.5 && info.channels==2);
+    for (int mode : {2,1,0}) {
+        CHECK(au_paste_special(id,1,mode,0.25,1,false));
+        CHECK(snapshot()["duration"].GetDouble()==(mode==0 ? 2.5 : 2.0));
+        if (mode==2) {
+            const auto clips = snapshot();
+            for (auto& c : clips["tracks"][0]["clips"].GetArray()) {
+                if (c["start"].GetDouble()==1.0) {
+                    CHECK(au_clip_edit_range(id,c["id"].GetInt64(),0,a.data(),b.data(),24000)==24000);
+                    CHECK(std::abs(a[123]-l[48123]-l[123]*0.25f)<1e-5);
+                }
+            }
+        }
+        CHECK(au_history_undo());
+        CHECK(au_clip_edit_range(id,clip(),0,a.data(),b.data(),96000)==96000 && a==l && b==r);
+    }
+    // Half a second copied at 48 kHz must stay half a second when
+    // converting to 44.1 kHz, even at the end of an empty mono track.
+    const auto mono = au_track_add_wave("Dub",1,44100);
+    CHECK(mono>=0);
+    for (int mode : {0,1,2}) {
+        const auto step=snapshot()["historyIndex"].GetInt();
+        CHECK(!au_paste_special(mono,0.25,mode,1,1,false));
+        CHECK(snapshot()["historyIndex"].GetInt()==step);
+        CHECK(au_paste_special(mono,0.25,mode,1,1,true));
+        auto after=snapshot();
+        CHECK(after["historyIndex"].GetInt()==step+1);
+        const auto& parts=after["tracks"][1]["clips"];
+        CHECK(parts.Size()==1);
+        const auto& part=parts[0];
+        CHECK(std::abs(part["start"].GetDouble()-.25) <= 1./44100);
+        CHECK(au_clip_stem_audio(mono,part["id"].GetInt64(),nullptr,nullptr,0)==22050);
+        CHECK(au_clip_edit_range(mono,part["id"].GetInt64(),0,a.data(),b.data(),22050)==22050);
+        double energy=0;
+        for (int i=0;i<22050;++i) energy+=a[i]*a[i];
+        CHECK(std::abs(std::sqrt(energy/22050)-0.3/std::sqrt(2.))<0.002);
+        CHECK(au_history_undo());
+        CHECK(snapshot()["tracks"][1]["clips"].Empty());
+    }
+    CHECK(au_paste_special(mono,0,1,1,1,true));
+    CHECK(au_track_set_selected(id,false) && au_track_set_selected(mono,true));
+    CHECK(au_edit_copy(0,.5));
+    CHECK(au_clipboard_info(&info) && info.channels==1 && info.rate==44100);
+    CHECK(au_paste_special(id,1,2,1,0,true));
+    const auto pasted=snapshot();
+    bool found=false;
+    for (const auto& c:pasted["tracks"][0]["clips"].GetArray()) {
+        if (c["start"].GetDouble()!=1.0) continue;
+        CHECK(au_clip_stem_audio(id,c["id"].GetInt64(),nullptr,nullptr,0)==24000);
+        CHECK(au_clip_edit_range(id,c["id"].GetInt64(),0,a.data(),b.data(),24000)==24000);
+        CHECK(std::equal(a.begin(),a.begin()+24000,b.begin()));
+        for (int i=80;i<23920;++i) CHECK(std::abs(a[i]-l[i])<.003f);
+        found=true;
+    }
+    CHECK(found);
+    return 0;
+}
+
+static int checkDocuments(const fs::path& dir) {
+    const auto original = dir / "document.aup3", setup = dir / "template.aup3",
+               version = dir / "version.aup3", intro = dir / "intro.aup3";
+    CHECK(au_project_new(48000));
+    const auto a = au_document_current();
+    const auto voice = au_track_add_wave("Guest", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", voice, 0, 2, -1, -1, "{}"));
+    CHECK(au_track_set_color(voice, 3));
+    CHECK(au_track_set_selected(voice, true));
+    CHECK(au_project_save_as(original.c_str()));
+    CHECK(au_selection_set(.125, .625, -1, -1));
+    CHECK(au_edit_copy(.125, .625));
+    const auto history = snapshot()["historyIndex"].GetInt();
+    const auto b = au_document_new(48000);
+    CHECK(b > a && snapshot()["tracks"].Empty());
+    CHECK(!au_project_save_as(original.c_str()));
+    CHECK(au_edit_paste(0) && snapshot()["duration"].GetDouble() == .5);
+    CHECK(au_selection_set(.25, .375, -1, -1));
+    CHECK(au_document_activate(a, false));
+    CHECK(snapshot()["historyIndex"].GetInt() == history);
+    CHECK(snapshot()["selection"]["t0"].GetDouble() == .125 && snapshot()["duration"].GetDouble() == 2);
+    const auto music = au_track_add_wave("Intro", 1, 48000);
+    CHECK(au_effect_apply_targeted("builtin:Tone", music, 0, 1, -1, -1, "{}"));
+    CHECK(au_tags_set_json(R"({"TITLE":"Last guest"})"));
+    CHECK(au_project_save());
+    const AUCue cues[] = {{.25, .25, "Segment", 1}, {.5, .75, "Last guest", 3}};
+    CHECK(au_label_add_set("Cues", cues, 2));
+    const auto picture = R"({"id":"test","label":"Old picture","rate":"ntsc24","offset":86401})";
+    CHECK(au_project_set_picture(picture));
+    const AUGainPoint points[] = {{0,1},{.25,1},{.5,.2},{1,.2},{1.25,1}};
+    CHECK(au_track_duck(voice,points,5,"old settings",0,0));
+    CHECK(au_track_freeze(voice,0));
+    std::ostringstream templateMix;
+    templateMix << R"({"buses":[{"id":1,"name":"Dialogue","gain":0,"output":0,"mute":false,"solo":false}],"tracks":[{"id":)"
+        << voice << R"(,"route":{"output":1,"sends":[],"pan":[[0,-1],[2,1]],"trim":[[1,-3]],"space":[[0,0]]}}]})";
+    CHECK(au_mix_configure(templateMix.str().c_str(),false,0,0));
+    CHECK(au_document_snapshot(setup.c_str(), false, -1));
+    CHECK(au_document_snapshot(version.c_str(), true, -1));
+    CHECK(au_document_snapshot(intro.c_str(), false, music));
+    CHECK(!au_document_snapshot(version.c_str(), false, -1));
+    CHECK(snapshot()["dirty"].GetBool() && snapshot()["duration"].GetDouble() == 2);
+    sqlite3* db = nullptr;
+    CHECK(sqlite3_open_v2(setup.c_str(), &db, SQLITE_OPEN_READONLY, nullptr) == SQLITE_OK);
+    sqlite3_stmt* statement = nullptr;
+    CHECK(sqlite3_prepare_v2(db, "select count(*) from sampleblocks", -1, &statement, nullptr) == SQLITE_OK);
+    CHECK(sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int64(statement, 0) == 0);
+    sqlite3_finalize(statement);
+    CHECK(sqlite3_prepare_v2(db, "select count(*) from project_history", -1, &statement, nullptr) == SQLITE_OK);
+    CHECK(sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int64(statement, 0) == 0);
+    sqlite3_finalize(statement);
+    sqlite3_close(db);
+    CHECK(snapshot()["picture"] == picture && snapshot()["tracks"][0].HasMember("frozenUntil"));
+    CHECK(au_document_activate(b, true));
+    CHECK(snapshot()["selection"]["t0"].GetDouble() == .25);
+    CHECK(!au_document_activate(a, true) && au_document_current() == b);
+    CHECK(au_history_undo() && snapshot()["tracks"].Empty());
+    CHECK(au_history_redo() && snapshot()["duration"].GetDouble() == .5);
+    CHECK(au_document_open_copy(setup.c_str()));
+    const auto blank = snapshot();
+    CHECK(blank["tracks"].Size() == 3 && blank["tracks"][0]["clips"].Empty());
+    CHECK(!blank["tracks"][0].HasMember("frozenUntil") && !blank["tracks"][0].HasMember("duckSettings"));
+    rapidjson::Document route;
+    CHECK(!route.Parse(blank["tracks"][0]["route"].GetString()).HasParseError());
+    CHECK(route["output"].GetInt() == 1 && route["sends"].Empty() && route["pan"].Empty()
+          && route["trim"].Empty() && route["space"].Empty());
+    CHECK(blank["tracks"][2]["labels"].Size() == 1 && blank["tracks"][2]["labels"][0]["cueKind"] == 1);
+    CHECK(blank["picture"].GetStringLength() == 0 && !parse(au_tags_get_json()).HasMember("TITLE"));
+    CHECK(snapshot()["tracks"][0]["colorIndex"].GetInt() == 3);
+    CHECK(snapshot()["path"].GetStringLength() == 0 && !snapshot()["canUndo"].GetBool());
+    CHECK(au_document_open_copy(intro.c_str()));
+    CHECK(snapshot()["duration"].GetDouble() == 1 && snapshot()["tracks"][0]["clips"].Empty());
+    CHECK(au_document_open_copy(version.c_str()));
+    CHECK(snapshot()["picture"] == picture && snapshot()["tracks"][0].HasMember("frozenUntil"));
+    CHECK(snapshot()["tracks"][2]["labels"].Size() == 2 && parse(au_tags_get_json())["TITLE"] == "Last guest");
+    CHECK(!route.Parse(snapshot()["tracks"][0]["route"].GetString()).HasParseError() && route["pan"].Size() == 2);
+    CHECK(au_track_delete(snapshot()["tracks"][0]["id"].GetInt64()));
+    CHECK(au_document_open_copy(version.c_str()));
+    CHECK(snapshot()["duration"].GetDouble() == 2);
+    return 0;
+}
+
 static int checkExportEnds(const fs::path& dir) {
+    CHECK(checkDocuments(dir)==0);
+    CHECK(checkChannelEdits()==0);
     CHECK(au_project_new(48000));
     const auto voice = au_track_add_wave("Voice", 1, 48000);
     CHECK(au_effect_apply_targeted("builtin:Tone", voice, 0, 2, -1, -1, "{}"));
@@ -1227,11 +2111,44 @@ static int checkExportEnds(const fs::path& dir) {
     CHECK(render("muted.wav"));
     CHECK(render("range.wav", false, 3));
     CHECK(au_track_set_mute(bed, false));
+    const auto bedClip = snapshot()["tracks"][2]["clips"][0]["id"].GetInt64();
+    CHECK(au_clip_set_flags(bed, bedClip, true, false));
+    CHECK(render("muted-clip.wav"));
+    CHECK(au_clip_set_flags(bed, bedClip, false, false));
     CHECK(au_track_set_selected(voice, true) && au_track_set_selected(bed, false));
     CHECK(render("selected.wav", true));
     CHECK(au_track_set_solo(voice, true));
     CHECK(render("solo.wav"));
-    for (const auto* file : {"marker.wav", "muted.wav", "selected.wav", "solo.wav", "range.wav"}) {
+    CHECK(au_track_set_mute(bed, true));
+    const auto before = snapshot();
+    CHECK(au_export_track(bed, (dir / "focused.wav").c_str(), "WAV", 44100, 1, true, 3, 4, "{\"bitDepth\":24}"));
+    CHECK(!au_export_track(bed, (dir / "bad.wav").c_str(), "BAD", 44100, 1, false, 0, 0, nullptr));
+    CHECK(snapshot()["tracks"] == before["tracks"]);
+    CHECK(au_project_new(48000) && au_import_file((dir / "focused.wav").c_str(), -1, 0));
+    const auto copy = snapshot();
+    CHECK(copy["tracks"][0]["sampleRate"].GetDouble() == 44100);
+    CHECK(copy["tracks"][0]["channels"].GetInt() == 1);
+    CHECK(copy["duration"].GetDouble() == 1.0);
+    const auto copyID = copy["tracks"][0]["id"].GetInt64();
+    auto sampleStats = parse(au_track_statistics_json(copyID, 0, 1.1));
+    CHECK(sampleStats.IsObject() && sampleStats["frames"].GetInt() == 48510);
+    CHECK(sampleStats["stats"][0]["peakAt"].GetInt() < 44100);
+    const auto matched = dir / "voice-matched.wav";
+    const auto inputWave = dir / "focused.wav";
+    auto matchedStats = parse(au_measure_audio_json(inputWave.c_str(), matched.c_str(), -23, -1));
+    CHECK(matchedStats.IsObject() && matchedStats["written"].GetBool());
+    CHECK(std::abs(matchedStats["lufs"].GetDouble() + 23) < 0.2);
+    CHECK(!au_measure_audio_json(inputWave.c_str(), matched.c_str(), -10, -1));
+    const std::string conflict = au_engine_last_error();
+    std::string background;
+    std::thread([&] {
+        auto* invalid = au_measure_audio_json(nullptr, nullptr, 0, 0);
+        au_engine_free_string(invalid);
+        background = au_engine_last_error();
+    }).join();
+    CHECK(!background.empty() && background != conflict && conflict == au_engine_last_error());
+    CHECK(parse(au_measure_audio_json(matched.c_str(), nullptr, 0, 0))["stats"] == matchedStats["stats"]);
+    for (const auto* file : {"marker.wav", "muted.wav", "muted-clip.wav", "selected.wav", "solo.wav", "range.wav"}) {
         CHECK(au_project_new(48000) && au_import_file((dir / file).c_str(), -1, 0));
         const auto duration = snapshot()["duration"].GetDouble();
         std::cout << "[TEST] " << file << " " << duration << "s\n";
@@ -1300,6 +2217,19 @@ static int checkTrackEdits(const fs::path& dir) {
     CHECK(au_effect_apply_targeted("builtin:Tone", right, 0, 1, -1, -1, R"({"Frequency":660,"Amplitude":0.4})"));
     const auto clip = snapshot()["tracks"][1]["clips"][0]["id"].GetInt64();
     CHECK(au_clip_move(right, clip, 0, target));
+    const int64_t solos[] = {left, target};
+    CHECK(au_track_set_solos(solos, 2));
+    CHECK(au_track_set_solos(nullptr, 0));
+    CHECK(au_history_undo());
+    auto beforePair = snapshot();
+    CHECK(beforePair["tracks"][0]["solo"].GetBool() && beforePair["tracks"][2]["solo"].GetBool());
+    CHECK(!beforePair["tracks"][1]["solo"].GetBool());
+    CHECK(au_history_redo());
+    CHECK(au_track_pair_stereo(left, target, true) >= 0);
+    auto kept = snapshot();
+    CHECK(kept["tracks"].Size() == 4 && kept["tracks"][0]["channels"].GetInt() == 2);
+    CHECK(kept["tracks"][1]["mute"].GetBool() && kept["tracks"][3]["mute"].GetBool());
+    CHECK(au_history_undo());
     CHECK(au_track_make_stereo(left, target));
     auto stereo = snapshot();
     CHECK(stereo["tracks"][0]["channels"].GetInt() == 2);
@@ -1367,9 +2297,37 @@ static int checkTrackEdits(const fs::path& dir) {
     CHECK(std::abs(level() - before) < 0.01);
     const auto loaded = snapshot()["tracks"][0]["id"].GetInt64();
     CHECK(au_clip_split_at(loaded, 0.5));
-    CHECK(au_clip_crossfade(loaded, 0.25, 0.75, false));
+    const auto unedited = snapshot();
+    const auto initialLeft = unedited["tracks"][0]["clips"][0]["id"].GetInt64();
+    const auto initialRight = unedited["tracks"][0]["clips"][1]["id"].GetInt64();
+    CHECK(au_transition(loaded,initialLeft,initialRight,-1,.375,.625,0,0,(dir/"listen.wav").c_str()));
+    CHECK(snapshot()["tracks"]==unedited["tracks"]);
+    CHECK(au_transition(loaded,initialLeft,initialRight,-1,.375,.625,0,0,nullptr));
+    CHECK(std::abs(level()-before)<.02);
+    const auto transitionPath = dir/"Joined.aup3";
+    CHECK(au_project_save_as(transitionPath.c_str()));
+    CHECK(au_project_new(48000) && au_project_open(transitionPath.c_str()));
+    for (const auto width : {.4,.1}) {
+        const auto current = snapshot();
+        const auto& row = current["tracks"][0];
+        int64_t left=-1,right=-1,fade=-1;
+        CHECK(row["clips"].Size()==3);
+        for (auto& c : row["clips"].GetArray()) {
+            const auto id = c["id"].GetInt64();
+            if (c.HasMember("transitionShape")) fade=id;
+            else if (c["start"].GetDouble()<.1) left=id;
+            else right=id;
+        }
+        CHECK(left>=0 && right>=0 && fade>=0);
+        CHECK(au_transition(row["id"].GetInt64(),left,right,fade,.5-width/2,.5+width/2,0,0,nullptr));
+        CHECK(std::abs(level()-before)<.02);
+    }
+    CHECK(au_project_new(48000) && au_project_open(gainFile.c_str()));
+    const auto reopened = snapshot()["tracks"][0]["id"].GetInt64();
+    CHECK(au_clip_split_at(reopened, 0.5));
+    CHECK(au_clip_crossfade(reopened, 0.25, 0.75, false));
     CHECK(std::abs(level() - before) < 0.02);
-    CHECK(!au_clip_crossfade(loaded, 0.1, 0.9, false));
+    CHECK(!au_clip_crossfade(reopened, 0.1, 0.9, false));
     CHECK(au_history_undo());
     CHECK(std::abs(level() - before) < 0.01);
     return 0;
@@ -1537,6 +2495,15 @@ static int checkStemsImport(const fs::path& dir) {
 }
 
 int main(int argc, char** argv) {
+    {
+        DeviceMonitor monitor;
+        float stereo[]{.75f, -.75f, .5f, .5f};
+        monitor.Apply(stereo, 2, 2);
+        CHECK(stereo[0] == .75f && stereo[1] == -.75f);
+        monitor.switches.store(3);
+        monitor.Apply(stereo, 2, 2);
+        CHECK(stereo[0] == 0 && stereo[1] == 0 && std::abs(stereo[2] - .05f) < 1e-6);
+    }
     TestWorkspace workspace;
     const auto& dir = workspace.dir;
     const auto original = dir / "Original é.aup3";
@@ -1851,6 +2818,14 @@ int main(int argc, char** argv) {
     CHECK(checkMetadata(dir) == 0);
     CHECK(checkShortExports(dir) == 0);
     CHECK(checkFlacPolarity(dir) == 0);
+    CHECK(checkFitToTime(dir) == 0);
+    CHECK(checkMixGraph(dir) == 0);
+    CHECK(checkFreeze(dir) == 0);
+    CHECK(checkClipFX(dir) == 0);
+    CHECK(checkRenderedClips(dir) == 0);
+    CHECK(checkLoopClip(dir) == 0);
+    CHECK(checkLinkedEditing(dir) == 0);
+    CHECK(checkClipSettings(dir) == 0);
     CHECK(checkMarkers(dir) == 0);
     CHECK(checkStemsImport(dir) == 0);
     CHECK(checkExternalReplacement(dir) == 0);
