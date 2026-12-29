@@ -54,14 +54,18 @@
   <main id="main">
     <section class="hero wrap" aria-labelledby="heading">
       <div class="hero-copy">
-        <a class="version" href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1"><span><i></i>Mac 4.1.1</span>What’s new<svg aria-hidden="true"><use href="#next"/></svg></a>
+        <div class="version" role="group" aria-label="Latest release notes by platform">
+          <i aria-hidden="true"></i>
+          <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1">Mac 4.1.1</a>
+          <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1">Windows &amp; Linux 0.5.1</a>
+        </div>
         <h1 id="heading">Audacity,<br><span>remastered.</span></h1>
         <p class="lead">A free, AI-first audio editor. Clean up speech, tighten timing and split stems locally. Mix your takes with tracks from Suno.</p>
         <div class="actions">
           <a class="button primary" href="#download"><svg aria-hidden="true"><use href="#download-icon"/></svg>Download</a>
           <a class="button listen" href="film/"><svg aria-hidden="true"><use href="#play"/></svg>Watch film</a>
         </div>
-        <p class="platform">Mac <span>·</span> <a href="#desktop">Windows &amp; Linux <svg aria-hidden="true"><use href="#next"/></svg></a></p>
+        <p class="platform"><a href="#studio">Mac workspace</a> <span>·</span> <a href="#desktop">Windows &amp; Linux <svg aria-hidden="true"><use href="#next"/></svg></a></p>
       </div>
       <div class="hero-image"><img src="assets/headphones.webp" srcset="assets/headphones-small.webp 864w, assets/headphones.webp 1536w" sizes="(max-width: 760px) 100vw, 62vw" alt="" fetchpriority="high" width="1536" height="1024"></div>
     </section>
@@ -235,6 +239,7 @@
         <details><summary>Can I fix a clipped recording?</summary><p>Start with Clip Fix in Restore. <a href="#restoration">Hear an example</a> or follow the steps for <a href="manual/?platform=mac#restoration">Mac</a> or <a href="manual/?platform=desktop#restoration">Windows and Linux</a>. For short flat tops, try <a href="manual/#rebuild-peaks">Rebuild Peaks</a> in AI Audio Tools. It learns from intact peaks in the same take. Severe clipping can leave too little detail to recover.</p></details>
         <details><summary>Do I need to record background noise first?</summary><p>For steady hiss, use a brief pause in the recording to <a href="manual/#noise-print">capture a noise print</a> in Restore. If there’s no clean pause, <a href="manual/#local-audio">Speech Cleanup</a> can reduce background noise without a sample.</p></details>
         <details><summary>How do I use Neural Quantize?</summary><p>Select a clip and right-click <strong>Neural Quantize…</strong>. Choose a beat grid or another track to follow. Start at 50% strength and preview the timing before applying. See the steps for <a href="manual/?platform=mac#neural-quantize">Mac</a> or <a href="manual/?platform=desktop#neural-quantize">Windows and Linux</a>.</p></details>
+        <details><summary>Why are the version numbers different?</summary><p>The Mac editor and the Windows and Linux editor have separate version numbers. Both downloads are current. Choose the one for your computer. The built-in updater checks for your edition automatically.</p></details>
         <details><summary>What changed in this update?</summary><p>Mac 4.1.1 fixes a freeze when stopping during a seek and keeps gain changes intact across repeated joins. On Windows and Linux, 0.5.1 fixes waveform paste, loop resizing and a stray sample that could be heard after a trim. Both editions keep <a href="manual/#sync">attached markers</a> with the marked audio and protect <a href="manual/#delivery">export presets</a> if the saved collection can’t be read.</p></details>
         <details><summary>Will it run on my Mac?</summary><p>You need a Mac with Apple silicon and macOS 14 Sonoma or later. In the Apple menu, choose About This Mac to check your chip and macOS version.</p></details>
         <details><summary>What’s included on Windows and Linux?</summary><p>The <a href="#desktop">Windows and Linux editor</a> includes take comping, waveform alignment, transcript edits, buses, automation, freeze and a render queue. It also includes local stem separation, restoration and the MCP server. See the <a href="manual/?platform=desktop#takes">Windows and Linux manual</a>. The interface and project format differ from the Mac app. We’ve tested both installers, but audio hardware coverage is limited. Make a short test recording with your interface before a session.</p></details>

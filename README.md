@@ -6,10 +6,10 @@
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/">Website</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/film/">Watch the film</a>
   &nbsp; · &nbsp; <a href="https://themarco.github.io/Audacity-Studio/manual/">Manual</a>
-  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1">Release notes</a>
+  &nbsp; · &nbsp; <a href="https://github.com/TheMarco/Audacity-Studio/releases">Release notes</a>
 </p>
 
-**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. Download it for Mac, Windows or Linux.
+**Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. Mac and Windows/Linux use separate version numbers. Both downloads below are current.
 
 **New in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Windows and Linux 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1)**
 

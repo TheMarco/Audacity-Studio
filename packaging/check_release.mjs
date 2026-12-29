@@ -19,23 +19,28 @@ const mac = read("swiftui/scripts/build_app.sh")
 assert(mac && desktop, "Missing release version");
 const dist = "swiftui/dist/";
 const macDir = dist + mac + "/";
-const previewDir = dist + "desktop-" + desktop + "/";
+const desktopDir = dist + "desktop-" + desktop + "/";
 const macName = "Audacity-Studio-" + mac + "-macos-arm64";
-const previewName = "Audacity-Studio-Preview_" + desktop + "_";
+// The existing 0.5.1 links and signed filenames are immutable.
+const legacyRelease = desktop === "0.5.1";
+const desktopName = (legacyRelease ? "Audacity-Studio-Preview_" : "Audacity-Studio_") + desktop + "_";
 const dmg = macDir + macName + ".dmg";
 const archive = macDir + macName + ".tar.gz";
 const installers = ["Windows/x64-setup.exe", "Windows/x64_en-US.msi", "Linux/amd64.AppImage", "Linux/amd64.deb"]
-  .map(name => previewDir + name.replace("/", "/" + previewName));
+  .map(name => desktopDir + name.replace("/", "/" + desktopName));
+// Clients through 0.5.1 still request these exact, independently signed names.
+const compatibility = new Map(legacyRelease ? [] : installers.filter(file => !file.endsWith(".deb"))
+  .map(file => [file.replace("/Audacity-Studio_", "/Audacity-Studio-Preview_"), file]));
 
 const repo = "https://github.com/TheMarco/Audacity-Studio/";
 const downloads = repo + "releases/download/";
 const macBase = downloads + "v" + mac + "/";
-const previewBase = downloads + "desktop-v" + desktop + "/";
+const desktopBase = downloads + "desktop-v" + desktop + "/";
 const runURL = repo + "actions/runs/" + run;
 const website = "website/index.html";
 const manual = "website/manual/index.html";
 const overview = "README.md";
-const preview = "desktop/README.md";
+const desktopGuide = "desktop/README.md";
 
 function contains(path, ...expected) {
   const text = read(path);
@@ -49,12 +54,15 @@ assert.equal(json("desktop/package-lock.json").packages[""].version, desktop);
 for (const path of ["desktop/src-tauri/Cargo.toml", "desktop/src-tauri/Cargo.lock"]) {
   contains(path, 'name = "audacity-studio-desktop"\nversion = "' + desktop + '"');
 }
-contains("desktop/ui/mcp.js", "name:'audacity-studio-preview',version:'" + desktop + "'");
+contains("desktop/ui/mcp.js", "name:'audacity-studio-desktop',version:'" + desktop + "'");
 contains("swiftui/README.md", "Audacity Studio " + mac);
-contains(preview, "Desktop Preview " + desktop);
-contains(overview, "Mac · " + mac, "Windows x64 · Preview " + desktop, "Linux x64 · Preview " + desktop);
-contains(website, "Mac " + mac, "Desktop Preview " + desktop);
-contains(manual, "Mac " + mac, "Desktop Preview " + desktop, previewBase + "SHA256SUMS.txt");
+assert.equal(json("desktop/src-tauri/tauri.conf.json").productName, "Audacity Studio");
+contains(desktopGuide, "Audacity Studio for Windows and Linux " + desktop);
+contains(overview, "Mac · " + mac, "Windows x64 · " + desktop, "Linux x64 · " + desktop);
+// Keep both current versions visible and link each to its own release.
+contains(website, repo + 'releases/tag/v' + mac + '">Mac ' + mac + '</a>',
+  repo + 'releases/tag/desktop-v' + desktop + '">Windows &amp; Linux ' + desktop + '</a>');
+contains(manual, "Mac " + mac, "Windows &amp; Linux " + desktop, desktopBase + "SHA256SUMS.txt");
 for (const platform of ["mac", "desktop"]) {
   contains(website, "manual/?platform=" + platform + "#update-" + platform);
   contains(manual, 'id="update-' + platform + '"');
@@ -99,11 +107,11 @@ pages.add("assets/screens/desktop-preview.webp");
 for (const page of [overview, website]) {
   contains(page, macBase + basename(dmg), macBase + basename(dmg) + ".sha256", repo + "releases/tag/v" + mac);
 }
-for (const page of [overview, website, preview]) {
-  contains(page, ...installers.map(file => previewBase + basename(file)), previewBase + "SHA256SUMS.txt",
+for (const page of [overview, website, desktopGuide]) {
+  contains(page, ...installers.map(file => desktopBase + basename(file)), desktopBase + "SHA256SUMS.txt",
     repo + "releases/tag/desktop-v" + desktop, runURL);
 }
-for (const page of [overview, website, manual, preview, "swiftui/README.md"]) {
+for (const page of [overview, website, manual, desktopGuide, "swiftui/README.md"]) {
   for (const match of read(page).matchAll(/\/releases\/download\/((?:desktop-)?v[\d.]+)\//g)) {
     assert(["v" + mac, "desktop-v" + desktop].includes(match[1]), page + " links an old installer " + match[1]);
   }
@@ -114,12 +122,12 @@ const key = createPublicKey({
   format: "jwk", key: { kty: "OKP", crv: "Ed25519",
     x: Buffer.from(read("desktop/src-tauri/update-key.pub").trim(), "base64").toString("base64url") }
 });
-const sumsFile = previewDir + "SHA256SUMS.txt";
+const sumsFile = desktopDir + "SHA256SUMS.txt";
 const sums = read(sumsFile).trim().split(/\r?\n/);
-assert.equal(sums.length, installers.length, "Expected one checksum per preview installer");
+assert.equal(sums.length, installers.length + compatibility.size, "Expected one checksum per desktop package");
 const hashes = new Map();
 const metadata = [sumsFile, dmg + ".sha256"];
-for (const file of [dmg, archive, ...installers]) {
+for (const file of [dmg, archive, ...installers, ...compatibility.keys()]) {
   const hash = createHash("sha256");
   let size = 0;
   for await (const chunk of createReadStream(join(root, file))) {
@@ -127,6 +135,9 @@ for (const file of [dmg, archive, ...installers]) {
     size += chunk.length;
   }
   const sha256 = hash.digest("hex");
+  if (compatibility.has(file)) {
+    assert.equal(sha256, hashes.get(compatibility.get(file)), "Updater copy differs from installer " + file);
+  }
   hashes.set(file, sha256);
   const line = sha256 + "  " + basename(file);
   assert(size > 0, "Empty file " + file);
@@ -161,8 +172,8 @@ if (mode === "--published") {
   const latest = list.filter(r => !r.draft && /^desktop-v\d+\.\d+\.\d+$/.test(r.tag_name))
     .sort((a, b) => b.tag_name.localeCompare(a.tag_name, "en", { numeric: true }))[0];
   assert.equal(stable.tag_name, "v" + mac, "Unexpected latest Mac release");
-  assert.equal(latest?.tag_name, "desktop-v" + desktop, "Unexpected latest desktop preview");
-  assert(!stable.draft && !stable.prerelease && latest.prerelease, "Wrong release channels");
+  assert.equal(latest?.tag_name, "desktop-v" + desktop, "Unexpected Windows and Linux version");
+  assert(!stable.draft && !stable.prerelease && !latest.prerelease, "Wrong release channels");
   for (const file of metadata) {
     hashes.set(file, createHash("sha256").update(readFileSync(join(root, file))).digest("hex"));
   }
