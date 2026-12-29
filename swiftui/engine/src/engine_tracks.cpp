@@ -1541,10 +1541,11 @@ bool au_transition(int64_t track_id, int64_t left, int64_t right, int64_t replac
         const size_t nCh = wt->NChannels();
         if (paired) {
             if (!requireMovable(st,*clipA) || !requireMovable(st,*clipB) || (old && !requireMovable(st,*old))) return false;
-            const auto near = [=](double a, double b) { return std::abs(a-b) <= .51/rate; };
-            const bool linked = old ? near(clipA->GetPlayEndTime(),old->GetPlayStartTime()) &&
-                                      near(clipB->GetPlayStartTime(),old->GetPlayEndTime())
-                                    : near(clipA->GetPlayEndTime(),clipB->GetPlayStartTime());
+            const auto sameBoundary = [=](double a, double b) { return std::abs(a-b) <= .51/rate; };
+            const bool linked = old
+                ? sameBoundary(clipA->GetPlayEndTime(), old->GetPlayStartTime()) &&
+                  sameBoundary(clipB->GetPlayStartTime(), old->GetPlayEndTime())
+                : sameBoundary(clipA->GetPlayEndTime(), clipB->GetPlayStartTime());
             if (!linked || t0 <= clipA->GetPlayStartTime()+.5/rate || t1 >= clipB->GetPlayEndTime()-.5/rate ||
                 t0 > clipA->GetSequenceEndTime() || t1 < clipB->GetSequenceStartTime() ||
                 clipA->TransitionShape() >= 0 || clipB->TransitionShape() >= 0) {
