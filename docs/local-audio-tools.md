@@ -13,7 +13,7 @@ Right-clicking a waveform or clip also opens the tools. Start with a time range 
 
 ## Choose a timing or speech tool
 
-Mac 4.1.0 and Desktop Preview 0.5.0 add several ways to work with a recording before you apply an effect.
+Mac 4.1.0 and Desktop Preview 0.5.0 introduced these editing workflows. In Mac 4.1.1 and Desktop Preview 0.5.1, a marker attached to a word follows the section containing its start after a split. Pin the marker instead if it should stay at a fixed time while you move the recording.
 
 - To align a separate recorder with a camera, choose [Sync by Waveform](https://themarco.github.io/Audacity-Studio/manual/#sync) in Edit. It estimates a single offset and leaves pitch and speed unchanged. Use Neural Quantize for individual beats that need to move.
 - To shorten pauses or remove a repeated line, open [Speech Edits](https://themarco.github.io/Audacity-Studio/manual/#dialogue) in Edit. Use Speech Cleanup for plosives, breaths and sibilance within words you want to keep.

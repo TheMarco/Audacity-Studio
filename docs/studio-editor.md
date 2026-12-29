@@ -1,6 +1,6 @@
 # Editing and recording in Audacity Studio
 
-These workflows are available in [Mac 4.1.0](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.0) and [Desktop Preview 0.5.0](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.0). Use the illustrated [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#takes) or [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#takes) for the controls in your edition.
+These workflows are available in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Desktop Preview 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1). Use the illustrated [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#takes) or [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#takes) for the controls in your edition.
 
 ## Start here
 
@@ -25,11 +25,21 @@ On macOS, choose **Find Commands** with **Option + Command + K**. In the Windows
 
 **Time Lock** protects a clip’s position, source offset and boundaries. Unlock the clip before moving, slipping, trimming, splitting, joining or removing it. A ripple edit or an insertion earlier in the session can also move a locked clip. Studio stops the edit if that would happen. You can still mute the clip, adjust its gain or silence audio in place without changing its timing.
 
-On Mac, **Join** keeps shared clip settings, alternate takes and attached markers. Markers from the joined clips follow the result when you move it. Pinned markers stay put. If the clips have different mute states, colors, effects or groups, resolve those differences before joining. Convert loops to ordinary clips first.
+An attached marker follows the section containing its start after a split. If you move that section, then extend the other section to reveal the same source audio, the marker stays with the section you moved. Pinned markers stay at their timeline positions.
+
+On Mac, **Join** keeps shared clip settings, alternate takes and attached markers. It preserves one-frame gaps and gain changes, including when you split and join again at the same cut. If the clips have different mute states, colors, effects or groups, resolve those differences before joining. Convert loops to ordinary clips first.
+
+Duplicating a Mac track creates independent clip groups. Time Lock protects the track from removal, stereo pairing and replacement during mixdown. Choose **Mix and Render to New Track** to keep the originals.
 
 When Join or an effect such as Normalize renders a pitch or speed change into the audio, Studio keeps the original recorded passes as detached takes. You can copy a pass to a muted track at the adjusted punch position. Studio disables direct replacement because the original recording may no longer line up with the processed audio.
 
-In Desktop Preview, **Copy**, **Cut** and **Duplicate** keep the clip’s mute state and recorded takes. **Split Cut** leaves a gap in the selected clip. Other clips that overlap that time range stay intact.
+Pasting audio before a stereo punch shifts the take by the inserted duration. You can switch takes after joining both original sections of a punch back together. If part was replaced or removed, copy the detached take to a muted track instead.
+
+In Desktop Preview, **Copy**, **Cut** and **Duplicate** keep the clip’s mute state and recorded takes. **Split Cut** leaves a gap in the selected clip. Other clips that overlap that time range stay intact. Use **Paste** to keep clip effects or mute. **Paste Special** requires an unmuted source and destination.
+
+## Review the render queue
+
+Check source names and output presets before rendering. Both editors number duplicate names, and Desktop Preview also prefixes Windows device names with an underscore. If saved export presets cannot be read, neither editor replaces them with an empty collection. You can still choose settings manually. In Desktop Preview, check the destination before repeating an export that reported a settings warning.
 
 ## Move a session between editors
 

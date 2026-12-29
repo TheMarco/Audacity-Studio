@@ -28,7 +28,7 @@ Studio started from [Audacity 4.0.2](https://github.com/audacity/audacity/tree/A
 - Later changes cover [VST3 discovery and processing](https://github.com/TheMarco/Audacity-Studio/commit/8f8cdebb19166291158faae45495c804e90ac4f8), [Repair](https://github.com/TheMarco/Audacity-Studio/commit/57c1e52763e98a4708ea10a3b857cae2b4f38af0) and [Click Removal](https://github.com/TheMarco/Audacity-Studio/commit/55ab59ee73fe3c3f788da1732195eba8025bf449).
 - **Released in [Mac 4.0.10](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.10) · Device discovery.** A Mac editor test stalled in Core Audio during startup. The [Mac build](../swiftui/engine/CMakeLists.txt) now uses software gain and omits PortMixer. In builds without PortMixer, [DeviceManager](../au3/libraries/au3-audio-devices/DeviceManager.cpp) lists devices and channel counts without opening every input. The [temporary sample rate](../au3/libraries/au3-project-rate/QualitySettings.cpp) for Studio on macOS is 48 kHz, so creating a project no longer asks the microphone which rates it supports. Studio still uses the requested or saved project rate. Playback, recording and monitoring open their selected devices on demand. Windows and Linux retain their existing mixer configuration.
 
-### In development · Join timing and gain automation
+### Mac 4.1.1 · Join timing and gain automation
 
 [Join](../au3/libraries/au3-wave-track/WaveTrack.cpp) now counts gaps between the original clips in whole track frames. Joining clips separated by one frame could drop that silence and shift the following audio a sample early. [Split and Trim](../au3/libraries/au3-wave-track/WaveClip.cpp) measure the right trim before rounding the end of a stretched clip, so a split no longer introduces a gap at half-frame boundaries.
 
@@ -40,9 +40,11 @@ The [editing bridge](../swiftui/engine/src/engine_tracks.cpp) now also checks ti
 
 After a split, [attached markers](../swiftui/engine/src/engine_core.cpp) follow the clip that contains their source sample. Extending the other half back over that sample used to pull the marker away from the clip it belonged to. Duplicating a track also gives its linked groups independent IDs so moving a copy leaves the original in place.
 
-### In development · Stop during a seek
+### Mac 4.1.1 · Stop during a seek
 
 A separate Mac freeze occurred when two quick seeks were followed by Stop. The device callback waited for the same lock that Stop held while waiting for that callback to finish. [AudioIO](../au3/libraries/au3-audio-io/AudioIO.cpp) now skips a pending seek if Stop already owns the lock. The stopping thread still closes the device and drains recording buffers. The [callback test](../swiftui/engine/tests/recording_test.cpp) forces that ordering without an audio device.
+
+The [4.1.1 build](https://github.com/TheMarco/Audacity-Studio/commit/e1c8f1959f186ab8c56f561a8ec6a308679a1d4e) includes both fixes. [Desktop Preview 0.5.1](https://github.com/TheMarco/Audacity-Studio/actions/runs/52559839727) builds the shared engine from the same revision. The preview uses its own playback and recording paths.
 
 ### Mac 4.1.0 · Stop freeze
 

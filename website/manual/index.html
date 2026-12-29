@@ -59,7 +59,7 @@
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Mac 4.1.0 · Desktop Preview 0.5.0</p>
+      <p class="eyebrow">Mac 4.1.1 · Desktop Preview 0.5.1</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Follow the instructions for your editor, or choose <strong>Both</strong> to compare layouts. Click a screenshot to see the full workspace.</p>
 <section id="install" data-exclusive="mac">
@@ -78,9 +78,9 @@
 
 <section id="desktop" data-exclusive="desktop">
 <h2>Install on Windows and Linux</h2>
-<p>Desktop Preview 0.5.0 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
+<p>Desktop Preview 0.5.1 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
 <h3>Install the preview</h3>
-<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.0/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.0">preview release</a>.</p>
+<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.1/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1">preview release</a>.</p>
 <ul>
 <li><strong>Windows x64</strong> requires WebView2. Run the setup EXE or choose the MSI if you use Windows Installer. Install only one.</li>
 <li><strong>Linux x64</strong> was tested on Ubuntu 24.04. Open the .deb in your package manager, or make the AppImage executable and run it. The AppImage needs GTK 3, WebKitGTK 4.1 and the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/src-tauri/engine.conf.json">listed audio libraries</a>.</li>
@@ -195,7 +195,7 @@
 </ol>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
-<p>Reopen <strong>Transport → Choose Takes</strong> with the clip selected. If a pitch or speed change has been rendered, a take may be detached. Choose <strong>Copy to Muted Track</strong> and check its alignment before using it. Direct replacement is disabled when the original timing no longer matches.</p>
+<p>Reopen <strong>Transport → Choose Takes</strong> with the clip selected. If you split a punch and join its original sections again, you can still switch takes. If part of the punch is missing or you rendered a pitch or speed change, the take may be detached. Studio disables direct replacement to protect neighboring audio. Choose <strong>Copy to Muted Track</strong>, then check the alignment before using the take.</p>
 <figure style="max-width:745px"><a href="../assets/screens/edit-mac-takes.webp"><img loading="lazy" src="../assets/screens/edit-mac-takes.webp" width="1490" height="912" alt="The first half of a phrase is selected on Take 1 and the second half on Take 3"></a><figcaption>Mac · Preview Joins plays the composite. Apply Choices keeps the alternate passes.</figcaption></figure>
 </div>
 <div data-edition="desktop">
@@ -275,17 +275,19 @@
 <p>Find the offset, preview the move and listen for a doubled voice. Check the end too. <strong>Align Clip</strong> shifts the recording once. It leaves speed and pitch alone, so a growing delay needs a separate timing correction.</p>
 <h3>Keep the edit together</h3>
 <ul>
-<li><strong>Time Lock</strong> protects position, source offset and boundaries. Unlock before slipping, trimming, splitting, joining or removing a clip. An earlier ripple or insertion can also move a locked clip. You can still mute it, adjust gain or silence audio in place.</li>
-<li>Group clips that should move together. Use snap targets to land on an edge or marker. Pin a marker to keep its timeline position or attach it to a clip so it travels with that clip.</li>
+<li><strong>Time Lock</strong> protects position, source offset and boundaries. Unlock before slipping, trimming, splitting, joining or removing a clip. Studio also stops a ripple or insertion that would move a locked clip. You can still mute it, adjust gain or silence audio in place.</li>
+<li>Group clips that should move together. Use snap targets to land on an edge or marker. Pin a marker to keep its timeline position or attach it to a clip so it travels with that clip. After a split, the marker follows the section containing its start, even if you extend the other section over the same source audio.</li>
 <li>To shorten a section, audition the cut, then open <strong>Edit → Ripple Edit or Close Gap</strong>. Check which tracks and markers should follow before applying. Avoid shifting music or picture cues that must stay on time.</li>
 </ul>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p><strong>Join Clips</strong> keeps shared clip settings, attached markers and take folders. Resolve differences in mute, color, effects or group first. Convert loops to ordinary clips before joining.</p>
+<p>Join keeps gaps and gain changes at the cut. If a time lock prevents you from replacing the original tracks, choose <strong>Mix and Render to New Track</strong> to keep the originals. Duplicating a track also gives the copy its own clip groups.</p>
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
 <p><strong>Split Cut</strong> copies and removes the selected clip’s passage, leaving a gap. Overlapping neighbors stay in place. Cut, Copy and Duplicate carry mute and takes with the clip.</p>
+<p>Use <strong>Paste</strong> to keep a muted clip silent or retain clip effects. For <strong>Paste Special</strong>, unmute the destination and copy from an unmuted source. If an assistant switches stereo tracks, check the Waveform channel buttons. The new track starts on <strong>Both</strong>.</p>
 </div>
 </section>
 
@@ -848,6 +850,7 @@
 <section id="delivery" data-keywords="delivery export render batch queue stems chapters loudness LUFS true peak settings preset retry">
 <h2>Render a set of files</h2>
 <p>Save the editable project first. For a podcast, try delivering the full mix, a short selection for a teaser and one file per voice. Use labels or chapter ranges to add separate sections.</p>
+<p>Review the output names. When two names match, Studio adds a number to distinguish them. If Studio cannot read saved export presets, it leaves the collection untouched. You can still export by choosing the settings manually.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>Use <strong>Analyze → Selection Statistics</strong> to check a passage. For an edited copy of one track, choose <strong>File → Save Edited Audio As</strong>. For multiple deliveries, open <strong>File → Export → Render Queue</strong>.</p>
@@ -858,6 +861,7 @@
 <h3 class="edition-name">Windows and Linux</h3>
 <p>Use <strong>Edit → Selection statistics</strong> to check a passage. Choose <strong>Media → Save edited audio as</strong> for a copy. For several files, open <strong>Media → Render queue</strong>, select sources and presets, and review the names before choosing a destination.</p>
 <p>Preview stems include their routed buses and returns and skip the master rack. Export the master too if the recipient needs to hear the final processing.</p>
+<p>If you see “Could not save export settings” after an export, check the destination for your file. You may need to enter the settings again next time. The queue prefixes reserved Windows names such as AUX with an underscore.</p>
 <figure style="max-width:750px"><a href="../assets/screens/edit-desktop-queue.webp"><img loading="lazy" src="../assets/screens/edit-desktop-queue.webp" width="1200" height="787" alt="Render queue for exporting multiple files"></a><figcaption>Windows and Linux · Review the proposed file names before choosing Render pending.</figcaption></figure>
 </div>
 

@@ -1,10 +1,18 @@
-# Audacity Studio 4.1.0 for macOS
+# Audacity Studio 4.1.1 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
 [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#shortcuts)
 
-## New in 4.1.0
+## Fixes in 4.1.1
+
+- Stop works during rapid seeks. This fixes a separate freeze from the one addressed in 4.1.0.
+- **Join Clips** keeps short gaps, fades and abrupt level changes. Splitting and joining again at the same edit keeps the levels on either side.
+- Pasting before a stereo punch keeps the take aligned. If a join only contains part of the punch, use **Transport → Choose Takes → Copy to Muted Track** to audition it separately.
+- Duplicated tracks have independent clip groups. A time lock prevents deleting the track or replacing it during a mixdown. Choose **Mix and Render to New Track** to keep the originals.
+- The render queue handles repeated file names more quickly. If Studio cannot read your preset collection, it leaves it untouched and shows a warning when you try to change it.
+
+## Introduced in 4.1.0
 
 Use **Option + Command + K** for Find Commands. Open recordings in separate tabs, save templates or named versions, and preview a source range before inserting it.
 
@@ -13,7 +21,7 @@ Use **Option + Command + K** for Find Commands. Open recordings in separate tabs
 - **Multitrack** has clip effects, reference picture, routing and sends, track automation and freeze. Time Lock protects a clip’s timing and boundaries. Join checks for incompatible settings and keeps alternate takes. [Mixing guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#routing)
 - **File → Export → Render Queue** makes mixes, aligned stems and chapters with the selected output presets. Mac queue stems include master effects. **Analyze → Match Loudness Across Files** checks finished files as a set. [Delivery guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#delivery)
 
-This build also addresses the [Core Audio Stop freeze](../docs/engine-updates.md#mac-410--stop-freeze). See the [editor guide](../docs/studio-editor.md) for recording and project compatibility.
+Version 4.1.0 also addressed the [Core Audio Stop freeze](../docs/engine-updates.md#mac-410--stop-freeze). See the [editor guide](../docs/studio-editor.md) for recording and project compatibility.
 
 ## Open files from Finder
 
@@ -148,7 +156,7 @@ Open **AI & MCP → Model Manager…** to download, verify, repair or remove mod
 
 ### Restore audio
 
-**Mac 4.1.0** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
+**Mac 4.1.1** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
 
 **Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
 
