@@ -11,9 +11,17 @@ AI Audio Tools first shipped with Mac 4.0.10 and Desktop Preview 0.4.4. The inst
 
 Right-clicking a waveform or clip also opens the tools. Start with a time range inside a single mono or stereo clip. With no range selected, the target is the clip. The header shows exactly which interval is in scope. The built-in tools run locally. The optional ComfyUI path has separate requirements below.
 
+## Choose a timing or speech tool
+
+Mac 4.1.0 and Desktop Preview 0.5.0 add several ways to work with a recording before you apply an effect.
+
+- To align a separate recorder with a camera, choose [Sync by Waveform](https://themarco.github.io/Audacity-Studio/manual/#sync) in Edit. It estimates a single offset and leaves pitch and speed unchanged. Use Neural Quantize for individual beats that need to move.
+- To shorten pauses or remove a repeated line, open [Speech Edits](https://themarco.github.io/Audacity-Studio/manual/#dialogue) in Edit. Use Speech Cleanup for plosives, breaths and sibilance within words you want to keep.
+- For a performance assembled from passes, [choose the takes](https://themarco.github.io/Audacity-Studio/manual/#takes) and save the editable project before processing. Use Split Stems to separate instruments in a mixed file. Use the [render queue](https://themarco.github.io/Audacity-Studio/manual/#delivery) to export existing tracks.
+
 ## First listen
 
-On Mac 4.0.12, Control-click a recording in Finder and choose **Open With → Audacity Studio** to add it to the session. Select a clip or time range before applying a processor.
+On Mac, Control-click a recording in Finder and choose **Open With → Audacity Studio** to add it to the session. Select a clip or time range before applying a processor.
 
 1. Select a phrase with an audible pause. Choose **Speech Cleanup → Fast**. Use **Download & Preview** on first use. Leave **Reduce room** and **Wind & rumble** at zero for the first listen.
 2. Switch between **Original** and **Result** while listening. The playhead stays at the same position. Click the waveform to seek. Use **Replay** to reuse the render. Changing controls clears the result.
@@ -43,9 +51,9 @@ Audio is processed before playback gain and mixer effects. On Mac, applying rend
 
 ## Checking separated tracks
 
-In Mac 4.0.11 the progress bar covers the entire queue. When you split multiple clips from one soloed track and mute the original, Solo follows each clip to its new tracks. If you split the queue with 4.0.10, check Solo on the second and later groups before exporting.
+Since Mac 4.0.11 the progress bar covers the entire queue. When you split multiple clips from one soloed track and mute the original, Solo follows each clip to its new tracks. If you split the queue with 4.0.10, check Solo on the second and later groups before exporting.
 
-Desktop Preview 0.4.5 keeps mono sources mono during local separation. Its CPU worker uses smaller batches to reduce peak memory. If memory is tight, try Standard before Fine-tuned. Allow room for temporary audio as well as the finished tracks. [See the controls for each editor](https://themarco.github.io/Audacity-Studio/manual/#split-stems).
+Since 0.4.5, Desktop Preview keeps mono sources mono during local separation. Its CPU worker uses smaller batches to reduce peak memory. If memory is tight, try Standard before Fine-tuned. Allow room for temporary audio as well as the finished tracks. [See the controls for each editor](https://themarco.github.io/Audacity-Studio/manual/#split-stems).
 
 ## Models and storage
 

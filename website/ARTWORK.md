@@ -4,7 +4,9 @@ The headphone artwork was generated with OpenAI ImageGen. The site uses headphon
 
 Manrope is distributed with its SIL Open Font License in assets/fonts/Manrope-LICENSE.txt.
 
-The Windows and Linux preview screenshot shows the shared Desktop Preview 0.4.0 interface playing its built-in Midnight demo in a local Chromium session using system playback. The other workspace screenshots show the Mac app.
+The Windows and Linux overview shows Desktop Preview 0.5.0 playing its built-in Midnight demo in Chromium. The capture uses compatibility playback, a simulated native bridge and the spectrum view of Meters & Scope.
+
+The editor illustrations named “edit-mac” and “edit-desktop” show the Mac 4.1.0 SwiftUI panels in offscreen test windows and the Windows and Linux 0.5.0 shared editor in Chromium. They use generated audio, simulated recording inputs and example captions. The control panels are lossless WebP captures.
 
 ## Local audio tools on the homepage and in the manual
 

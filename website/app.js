@@ -35,6 +35,12 @@ for (const gallery of document.querySelectorAll('[data-gallery]')) {
       screen.setAttribute('aria-label', 'Enlarge ' + button.innerText + ' screenshot');
       gallery.querySelector('h3').textContent = item.title;
       gallery.querySelector('.caption p').textContent = item.copy;
+      if (item.guide) {
+        const guide = gallery.querySelector('[data-chapter]');
+        guide.href = item.guide;
+        guide.firstChild.textContent = 'Open the ' + item.edition + ' guide ';
+        gallery.querySelector('[data-editor]').textContent = item.edition;
+      }
     });
   }
 }

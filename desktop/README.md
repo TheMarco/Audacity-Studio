@@ -1,15 +1,15 @@
-# Audacity Studio Desktop Preview 0.4.5
+# Audacity Studio Desktop Preview 0.5.0
 
-The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/#open-files-from-finder) adds Finder support in 4.0.12. This guide covers the Windows and Linux preview. The separate Mac Tauri build exercises the portable interface without the packaged engine.
+The Windows x64 and Linux x64 preview pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/#open-files-from-finder) has a separate interface and project format. This guide covers the Windows and Linux preview. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 
 [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#shortcuts)
 
 ## Install the preview
 
-Choose a [Windows or Linux installer](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.5). The [0.4.5 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/52146577049) passed the Windows and Linux installer checks. [SHA-256 checksums](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/SHA256SUMS.txt) are available for all four packages.
+Choose a [Windows or Linux installer](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.0). The [0.5.0 build](https://github.com/TheMarco/Audacity-Studio/actions/runs/52456828475) passed the Windows and Linux installer checks. [SHA-256 checksums](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.0/SHA256SUMS.txt) are available for all four packages.
 
-- **Windows x64** — Run the [setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/Audacity-Studio-Preview_0.4.5_x64-setup.exe) or [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/Audacity-Studio-Preview_0.4.5_x64_en-US.msi). Use one installer. WebView2 is required.
-- **Linux x64** — On Ubuntu 24.04, install the [.deb](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/Audacity-Studio-Preview_0.4.5_amd64.deb) with your package manager, or make the [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/Audacity-Studio-Preview_0.4.5_amd64.AppImage) executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
+- **Windows x64** — Run the [setup EXE](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.0/Audacity-Studio-Preview_0.5.0_x64-setup.exe) or [MSI](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.0/Audacity-Studio-Preview_0.5.0_x64_en-US.msi). Use one installer. WebView2 is required.
+- **Linux x64** — On Ubuntu 24.04, install the [.deb](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.0/Audacity-Studio-Preview_0.5.0_amd64.deb) with your package manager, or make the [AppImage](https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.0/Audacity-Studio-Preview_0.5.0_amd64.AppImage) executable and run it. The AppImage uses the host GTK 3 and WebKitGTK 4.1 stack (libwebkit2gtk-4.1-0 on Ubuntu) and the audio libraries listed in [engine.conf.json](src-tauri/engine.conf.json). AppImage mount support depends on your distribution. Use APPIMAGE_EXTRACT_AND_RUN=1 when FUSE is unavailable.
 
 The preview installers are unsigned. Studio verifies signed update manifests for the EXE, MSI and AppImage. Keep original projects and save test sessions to separate files.
 
@@ -22,6 +22,17 @@ Switch to **Waveform** (W) to focus a single track. Drag across audio to select 
 The **Edit** menu supports cut, copy, paste, duplicate and zoom to selection. In Waveform mode, paste replaces the selected range or inserts samples at the playhead when the channel counts match. In Multitrack mode, paste adds a new track aligned to the cursor. Duplicate keeps the original timing.
 
 Use **Mixer** (Ctrl/⌘ 3) to balance tracks and **Meters & Scope** (Ctrl/⌘ 4) to see peak level, stereo waveforms, RMS and phase correlation. Choose a clip, then open its **FX** inspector and enter fade durations in seconds. A gold line shows the fade. For custom volume automation, press V and click on the waveform to set points. Shift-click a point to remove it and press V again to return to editing. A cut through a fade preserves its level at the split. Press M to mark the cursor or the selected range. Use **Markers** to jump to a section, rename it or delete it.
+
+### New in 0.5.0
+
+Press **Ctrl + Shift + P** to find a command or change its shortcut. Choose **Media → Open recordings in tabs** to work on separate documents. Import adds recordings to the active session. Use **Media → Templates and versions** for repeat work.
+
+- **Record another pass.** Set inputs with the arrow beside Record. Select one passage and choose **Edit → Punch recording and loop takes**. Record several passes, choose whole takes or drag across lanes for individual phrases, preview joins and save the session as .asdp. [Illustrated take guide](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#takes)
+- **Tighten an interview.** Use **Edit → Sync by waveform** for a fixed offset between recorders. Open **Edit → Speech edits** to scan pauses or import timed words. Check which tracks will move before closing gaps. [Speech edits](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#dialogue)
+- **Share a reverb.** Open **Edit → Routing & sends**. Add a room return and send each voice to it. Use **Track automation** for rides. Freeze from the track inspector to reduce playback load. [Mixer](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#routing)
+- **Prepare deliveries.** Open **Media → Render queue**. Review each source and preset together. Stems include muted tracks and routed returns, and skip the master rack. Mixes and chapters follow mute and solo and include master effects. [Render queue](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#delivery)
+
+See [editing workflows and project differences](../docs/studio-editor.md) before exchanging files with the Mac app.
 
 ### Edit, arrange and mix
 
@@ -87,7 +98,7 @@ Use **Edit → Model Manager…** for local downloads, verification, repair and 
 
 ### Restore audio
 
-**Desktop Preview 0.4.5** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
+**Desktop Preview 0.5.0** has a separate **Restore Audio** window. Select a clip and click **Restore** or press **H**. You can also right-click a clip and choose **Restore Audio…**. The panel starts with the current waveform selection or the entire clip. Drag on its waveform or enter start and end times in seconds relative to the clip. **Fit view** changes the zoom. **Entire clip** changes the edit range.
 
 **Desktop Preview 0.4.0** has individual tools. Select a clip or range and press **E** for **Effects**. Search for **Clip Fix**, **Click Removal** or **Repair**. Use **Spectrum** (**B**) to capture a noise print or edit a frequency band. [Follow the Windows and Linux instructions](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#restoration).
 

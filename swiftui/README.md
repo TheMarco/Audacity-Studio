@@ -1,8 +1,19 @@
-# Audacity Studio 4.0.12 for macOS
+# Audacity Studio 4.1.0 for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
 [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#shortcuts)
+
+## New in 4.1.0
+
+Use **Option + Command + K** for Find Commands. Open recordings in separate tabs, save templates or named versions, and preview a source range before inserting it.
+
+- **Transport → Recording Inputs** assigns microphones to tracks. For another pass at one phrase, select it inside a clip and use **Transport → Punch Recording & Loop Takes**. Return to **Choose Takes** to revise the performance. [Comping guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#takes)
+- **Edit → Sync by Waveform** aligns two recordings by a fixed offset. Use **Speech Edits** for timed transcripts or pauses, then refresh music ducking. [Speech guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#dialogue)
+- **Multitrack** has clip effects, reference picture, routing and sends, track automation and freeze. Time Lock protects a clip’s timing and boundaries. Join checks for incompatible settings and keeps alternate takes. [Mixing guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#routing)
+- **File → Export → Render Queue** makes mixes, aligned stems and chapters with the selected output presets. Mac queue stems include master effects. **Analyze → Match Loudness Across Files** checks finished files as a set. [Delivery guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#delivery)
+
+This build also addresses the [Core Audio Stop freeze](../docs/engine-updates.md#mac-410--stop-freeze). See the [editor guide](../docs/studio-editor.md) for recording and project compatibility.
 
 ## Open files from Finder
 
@@ -16,7 +27,7 @@ Open **Audacity Studio → Check for Updates…** to check immediately, adjust t
 
 ## Saving a project safely
 
-Mac 4.0.11 protects the existing project if a first save fails while replacing it. If a save fails, leave the session open, free up space and use **File → Save Project As…** with a fresh name. Reopen the copy and check the end of the recording before removing any older files.
+Since 4.0.11, Studio protects the existing project if a first save fails while replacing it. If a save fails, leave the session open, free up space and use **File → Save Project As…** with a fresh name. Reopen the copy and check the end of the recording before removing any older files.
 
 ## Recording recovery
 
@@ -137,7 +148,7 @@ Open **AI & MCP → Model Manager…** to download, verify, repair or remove mod
 
 ### Restore audio
 
-**Mac 4.0.11** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
+**Mac 4.1.0** groups the tools beside the editor. Open **Restore** in the sidebar or choose **Effects → Show Audio Restoration**. Check the named track and range at the top. With no time selection, the panel targets the entire track. Right-click a clip and choose **Restore Audio** to target just that clip or a selection inside it.
 
 **Mac 4.0.6** has individual effects. Select a passage and choose **Effects → Nyquist Plugins → Clip fix**. Choose **Analyze → Quick Clipping Scan (3 Samples)** to mark potential clipping, or see the [Mac restoration guide](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#restoration) for other repairs.
 
@@ -203,7 +214,7 @@ export STUDIO_DIST_DIR="$PWD/swiftui/dist/qt-sdk"
 ./swiftui/scripts/build_app.sh
 ```
 
-Mac 4.0.11 imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
+Since 4.0.11, Studio imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
 
 ### Run the engine and editor tests
 
@@ -218,6 +229,12 @@ swift test --package-path swiftui/app --filter 'EditorTests|StemWorkerTests|Loca
 ```
 
 The stem tests use local fixtures by default. To exercise live inference, set `STUDIO_TEST_STEM_MODELS` to a directory containing the cached four- and six-stem Demucs weights. Set `STUDIO_TEST_AUDIO_SEPARATOR` to the absolute path of an installed `audio-separator` executable to exercise the specialist models. The CLI may download about 2 GB of weights. Set `AUDIO_SEPARATOR_MODEL_DIR` to reuse a dedicated model cache.
+
+On Mac, `studio.coreaudio_stop` checks the PortAudio library selected for packaging and the engine that uses it. To stress Stop with an actual audio output, run the following from the repository root. After the normal playback tests play calibration tones, the extra 128 cycles use a low-level test signal. The test requires an output device and does not record from a microphone.
+
+```bash
+STUDIO_TEST_STOP_STRESS=1 ctest --test-dir "$engine_dir" -R '^studio\.smoke$' --timeout 180 --verbose
+```
 
 The recording test feeds generated samples to the capture track without opening a microphone. The meter test accepts an optional duration in seconds for a real-time stereo endurance run, for example `"$engine_dir/audacity_meter_test" 600`.
 

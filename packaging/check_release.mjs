@@ -73,6 +73,29 @@ for (const [topic] of topics) {
     pages.add(path);
   }
 }
+// Every workflow in the editor tour should open its illustrated manual chapter.
+// Publish both editions of each panel even when the tour only features one.
+const guide = read(manual);
+const panels = [...new Set([...guide.matchAll(/src="\.\.\/assets\/screens\/edit-(?:mac|desktop)-([\w-]+)\.webp"/g)]
+  .map(match => match[1]))];
+assert(panels.length, "Missing editor illustrations");
+for (const name of panels) {
+  for (const edition of ["mac", "desktop"]) {
+    const path = "assets/screens/edit-" + edition + "-" + name + ".webp";
+    assert(guide.includes('src="../' + path + '"'), "Missing manual illustration " + path);
+    assert(statSync(join(root, "website", path)).size > 0, "Empty screenshot " + path);
+    pages.add(path);
+  }
+}
+const workflows = [...read(website).matchAll(/<button\b[^>]*data-image="(edit-[\w-]+)"[^>]*>/g)];
+assert(workflows.length, "Missing editor tour");
+for (const [button, image] of workflows) {
+  const link = button.match(/data-guide="manual\/\?platform=(mac|desktop)#([\w-]+)"/);
+  assert(link && image.startsWith("edit-" + link[1] + "-"), "Wrong guide edition for " + image);
+  const chapter = guide.split('<section id="' + link[2] + '"')[1]?.split("</section>")[0];
+  assert(chapter?.includes("assets/screens/" + image + ".webp"), "Missing " + image + " in #" + link[2]);
+}
+pages.add("assets/screens/desktop-preview.webp");
 for (const page of [overview, website]) {
   contains(page, macBase + basename(dmg), macBase + basename(dmg) + ".sha256", repo + "releases/tag/v" + mac);
 }

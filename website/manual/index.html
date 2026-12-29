@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <link rel="canonical" href="https://themarco.github.io/Audacity-Studio/manual/">
   <title>Audacity Studio manual — Mac, Windows and Linux</title>
-  <meta name="description" content="Use the illustrated Mac or Windows and Linux instructions to record, mix, split stems, repair clipping, clean up speech and align takes with Neural Quantize.">
+  <meta name="description" content="Follow illustrated guides for Mac, Windows and Linux. Record multiple takes, edit speech, split stems, restore audio, mix on buses and queue exports.">
   <meta property="og:title" content="Audacity Studio manual">
   <meta property="og:image" content="https://themarco.github.io/Audacity-Studio/assets/social.jpg">
   <link rel="icon" href="../favicon.png" type="image/png">
@@ -37,24 +37,29 @@
         <a href="#desktop">Install on Windows and Linux</a>
         <a href="#first-session">First session</a>
         <a href="#recording">Recording</a>
+        <a href="#takes">Punch in and choose takes</a>
         <a href="#timeline">Timeline and clips</a>
+        <a href="#sync">Sync recordings and protect timing</a>
         <a href="#waveform">Waveform and spectral editing</a>
+        <a href="#dialogue">Edit speech and pauses</a>
         <a href="#restoration">Restore audio</a>
         <a href="#local-audio">AI Audio Tools</a>
         <a href="#neural-quantize">Neural Quantize</a>
         <a href="#split-stems">Split stems</a>
         <a href="#mixing">Mixing and effects</a>
+        <a href="#routing">Buses, automation and freeze</a>
         <a href="#workspaces">Workspaces and panels</a>
         <a href="#providers">Providers and AI tools</a>
         <a href="#suno">Suno music and stems</a>
         <a href="#export">Export and project files</a>
+        <a href="#delivery">Render a set of files</a>
         <a href="#shortcuts">Keyboard shortcuts</a>
         <a href="#troubleshooting">Troubleshooting</a>
       </nav>
       <p role="status"></p>
     </aside>
     <article class="guide" id="chapters">
-      <p class="eyebrow">Mac 4.0.12 · Desktop Preview 0.4.5</p>
+      <p class="eyebrow">Mac 4.1.0 · Desktop Preview 0.5.0</p>
       <h1>Studio <span class="spectrum">manual.</span></h1>
       <p class="lead">Follow the instructions for your editor, or choose <strong>Both</strong> to compare layouts. Click a screenshot to see the full workspace.</p>
 <section id="install" data-exclusive="mac">
@@ -73,9 +78,9 @@
 
 <section id="desktop" data-exclusive="desktop">
 <h2>Install on Windows and Linux</h2>
-<p>Desktop Preview 0.4.5 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
+<p>Desktop Preview 0.5.0 for x64 includes the Audacity C++ engine and has its own interface. The preview installers are unsigned. Keep a copy of your original projects.</p>
 <h3>Install the preview</h3>
-<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.4.5/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.4.5">preview release</a>.</p>
+<p>Choose a <a href="../#preview-downloads">preview installer</a>. You can also get the packages and <a href="https://github.com/TheMarco/Audacity-Studio/releases/download/desktop-v0.5.0/SHA256SUMS.txt">SHA-256 checksums</a> from the <a href="https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.0">preview release</a>.</p>
 <ul>
 <li><strong>Windows x64</strong> requires WebView2. Run the setup EXE or choose the MSI if you use Windows Installer. Install only one.</li>
 <li><strong>Linux x64</strong> was tested on Ubuntu 24.04. Open the .deb in your package manager, or make the AppImage executable and run it. The AppImage needs GTK 3, WebKitGTK 4.1 and the <a href="https://github.com/TheMarco/Audacity-Studio/blob/main/desktop/src-tauri/engine.conf.json">listed audio libraries</a>.</li>
@@ -87,6 +92,8 @@
 
 <section id="first-session">
 <h2>First session</h2>
+<p>Looking for a tool? Press <kbd>Option</kbd> <kbd>Command</kbd> <kbd>K</kbd> on Mac or <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd> on Windows and Linux. Search by task in <strong>Find Commands</strong>, then click a shortcut to change it. If a command is unavailable, check the active clip, selection and transport.</p>
+<p>In this release, try <a href="#takes">combining takes</a>, <a href="#sync">syncing recorders</a>, <a href="#dialogue">editing by transcript</a>, <a href="#routing">mixing on buses</a> or <a href="#delivery">rendering a set of files</a>.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>For a quick tour, open the demo session from More tools (…). Press <kbd>Space</kbd> to listen, then click a clip to see its controls in the Inspector.</p>
@@ -96,7 +103,7 @@
 <li>Drag a recording onto the timeline or choose File → Import → Audio Files.</li>
 <li>Choose Save Project. To try a different edit while keeping the original, use Save Project As.</li>
 </ol>
-<p><strong>Open files from Finder in Mac 4.0.12.</strong> Control-click a recording and choose <strong>Open With → Audacity Studio</strong>. It opens as a new track in the active session, even if Studio has to launch first. Choose File → New Multitrack Session first if you want a separate project. Open an SRT or VTT file to import labels.</p>
+<p><strong>Open files from Finder.</strong> Control-click a recording and choose <strong>Open With → Audacity Studio</strong>. It opens as a new track in the active session, even if Studio has to launch first. Choose File → New Multitrack Session first if you want a separate project. Open an SRT or VTT file to import labels.</p>
 <p>Double-click an <code>.aup3</code> or <code>.aup4</code> file to open that project. Studio asks about unsaved edits before switching. Choose Recover Copy when offered to keep the original intact. You can still choose File → Open Project or File → Import → Audio Files.</p>
 <p>Studio opens mono and stereo AAC and M4A files, including Apple Lossless, directly. M4A export still requires FFmpeg.</p>
 <p>When a movie has separate audio streams, Studio imports each supported stream on its own track. Leading silence keeps delayed dialogue in sync. Some fragmented AAC files have no reliable trimming information. Studio keeps the encoder padding in those files so you can check the first sound before trimming.</p>
@@ -137,13 +144,13 @@
 <p>You can add markers and adjust the mix while recording. Press <strong>Stop</strong> before saving, undoing or editing audio. Studio asks before closing a project or quitting during a take.</p>
 <p>If you see <strong>Recording interrupted</strong> on Mac, check the input device and listen to the end of the take before you continue. Studio keeps the audio it received. It waits up to ten seconds for the first samples and stops after three seconds without new samples. A quiet room or a deliberate pause does not trigger this warning.</p>
 <p><strong>Check recording</strong> on Mac means the input dropped out. Listen at the first time shown in the warning. Studio fills gaps of known length with silence to keep the rest of the take in time. If the device did not report the length of a gap, check the timing against your other tracks too.</p>
-<p class="build-note">In Mac 4.0.11, <strong>Recording stopped · Take not saved</strong> means capture has ended. Keep the project open, free up disk space, click <strong>Retry</strong> and save the project. Retry keeps the audio captured before the failure. If you try to quit, choose <strong>Keep Project Open</strong> to return to the take. Confirm <strong>Discard Recording</strong> only if you want to delete this take permanently. Other edits stay in the project.</p>
+<p class="build-note">On Mac, <strong>Recording stopped · Take not saved</strong> means capture has ended. Keep the project open, free up disk space, click <strong>Retry</strong> and save the project. Retry keeps the audio captured before the failure. If you try to quit, choose <strong>Keep Project Open</strong> to return to the take. Confirm <strong>Discard Recording</strong> only if you want to delete this take permanently. Other edits stay in the project.</p>
 <p>Mac 4.0.7 can still show Record after a disk error. If you suspect capture has stopped, keep Studio open, free up space, click <strong>Stop</strong> and check the end of the take before saving.</p>
-<p>For a second take, disarm the first track and arm a new one. Use the Mute and Solo buttons to compare them.</p>
+<p>To compare full performances on separate tracks, disarm the first track and arm a new one. To replace just one phrase, <a href="#takes">record a punch</a>.</p>
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<figure class="guide-detail" style="--x:776;--y:694;--w:230;--h:26">
+<figure class="guide-detail" style="--screen-width:1320;--x:920;--y:831;--w:204;--h:33">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Audio device selector beside the vertical scale in the footer"></a>
 <figcaption>Windows and Linux · Click Audio in the lower right. Its label includes the current device.</figcaption>
 </figure>
@@ -151,7 +158,7 @@
 <li>Open <strong>Audio</strong> in the footer. Start with <strong>Prefer native</strong>, <strong>Auto per device</strong> and an automatic buffer. Choose an input, an output and the output pair.</li>
 <li>Under <strong>Record from</strong>, select the microphone channel. For two adjacent inputs, enable <strong>Record a stereo pair</strong>. Use headphones for monitoring.</li>
 <li>For an overdub, enable <strong>Play existing tracks while recording</strong>. Click <strong>Apply</strong>, then click the ruler where you want the take to start.</li>
-<li>Click the red <strong>Record</strong> button. Press <kbd>Space</kbd> to stop. Studio adds the take on a new track. Use Mute and Solo to compare takes.</li>
+<li>Click the red <strong>Record</strong> button. Press <kbd>Space</kbd> to stop. With standard inputs, Studio adds the take on a new track. For other destinations, see <a href="#takes">Recording inputs</a>. Use Mute and Solo to compare takes.</li>
 </ol>
 <p>If a take consistently arrives late, enter a positive value in <strong>Move recording earlier (ms)</strong>. Compatibility mode pauses existing tracks while you record.</p>
 <p>While <strong>Waiting for audio input…</strong> appears, the backing track and clock wait for the first input samples. Start performing when you see <strong>Recording</strong> and the clock advances. If a Linux driver reports missing or stale timing, Studio estimates the delay from the audio buffers. If you see <strong>Input latency estimated</strong>, check the timing of the new take against the backing track.</p>
@@ -164,8 +171,43 @@
 </div>
 </section>
 
+<section id="takes" data-keywords="comp comping looping takes overdub microphone metronome multichannel count-in">
+<h2>Punch in and choose takes</h2>
+<p>Replace one line without losing the original performance. Select the phrase <strong>inside one clip</strong>. Leave room on either side so you can hear the cue and sing past the last word.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>For a normal multichannel recording, use <strong>Transport → Recording Inputs</strong> to assign inputs to tracks. Set the click and count-in in <strong>Transport → Metronome &amp; Count-In</strong>.</p>
+<p>For a replacement, choose <strong>Transport → Punch Recording &amp; Loop Takes</strong>. Pick the input here. Other armed inputs are skipped for this punch. Set Passes, Lead-in and Tail, then click <strong>Record Punch</strong>.</p>
+<figure style="max-width:485px"><a href="../assets/screens/edit-mac-punch.webp"><img loading="lazy" src="../assets/screens/edit-mac-punch.webp" width="970" height="800" alt="Punch controls with channel, stereo pair, number of passes and time before and after the phrase"></a><figcaption>Mac · Choose more than one pass to record alternatives. Check the capture length before starting.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>For a normal multichannel recording, use the arrow beside Record to open <strong>Recording inputs</strong>. Assign lanes to the channels on your interface. Set the tempo, meter and count-in with the metronome button.</p>
+<p>For a replacement, choose <strong>Edit → Punch recording and loop takes</strong>. Choose an input or stereo pair. Set Passes, Lead-in and Tail, then start the punch.</p>
+<figure style="max-width:490px"><a href="../assets/screens/edit-desktop-punch.webp"><img loading="lazy" src="../assets/screens/edit-desktop-punch.webp" width="784" height="666" alt="Punch controls with channel, stereo pair, number of passes and time before and after the phrase"></a><figcaption>Windows and Linux · This example records three passes, each with a short lead-in and tail.</figcaption></figure>
+</div>
+
+<p>Use headphones. The original drops out between the punch points. Studio captures the lead-in and tail too. After recording, listen before you replace anything.</p>
+<ol>
+<li>Click a take name to use a whole pass. Drag across another lane to borrow just one phrase. Pick Original for any section you want to keep.</li>
+<li>Use <strong>Set Phrase</strong> for precise boundaries. Try a short smoothing time and preview the joins. Move a boundary into a quiet spot if you hear a click or a doubled consonant.</li>
+<li>Apply your choices and save the project. Exporting a mix alone will not preserve the alternate recordings.</li>
+</ol>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Reopen <strong>Transport → Choose Takes</strong> with the clip selected. If a pitch or speed change has been rendered, a take may be detached. Choose <strong>Copy to Muted Track</strong> and check its alignment before using it. Direct replacement is disabled when the original timing no longer matches.</p>
+<figure style="max-width:745px"><a href="../assets/screens/edit-mac-takes.webp"><img loading="lazy" src="../assets/screens/edit-mac-takes.webp" width="1490" height="912" alt="The first half of a phrase is selected on Take 1 and the second half on Take 3"></a><figcaption>Mac · Preview Joins plays the composite. Apply Choices keeps the alternate passes.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Reselect the clip and open <strong>Edit → Choose takes</strong> to change your choices. Use <strong>Copy to muted track</strong> to compare a whole pass on its own track. Save the session to keep the takes together.</p>
+<figure style="max-width:776px"><a href="../assets/screens/edit-desktop-takes.webp"><img loading="lazy" src="../assets/screens/edit-desktop-takes.webp" width="1242" height="909" alt="The first half of a phrase is selected on Take 1 and the second half on Take 3"></a><figcaption>Windows and Linux · The highlighted regions form the new performance. Undo choice backs out the last selection.</figcaption></figure>
+</div>
+</section>
+
 <section id="timeline">
 <h2>Timeline and clips</h2>
+<p>Drag track headers to change the order. Use clip settings to name and color a clip, mute it or enter a precise position. A slip changes the source heard within fixed boundaries. A move shifts the entire clip. To repeat a phrase, loop the clip. To fill a fixed slot with music, try <strong>Fit to Duration</strong> and audition the join. Check the incoming and outgoing fades on overlaps.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>Use <kbd>V</kbd> to move clips, <kbd>T</kbd> to select a time range and <kbd>R</kbd> to cut with the Razor. Hold Shift when choosing the Razor to cut all tracks together.</p>
@@ -194,16 +236,63 @@
 </ul>
 <p>Applying an effect to one clip preserves the extra audio behind other clips’ trim handles. Save a Studio project (<code>.asdp</code>) to keep that audio available for slip edits.</p>
 <h4>Grid and zoom</h4>
-<figure class="guide-detail" style="--x:855;--y:59;--w:245;--h:38">
+<figure class="guide-detail" style="--screen-width:1320;--x:1026;--y:73;--w:294;--h:41">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Fit and zoom beside the Inspector button in the top toolbar"></a>
 <figcaption>Windows and Linux · Look for the zoom slider next to Fit, above the timeline.</figcaption>
 </figure>
 <p>Press <kbd>G</kbd> to toggle snapping. Hold <kbd>Alt</kbd> during a drag for free placement. Click <strong>Fit</strong> to see the whole session. In Waveform, <kbd>Ctrl</kbd> <kbd>E</kbd> zooms to the selection. The vertical scale in the footer changes only the display.</p>
 </div>
+<h3>Fit music under a fixed-length segment</h3>
+<p>Use <strong>Loop Clip</strong> for a phrase that should repeat. The count includes the first pass. For a short music bed with an ending you want to keep, use <strong>Fit to Duration</strong>. Studio skips or repeats an interior passage and crossfades the join at the original speed.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Choose <strong>Multitrack → Fit to Duration</strong>. Enter the final length in seconds and the music tempo. Protect the intro and ending, leaving room for a join. Choose Suggest Joins, adjust Join at, then click Preview Join.</p>
+<figure style="max-width:520px"><a href="../assets/screens/edit-mac-bed.webp"><img loading="lazy" src="../assets/screens/edit-mac-bed.webp" width="1040" height="604" alt="Duration, tempo and protected intro and ending controls with a suggested join"></a><figcaption>Mac · This edit skips half a second. Preview the transition before applying it.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Choose <strong>Edit → Fit to duration</strong>. Enter the target in seconds and the bed tempo. Set how much to keep at each end. Include aligned tracks that need the same edit. Suggest beat-aligned joins, listen across a candidate and choose Fit and mark seam.</p>
+<figure style="max-width:900px"><a href="../assets/screens/edit-desktop-bed.webp"><img loading="lazy" src="../assets/screens/edit-desktop-bed.webp" width="1440" height="838" alt="Duration, tempo and protected intro and ending controls with a suggested join"></a><figcaption>Windows and Linux · The six-second source will run for four seconds. Both selected tracks receive the same cut.</figcaption></figure>
+</div>
+
+<p>A fractional beat can sound abrupt. If a join catches a syllable or drum attack, reject it and listen to another position. Keep related tracks aligned. After applying the edit, check the ending against picture or narration.</p>
+</section>
+
+<section id="sync" data-keywords="offset sync alignment drift picture film time lock linked slip snap grouping crossfade">
+<h2>Sync recordings and protect timing</h2>
+<p>For a camera and a separate recorder, import the audio from both. Use a passage with clear shared sound, such as a slate clap or a spoken line. A steady tone or repeated beat can give several plausible matches.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Choose <strong>Edit → Sync by Waveform</strong>. Choose the camera track under Keep fixed and the recorder clip under Move. For a visual check, open <strong>Multitrack → Reference Picture</strong> and step through nearby frames.</p>
+<figure style="max-width:580px"><a href="../assets/screens/edit-mac-sync.webp"><img loading="lazy" src="../assets/screens/edit-mac-sync.webp" width="1160" height="536" alt="Waveform alignment with Keep fixed and Move selectors and a Find offset button"></a><figcaption>Mac · Find Offset estimates a single move. Preview Move lets you check it before aligning.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Select a clip and open <strong>Edit → Sync by waveform</strong>. Choose the reference and the recording that should move. Check the clip labels and starting times if a track contains several takes.</p>
+<figure style="max-width:398px"><a href="../assets/screens/edit-desktop-sync.webp"><img loading="lazy" src="../assets/screens/edit-desktop-sync.webp" width="637" height="448" alt="Waveform alignment with Keep fixed and Move selectors and a Find offset button"></a><figcaption>Windows and Linux · A negative offset moves the recorder earlier. Check both ends when only one passage matched.</figcaption></figure>
+</div>
+
+<p>Find the offset, preview the move and listen for a doubled voice. Check the end too. <strong>Align Clip</strong> shifts the recording once. It leaves speed and pitch alone, so a growing delay needs a separate timing correction.</p>
+<h3>Keep the edit together</h3>
+<ul>
+<li><strong>Time Lock</strong> protects position, source offset and boundaries. Unlock before slipping, trimming, splitting, joining or removing a clip. An earlier ripple or insertion can also move a locked clip. You can still mute it, adjust gain or silence audio in place.</li>
+<li>Group clips that should move together. Use snap targets to land on an edge or marker. Pin a marker to keep its timeline position or attach it to a clip so it travels with that clip.</li>
+<li>To shorten a section, audition the cut, then open <strong>Edit → Ripple Edit or Close Gap</strong>. Check which tracks and markers should follow before applying. Avoid shifting music or picture cues that must stay on time.</li>
+</ul>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p><strong>Join Clips</strong> keeps shared clip settings, attached markers and take folders. Resolve differences in mute, color, effects or group first. Convert loops to ordinary clips before joining.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p><strong>Split Cut</strong> copies and removes the selected clip’s passage, leaving a gap. Overlapping neighbors stay in place. Cut, Copy and Duplicate carry mute and takes with the clip.</p>
+</div>
 </section>
 
 <section id="waveform">
 <h2>Waveform and spectral editing</h2>
+<p>Use <strong>Paste Special</strong> to insert, overwrite or mix a copied section with the original at separate levels. Use Paste to New for a separate document. For a defect in one side of a stereo file, choose that channel and a same-length edit to keep both sides aligned. Collect separate ranges to silence or change their gain together.</p>
+<p>For a narrow mark in the spectrogram, use the spectral brush and preview the affected area.</p>
 <p>For clipping, noise prints and click removal, see <a href="#restoration">Restore audio</a>.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
@@ -232,7 +321,7 @@
 <h3 class="edition-name">Windows and Linux</h3>
 <p>Click the clip and press <kbd>W</kbd> to focus its track. Drag over the waveform to select time. Drag the title to move the clip. Press <kbd>Escape</kbd> to clear a selection. Press <kbd>W</kbd> again to return to Multitrack.</p>
 <h4>Reduce a whistle or hiss in Spectrum</h4>
-<figure class="guide-detail" style="--x:505;--y:59;--w:119;--h:38">
+<figure class="guide-detail" style="--screen-width:1320;--x:670;--y:73;--w:150;--h:41">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Spectrum and Effects buttons side by side"></a>
 <figcaption>Windows and Linux · Choose Spectrum for a frequency edit. Effects opens the processor list.</figcaption>
 </figure>
@@ -243,6 +332,39 @@
 </ol>
 <p>The main editor’s Delete key cuts audio in time. Use the controls inside Spectrum for frequency edits. Press <kbd>Ctrl</kbd> <kbd>Z</kbd> to undo.</p>
 </div>
+<h3>Review individual sounds</h3>
+<p>For a handful of ticks in an interview, scan a track or select one short example and find similar sounds. Listen to each candidate in context. Try <strong>Removed Sound</strong> as well as Original and Repaired. If the removed part includes speech, reduce strength or leave that item unchecked.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Choose <strong>Effects → Review Sounds</strong>. Click Scan Track or Find Similar to Selection. Filter the results by sound type. Use Mark Only to place markers without processing audio.</p>
+<figure style="max-width:750px"><a href="../assets/screens/edit-mac-repair.webp"><img loading="lazy" src="../assets/screens/edit-mac-repair.webp" width="1500" height="1038" alt="Sound review with sensitivity, candidate list, audition choices and strength"></a><figcaption>Mac · Select a short example in the waveform before using Find Similar to Selection.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Choose <strong>Edit → Review sounds</strong>. Scan the track, then check only the sounds you want to change. Ignore a false match to keep it out of the current repair. Use Restore on that row if you change your mind.</p>
+<figure style="max-width:760px"><a href="../assets/screens/edit-desktop-repair.webp"><img loading="lazy" src="../assets/screens/edit-desktop-repair.webp" width="1216" height="1011" alt="Sound review with sensitivity, candidate list, audition choices and strength"></a><figcaption>Windows and Linux · Two sounds are checked. The ignored click will be left alone.</figcaption></figure>
+</div>
+
+<p>Review the selection count across categories before choosing <strong>Repair Selected</strong>. To work on a continuous problem such as background hiss, see <a href="#restoration">Restore audio</a>.</p>
+</section>
+
+<section id="dialogue" data-keywords="transcript words captions SRT VTT WebVTT JSON silence podcast ducking">
+<h2>Edit speech and pauses</h2>
+<p>Choose <strong>Edit → Speech Edits</strong>. For a conversation, select every microphone containing speech under <strong>Listen</strong>. Mark the tracks that must stay together under <strong>Edit</strong>. A music bed can prevent the scanner from finding quiet gaps, so leave it out of Listen.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Choose <strong>Pauses</strong>. Set the quiet threshold just above the noise floor and set Minimum pause longer than a normal breath. Leave a little room, then click <strong>Scan for Pauses</strong>. A pause must be quiet across all listening tracks.</p>
+<figure style="max-width:838px"><a href="../assets/screens/edit-mac-speech.webp"><img loading="lazy" src="../assets/screens/edit-mac-speech.webp" width="1676" height="1234" alt="Speech Edits showing track choices and the review area for proposed cuts"></a><figcaption>Mac · Listen controls detection. Edit controls which tracks will be cut.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Use the mode menu for <strong>Pauses</strong> or <strong>Transcript</strong>. For a text edit, choose a file containing timed captions or words. Search for a phrase and check the right occurrence. Two speakers might say the same words.</p>
+<figure style="max-width:900px"><a href="../assets/screens/edit-desktop-speech.webp"><img loading="lazy" src="../assets/screens/edit-desktop-speech.webp" width="1440" height="842" alt="Speech Edits showing track choices and the review area for proposed cuts"></a><figcaption>Windows and Linux · Before and After let you compare the context around the checked phrase.</figcaption></figure>
+</div>
+
+<p>In Transcript mode, import SRT, WebVTT or JSON with start and end times for each word or phrase. The selection follows the imported timestamps. With sentence-level captions, review the whole cue before removing it.</p>
+<p>Listen before and after each proposed edit. Review the checked items, including matches hidden by a new search. Choose <strong>Split in place</strong> to keep timing, or <strong>Remove &amp; Close Gaps</strong> to shorten the checked tracks and retime captions. Pinned markers stay fixed.</p>
+<p>After the dialogue timing is settled, open <strong>Edit → Duck Music Under Speech</strong>. Choose speech and music separately. Listen to the level coming back between sentences. Revisit ducking after moving speech.</p>
 </section>
 
 <section id="restoration" data-keywords="declip de-clip declipping de-clipping clipfix denoise de-noise declick de-click crackle distortion">
@@ -250,7 +372,7 @@
 <p class="build-note"><strong>Which version do I have?</strong> The Restore sidebar is available in Mac 4.0.7 and later. Windows and Linux have a separate Restore Audio window in Preview 0.4.1 and later. Older releases have individual effects.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
-<p><strong>In Mac 4.0.11</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
+<p><strong>On Mac</strong>, open <strong>Restore</strong> in the left sidebar or choose <strong>Effects → Show Audio Restoration</strong>. Keep editing in the timeline beside it. Check the track name and duration above the tools. With no selection, the scope is the <strong>entire track</strong>. Right-click a clip and choose <strong>Restore Audio</strong> for just that clip or the selection inside it.</p>
 <figure>
   <div class="restore-map mac-map" aria-hidden="true">
     <div class="map-tools"><strong>Restore</strong><b>⌄ Clipping</b><span>Scan for Clipping</span><span>Clip threshold</span><span>Headroom</span><b>Apply Clip Fix</b></div>
@@ -262,7 +384,7 @@
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<p><strong>In Preview 0.4.5</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
+<p><strong>In Desktop Preview</strong>, select a clip and click <strong>Restore</strong>, press <kbd>H</kbd> or right-click and choose <strong>Restore Audio…</strong>. A separate window opens with its own waveform. It starts with your selection or the <strong>entire clip</strong>. Drag to change the range or enter start and end times in seconds from the clip’s beginning. <strong>Fit view</strong> changes the zoom. <strong>Entire clip</strong> changes the edit range.</p>
 <figure>
   <div class="restore-map desktop-map" aria-hidden="true">
     <strong>Restore Audio</strong>
@@ -329,7 +451,7 @@
 
 <section id="local-audio" data-keywords="speech cleanup denoise noise removal no print voice isolation room dereverb rumble wind restoration artificial intelligence super resolution speech detail declip clipping peak model manager offline download ComfyUI workflow API">
 <h2>AI Audio Tools</h2>
-<p class="build-note"><strong>Included in Mac 4.0.11 and Desktop Preview 0.4.5.</strong> Studio includes the audio processor. On first use, download the model for the tool you choose. After that, built-in processing works offline. <a href="#rebuild-peaks">Rebuild Peaks</a> needs no download. <a href="#comfyui">ComfyUI</a> requires a separate local installation.</p>
+<p class="build-note"><strong>Included since Mac 4.0.10 and Desktop Preview 0.4.4.</strong> Studio includes the audio processor. On first use, download the model for the tool you choose. After that, built-in processing works offline. <a href="#rebuild-peaks">Rebuild Peaks</a> needs no download. <a href="#comfyui">ComfyUI</a> requires a separate local installation.</p>
 <p>To clean up an interview, start with a phrase containing both speech and a brief pause. You can hear what happens to the voice and to the background in one pass. Speech Cleanup works without recording a noise sample.</p>
 <div data-edition="mac">
 <h3 class="edition-name" id="local-mac" data-counterpart="local-desktop">Mac</h3>
@@ -456,7 +578,7 @@
 <li>Choose <strong>Download &amp; Split</strong> the first time you use a model. The 2- and 4-stem options share a model. Once it’s on your Mac, choose <strong>Split Stems</strong> to work offline.</li>
 </ol>
 <p>The new tracks start at the same time as the original clip. <strong>Mute original track</strong> silences every clip on that track. Studio leaves it off by default on tracks with multiple clips and starts the stems muted to avoid doubling the mix. Press <kbd>⌘</kbd> <kbd>Z</kbd> once to undo the split.</p>
-<h4>Acceleration and model choices in Mac 4.0.11</h4>
+<h4>Acceleration and model choices on Mac</h4>
 <p>Save the separated tracks with your project if you need the exact same audio later. Repeating an accelerated split can produce small sample differences, even with the same settings.</p>
 <p>For <strong>Vocals &amp; instrumental</strong> or <strong>4 stems</strong>, use the <strong>Model</strong> menu to switch between Standard and Fine-tuned Demucs. The 6-stem option uses its own Demucs model.</p>
 <p>On Apple Silicon, leave <strong>Engine</strong> on <strong>Automatic · Apple Silicon</strong> for faster splitting with any Demucs model. Fine-tuned vocals runs just the vocal model. Fine-tuned four-stem separation runs four models in sequence, so it takes longer. The first split can also take longer while the Mac prepares the model.</p>
@@ -474,7 +596,7 @@
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<p>In <strong>Desktop Preview 0.4.5</strong>, split a clip locally without an account or credits. For a song generated with Suno, you can also use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
+<p>In <strong>Desktop Preview</strong>, split a clip locally without an account or credits. For a song generated with Suno, you can also use <a href="#suno">AI Studio and Suno</a> if the service offers separation. For parts you already have, drop the WAV files together to align them at zero.</p>
 <h4>Split a clip on this computer</h4>
 <ol>
 <li>Right-click the waveform or a Multitrack clip and choose <strong>Split Stems…</strong>, or select a clip and use <strong>Edit → Split Stems…</strong>. Studio processes the whole trimmed clip. Split the clip first to isolate a shorter passage.</li>
@@ -490,6 +612,7 @@
 
 <section id="mixing">
 <h2>Mixing and effects</h2>
+<p>For processing that should follow one region, select it and find <strong>Clip Effects</strong>. For processing shared by the whole track, use the track rack. Save a chain to reuse it. Try temporary solo to check a single part. <strong>Mono</strong> and <strong>Dim</strong> affect monitoring only and leave the exported channels and level alone.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>Press <kbd>⌘</kbd> <kbd>3</kbd> for the mixer. Start with the most important voice or instrument, then bring up the other tracks one by one. Check the balance at a low listening volume.</p>
@@ -500,7 +623,7 @@
 <ol>
 <li>Adjust the faders and pan controls. To enter precise values, type gain in dB and pan in percent in the Inspector. Negative pan moves left.</li>
 <li>Open the FX Rack and choose Track FX or Master Bus. Each rack has up to 16 slots. Start with an EQ or compressor and compare with the effect bypassed.</li>
-<li>Use the Effects menu for Audio Units, VST3 and Nyquist. <strong>Repeat Last Effect</strong> (<kbd>⌘</kbd> <kbd>R</kbd>) reuses the previous settings. In Mac 4.0.11, Repeat keeps a single-track edit on the original track. Focus that track and make a new selection. For Band EQ or Spectral Delete, draw a new frequency selection.</li>
+<li>Use the Effects menu for Audio Units, VST3 and Nyquist. <strong>Repeat Last Effect</strong> (<kbd>⌘</kbd> <kbd>R</kbd>) reuses the previous settings. On Mac, Repeat keeps a single-track edit on the original track. Focus that track and make a new selection. For Band EQ or Spectral Delete, draw a new frequency selection.</li>
 <li>Use Mix and Render to New Track to keep an editable version of the arrangement alongside a rendered mix. Solo the render so you hear it once.</li>
 </ol>
 <p class="build-note"><strong>On Mac 4.0.7</strong>, Repeat can also change other selected tracks. For a single-track edit, deselect the other tracks and run the original tool again.</p>
@@ -510,7 +633,7 @@
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
 <p>Open <strong>Mixer</strong> with <kbd>Ctrl</kbd> <kbd>3</kbd> to balance multiple tracks. Choose the processing path that fits the edit.</p>
-<figure class="guide-detail" style="--x:0;--y:129;--w:171;--h:89">
+<figure class="guide-detail" style="--screen-width:1320;--x:0;--y:154;--w:206;--h:111">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Glass keys track header with mute, solo, FX and volume"></a>
 <figcaption>Windows and Linux · Click FX to adjust gain, pan, shelf EQ and clip fades in the right inspector.</figcaption>
 </figure>
@@ -523,8 +646,45 @@
 </div>
 </section>
 
+<section id="routing" data-keywords="routing submix room sends reverb pre-fader post-fader automation touch latch track freeze">
+<h2>Buses, automation and freeze</h2>
+<p>To control two microphones with one fader, create a Dialogue bus and change both track outputs to that bus. Leave the bus output on Main mix. Use a send for a shared reverb when you want to keep the direct sound as well.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Open <strong>Multitrack → Routing &amp; Sends</strong>. Choose Add Bus for a group, or Add Room Return for reverb. Once a destination exists, add a send on each source track. Use Play Mix to listen, then Apply Mix.</p>
+<figure style="max-width:825px"><a href="../assets/screens/edit-mac-routing.webp"><img loading="lazy" src="../assets/screens/edit-mac-routing.webp" width="1650" height="1120" alt="Mixer with bus controls, per-track output selectors, sends and automation"></a><figcaption>Mac · Create a destination before adding a send. Use the Automation tab for a moving level.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Open <strong>Edit → Routing &amp; sends</strong>. Choose + Bus or + Room return. Set each track’s output and send level. Play the mix and click Apply mix when the balance is right.</p>
+<figure style="max-width:832px"><a href="../assets/screens/edit-desktop-routing.webp"><img loading="lazy" src="../assets/screens/edit-desktop-routing.webp" width="1331" height="1056" alt="Mixer with bus controls, per-track output selectors, sends and automation"></a><figcaption>Windows and Linux · Host and Guest share a Dialogue bus and send to Room 2. Unmute the room to hear it.</figcaption></figure>
+</div>
+
+<p>A post-fader send follows the fader. A pre-fader send follows trim but ignores volume and pan. If the reverb stays loud after you pull a voice down, check which type you selected.</p>
+<h3>Ride the mix</h3>
+<p>Open Track Automation from the same menu. Choose a track and parameter, arm the control and play. <strong>Touch</strong> returns to the old curve after you let go. <strong>Latch</strong> continues writing at the last value until you stop. Disarm and listen back before making another pass.</p>
+<h3>Reduce playback load</h3>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Select a track and choose <strong>Multitrack → Freeze Track</strong>. Allow time for reverb or delay to fade. Check the result in solo. Choose <strong>Unfreeze Track</strong> to revise the processing.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Choose <strong>Freeze</strong> in the track inspector and set a tail for lingering effects. A tail of zero ends at the last clip. Volume and pan stay live. Editing a clip or its effects releases the freeze. You can also choose <strong>Unfreeze</strong> yourself.</p>
+</div>
+</section>
+
 <section id="workspaces">
 <h2>Workspaces and panels</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Use <strong>File → Open Audio in New Tabs</strong> for separate documents, or New Session Tab for an empty project. Find recent projects, templates, saved versions and Preview and Insert Audio in File.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Use <strong>Media → Open recordings in tabs</strong> for separate documents. Media also has recent files, templates, versions and Preview and insert. Use Import to add recordings to one session instead.</p>
+</div>
+
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>Open Workspace and choose Multitrack, Spectral Edit, Mastering or Voice / Podcast. Each preset remembers a different arrangement of editors and panels.</p>
@@ -542,7 +702,7 @@
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
-<figure class="guide-detail" style="--x:0;--y:0;--w:177;--h:59">
+<figure class="guide-detail" style="--screen-width:1320;--x:0;--y:0;--w:204;--h:71">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Audacity Studio menu above the Midnight session name"></a>
 <figcaption>Windows and Linux · Click the app name above the session title to choose or save a layout.</figcaption>
 </figure>
@@ -553,6 +713,20 @@
 </ol>
 <p>Use the inspector button at the right of the top toolbar. <strong>Mixer</strong> and <strong>Meters &amp; Scope</strong> are in the footer.</p>
 </div>
+<h3>Start from a template or open a version</h3>
+<p>Choose Templates and Versions. A template keeps the track setup, mixer, markers and effects. Leave <strong>Include audio</strong> on None for an empty session, or choose a track for a recurring introduction. That includes the <strong>whole track</strong>. Keep interview audio on a separate track. Video and transcripts stay out of the template.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>In <strong>File → Templates and Versions</strong>, name the template and save it. Under Versions, save a named state before trying a new mix. Compare A · Current with B · Saved, or open an independent copy to resume editing.</p>
+<figure style="max-width:610px"><a href="../assets/screens/edit-mac-library.webp"><img loading="lazy" src="../assets/screens/edit-mac-library.webp" width="1220" height="1182" alt="The Session Library with Templates, Versions, Include audio and a name field"></a><figcaption>Mac · Leave Include audio on None for a clean recording setup.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Open <strong>Media → Templates and versions</strong>. Enter a name and save the template. Switch to Versions to save a mix for comparison. Choose the same passage in both mixes to compare at matched levels.</p>
+<figure style="max-width:610px"><a href="../assets/screens/edit-desktop-library.webp"><img loading="lazy" src="../assets/screens/edit-desktop-library.webp" width="976" height="806" alt="The Session Library with Templates, Versions, Include audio and a name field"></a><figcaption>Windows and Linux · Save Weekly interview to reuse the setup for your next episode.</figcaption></figure>
+</div>
+
+<p>Use Open Recent to pin frequently used projects. If a file has moved, use Locate and choose the new path. Keep a separate project backup before moving work to another computer.</p>
 </section>
 
 <section id="providers">
@@ -577,15 +751,15 @@
 <li><strong>fal.ai, Scenario and Replicate.</strong> Use Find a model, search by task and select Set up. If a version is missing, check the provider’s model page for its exact ID.</li>
 <li><strong>Custom MCP servers.</strong> Add the server in Connect. All tools lists the actions the server makes available. Switch to JSON for complex inputs.</li>
 </ul>
-<p>In Mac 4.0.11, changing a local server’s command or arguments clears its saved keys. Enter the keys and environment values for the new command before saving. In Mac 4.0.7, add the new command as a separate server to avoid reusing the previous keys.</p>
+<p>On Mac, changing a local server’s command or arguments clears its saved keys. Enter the keys and environment values for the new command before saving. In Mac 4.0.7, add the new command as a separate server to avoid reusing the previous keys.</p>
 <p>For queued jobs, choose Check progress in Results. Use Get job output if the provider offers a separate download step. Sign out from Connect on shared Macs.</p>
 </div>
 <div data-edition="desktop">
 <h3 class="edition-name">Windows and Linux</h3>
 <p>Open <strong>AI Studio</strong> in the top toolbar. Pick a provider or a custom HTTPS MCP server and finish sign-in in your browser. Check the tool, inputs and credit cost before sending a request. Connections last until you disconnect or quit.</p>
-<figure class="guide-detail" style="--x:577;--y:59;--w:135;--h:38">
-<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="AI Studio button beside Effects"></a>
-<figcaption>Windows and Linux · AI Studio sits next to Effects in the top toolbar.</figcaption>
+<figure class="guide-detail" style="--screen-width:1320;--x:813;--y:73;--w:151;--h:41">
+<a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="AI Studio button beside Restore"></a>
+<figcaption>Windows and Linux · AI Studio sits next to Restore in the toolbar.</figcaption>
 </figure>
 <ul>
 <li><strong>ElevenLabs.</strong> Choose <strong>Create voiceover</strong>. If available, choose a voice by name and use the recommended model. Local Mac Voices is exclusive to the Mac app.</li>
@@ -629,7 +803,7 @@
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>Save the editable project first. Export creates an audio file you can share with someone who doesn’t have Studio.</p>
-<p class="build-note"><strong>Mac 4.0.11 protects the previous project if a first save fails while replacing it.</strong> If a save fails, keep the session open, free up space and choose <strong>File → Save Project As…</strong> with a fresh name. Reopen the new copy and listen to the end of the take before removing an older file.</p>
+<p class="build-note"><strong>Since Mac 4.0.11, Studio protects the previous project if a first save fails while replacing it.</strong> If a save fails, keep the session open, free up space and choose <strong>File → Save Project As…</strong> with a fresh name. Reopen the new copy and listen to the end of the take before removing an older file.</p>
 <p>After a move or an incomplete sync, a folder may still contain files ending in <code>-wal</code>, <code>-shm</code> or <code>-journal</code>. These can hold unsaved audio. Leave them in place. If Studio finds recovery files with the same name as your new project, choose another name.</p>
 <p>After an interrupted close, keep any <code>_compact_back</code> or <code>_compact_temp</code> files with the project and back up the whole folder. If you still use 4.0.10, update before reopening the project. Mac 4.0.11 leaves earlier recovery copies intact.</p>
 <p>If Studio says a project is already open, close it in the other editor first. If a sync service moves or replaces your open project, choose <strong>Save Project As…</strong> and use a new name. If an export stops because the destination changed, check the newer file before trying again.</p>
@@ -653,7 +827,7 @@
 <h3 class="edition-name">Windows and Linux</h3>
 <p>Use <strong>Save</strong> for an editable .asdp session. It includes source samples, edits, grid and racks. Open it again with <strong>Import</strong>. For a file to share, choose <strong>Export</strong>.</p>
 <p>If a Linux preview saved a session without the .asdp extension, add it to the filename and import the session again. Studio also recognizes these files when you drop them onto the editor. It adds the matching extension when you save or export. To replace a file, select its full name in the save dialog.</p>
-<figure class="guide-detail" style="--x:926;--y:0;--w:174;--h:59">
+<figure class="guide-detail" style="--screen-width:1320;--x:1110;--y:0;--w:210;--h:71">
 <a href="../assets/screens/desktop-preview.webp"><img src="../assets/screens/desktop-preview.webp" loading="lazy" width="2640" height="1728" alt="Save and Export in the top right"></a>
 <figcaption>Windows and Linux · Use Save to keep editing. Use Export to make a mix or send stems.</figcaption>
 </figure>
@@ -671,8 +845,48 @@
 </div>
 </section>
 
+<section id="delivery" data-keywords="delivery export render batch queue stems chapters loudness LUFS true peak settings preset retry">
+<h2>Render a set of files</h2>
+<p>Save the editable project first. For a podcast, try delivering the full mix, a short selection for a teaser and one file per voice. Use labels or chapter ranges to add separate sections.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Use <strong>Analyze → Selection Statistics</strong> to check a passage. For an edited copy of one track, choose <strong>File → Save Edited Audio As</strong>. For multiple deliveries, open <strong>File → Export → Render Queue</strong>.</p>
+<p>Choose your sources and output presets, select a folder and click Review. Mac stems include the track processing and master effects. Turn off any master processing you want to leave to the next mixer.</p>
+<figure style="max-width:740px"><a href="../assets/screens/edit-mac-queue.webp"><img loading="lazy" src="../assets/screens/edit-mac-queue.webp" width="1480" height="1080" alt="Render queue for exporting multiple files"></a><figcaption>Mac · Each checked source gets one file per checked preset. The source determines the time range.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Use <strong>Edit → Selection statistics</strong> to check a passage. Choose <strong>Media → Save edited audio as</strong> for a copy. For several files, open <strong>Media → Render queue</strong>, select sources and presets, and review the names before choosing a destination.</p>
+<p>Preview stems include their routed buses and returns and skip the master rack. Export the master too if the recipient needs to hear the final processing.</p>
+<figure style="max-width:750px"><a href="../assets/screens/edit-desktop-queue.webp"><img loading="lazy" src="../assets/screens/edit-desktop-queue.webp" width="1200" height="787" alt="Render queue for exporting multiple files"></a><figcaption>Windows and Linux · Review the proposed file names before choosing Render pending.</figcaption></figure>
+</div>
+
+<p><strong>Check what is audible.</strong> Mixes and chapters follow mute and solo. Stem exports include muted tracks and align to a common length. Deselect any tracks you do not want to deliver. These stems are separate session tracks. To extract instruments from one mixed recording, use <a href="#split-stems">Split Stems</a>.</p>
+<p>Choose <strong>Render pending</strong>. If a write fails, check disk space, names and the destination, then retry the failed files. Listen to the start, the quietest passage and the end of the exported files.</p>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>For a series of finished files, choose <strong>Analyze → Match Loudness Across Files</strong>. Pick a target for the destination and check measured output and true peak warnings.</p>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>To match several finished files, choose <strong>Media → Match loudness across files</strong>. Review measured output and any warnings before replacing your delivery copies.</p>
+</div>
+</section>
+
 <section id="shortcuts">
 <h2>Keyboard shortcuts</h2>
+<div data-edition="mac">
+<h3 class="edition-name">Mac</h3>
+<p>Press <kbd>Option</kbd> <kbd>Command</kbd> <kbd>K</kbd> to open <strong>Find Commands</strong>. Type part of the name or describe the edit. Press Return to run the selected command. Click the shortcut instead to assign a different combination.</p>
+<figure style="max-width:575px"><a href="../assets/screens/edit-mac-commands.webp"><img loading="lazy" src="../assets/screens/edit-mac-commands.webp" width="1150" height="880" alt="Command search with shortcut buttons and a reset option"></a><figcaption>Mac · Use the shortcut on the right to change a binding. Reset All Shortcuts affects every custom assignment.</figcaption></figure>
+</div>
+<div data-edition="desktop">
+<h3 class="edition-name">Windows and Linux</h3>
+<p>Press <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd> or open <strong>Edit → Find commands</strong>. Try typing “cut without closing the gap.” Click the shortcut to change it. If the key is already taken, choose another combination.</p>
+<figure style="max-width:600px"><a href="../assets/screens/edit-desktop-commands.webp"><img loading="lazy" src="../assets/screens/edit-desktop-commands.webp" width="960" height="909" alt="Command search with shortcut buttons and a reset option"></a><figcaption>Windows and Linux · Split Cut copies the selection and leaves a gap. Press Enter to run the highlighted command.</figcaption></figure>
+</div>
+
+<p>The tables list default shortcuts. Enable J/K/L shuttle to move backward with J, stop with K and move forward with L. Return focus to the editor after typing in a field.</p>
 <div data-edition="mac">
 <h3 class="edition-name">Mac</h3>
 <p>Tool keys apply when you’re working in the editor. With a slider, knob or fader focused, press the arrow keys to adjust it, Return to reset or Escape to release focus.</p>
@@ -681,6 +895,7 @@
 <tr><th scope="col">Action</th><th scope="col">Mac shortcut</th></tr>
 </thead>
 <tbody>
+<tr><td>Find commands</td><td><kbd>Option</kbd> <kbd>Command</kbd> <kbd>K</kbd></td></tr>
 <tr><td>Play or pause</td><td><kbd>Space</kbd></td></tr>
 <tr><td>Record</td><td><kbd>Shift</kbd> <kbd>Command</kbd> <kbd>R</kbd></td></tr>
 <tr><td>New Multitrack Session</td><td><kbd>Command</kbd> <kbd>N</kbd></td></tr>
@@ -752,6 +967,7 @@
 <tr><th scope="col">Action</th><th scope="col">Windows / Linux shortcut</th></tr>
 </thead>
 <tbody>
+<tr><td>Find commands</td><td><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd></td></tr>
 <tr><td>Play or pause, or stop recording</td><td><kbd>Space</kbd></td></tr>
 <tr><td>Split the selected clip at the playhead</td><td><kbd>S</kbd></td></tr>
 <tr><td>Split all tracks at the playhead</td><td><kbd>Shift</kbd> <kbd>S</kbd></td></tr>

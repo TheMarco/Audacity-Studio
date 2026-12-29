@@ -28,6 +28,20 @@ Studio started from [Audacity 4.0.2](https://github.com/audacity/audacity/tree/A
 - Later changes cover [VST3 discovery and processing](https://github.com/TheMarco/Audacity-Studio/commit/8f8cdebb19166291158faae45495c804e90ac4f8), [Repair](https://github.com/TheMarco/Audacity-Studio/commit/57c1e52763e98a4708ea10a3b857cae2b4f38af0) and [Click Removal](https://github.com/TheMarco/Audacity-Studio/commit/55ab59ee73fe3c3f788da1732195eba8025bf449).
 - **Released in [Mac 4.0.10](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.10) · Device discovery.** A Mac editor test stalled in Core Audio during startup. The [Mac build](../swiftui/engine/CMakeLists.txt) now uses software gain and omits PortMixer. In builds without PortMixer, [DeviceManager](../au3/libraries/au3-audio-devices/DeviceManager.cpp) lists devices and channel counts without opening every input. The [temporary sample rate](../au3/libraries/au3-project-rate/QualitySettings.cpp) for Studio on macOS is 48 kHz, so creating a project no longer asks the microphone which rates it supports. Studio still uses the requested or saved project rate. Playback, recording and monitoring open their selected devices on demand. Windows and Linux retain their existing mixer configuration.
 
+### Mac 4.1.0 · Stop freeze
+
+A captured freeze showed the main thread waiting for the Core Audio device to stop while its audio thread was reading the same audio unit’s running state. Studio’s [Mac dependency recipe](../swiftui/engine/CMakeLists.txt) builds the pinned PortAudio source with a [local patch](../swiftui/engine/patches/portaudio-coreaudio-stop.patch) that omits the running-state listener. The stream reports callback completion itself. The control thread still stops and closes the device, then drains pending recording buffers.
+
+The PortAudio library bundled with Studio does not deliver PortAudio stream-finished callbacks. Studio polls the stream state. Before using those callbacks or updating PortAudio, review the listener and run the [Mac Stop checks](../swiftui/README.md#run-the-engine-and-editor-tests). Windows and Linux use their existing dependency recipes.
+
+### Mac 4.1.0 · Clip joins and frozen playback
+
+Studio’s [editing bridge](../swiftui/engine/src/engine_tracks.cpp) checks time locks and incompatible clip settings before Join. [WaveTrack](../au3/libraries/au3-wave-track/WaveTrack.cpp) keeps shared settings and restores take folders, including detached recordings, when rebuilding the joined clip. Pitch and speed rendering preserves Studio clip settings and copies the original takes with detached anchors. The [effects bridge](../swiftui/engine/src/engine_effects.cpp) and Join rebind attached markers to the new source coordinates before the edit enters undo history.
+
+Frozen playback copies inherit the original [track ID](../au3/libraries/au3-track/Track.h) for meters and momentary solo. They play the rendered audio without applying the original effects a second time. These are local Studio changes.
+
+[Mac 4.1.0](https://github.com/TheMarco/Audacity-Studio/commit/898d220f5ca5e8d1ff469f37042e83570555025b) also adds clip processing, paired transitions, punch passes, track routing and automation. The [Desktop Preview 0.5.0 build](https://github.com/TheMarco/Audacity-Studio/commit/62bce1224c2582731208850502c3a505eeebd8d5) includes a Windows compile fix for the transition helper. The preview uses the shared engine for native operations and its own session editor. See [the editing guide](studio-editor.md) for differences in project formats and rendered stems.
+
 ### December 28, 2026 · Open files from Finder
 
 [Mac 4.0.12](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.0.12) queues launch documents until the workspace is ready. Finder project opens go through the existing recovery and unsaved-edit checks. Recordings and movie soundtracks use the audio importer, and SRT and VTT files use the label importer. The set of available decoders still depends on the installed codecs.
