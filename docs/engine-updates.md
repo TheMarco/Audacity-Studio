@@ -1,6 +1,6 @@
 # Audacity engine updates
 
-**Mac 4.2.0 and desktop 0.6.0 source preview.** Neural Hub integration lives in the editor. The audio engine, project format and real-time recording path are unchanged. Mac users review a mono 48 kHz tone before creating a track.
+**Mac 4.2.0 and desktop 0.6.0.** Neural Hub integration lives in the editor. The audio engine, project format and real-time recording path are unchanged. Mac users review a mono 48 kHz tone before creating a track.
 
 The shared Help build reads selection state in the editor and offers instructions. It adds no audio processing, playback hooks or project data. A successful range edit can advance the current guide. Canceling the dialog keeps that step in place.
 

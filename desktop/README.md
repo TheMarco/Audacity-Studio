@@ -1,6 +1,6 @@
-# Audacity Studio for Windows and Linux 0.6.0 preview
+# Audacity Studio for Windows and Linux 0.6.0
 
-The 0.6.0 source branch adds Neural Hub integration when built with the shared SDK. The Mac preview has its own SwiftUI installer. The 0.5.1 downloads below remain unchanged. Existing account connections stay in this editor.
+The 0.6.0 source branch adds Neural Hub integration when built with the shared SDK. The Mac version has its own SwiftUI installer. The 0.5.1 downloads below remain unchanged. Existing account connections stay in this editor.
 
 In the [shared Help preview](../guides/README.md), click **Ask** near Save. Ask how to soften one word. Choose **Show me**, switch to Waveform, drag below the clip title and click **Gain / Silence**. Try −3 dB and listen again. The installed guide works offline even in a standalone desktop build. Local AI requires a compatible Hub and SDK.
 

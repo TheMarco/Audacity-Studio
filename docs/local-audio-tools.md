@@ -1,6 +1,6 @@
 # Local audio tools
 
-**Preview compatibility.** Local restoration, stem separation and Neural Quantize still run in Studio. The Neural Hub preview adds a separate reference tone workflow. You can use local audio tools without signing in or granting access to a provider.
+**Compatibility with Neural Hub.** Local restoration, stem separation and Neural Quantize still run in Studio. The Neural Hub adds a separate reference tone workflow. You can use local audio tools without signing in or granting access to a provider.
 
 The [shared Help preview](../guides/README.md) uses a separate optional text model in Neural Hub. Its Local AI switch only affects step highlighting. Audio processing tools and their model files remain independent.
 

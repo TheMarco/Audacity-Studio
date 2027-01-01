@@ -404,7 +404,7 @@ struct AudacityStudioApp: App {
         .defaultSize(width: 1460, height: 900)
         .commands {
             #if canImport(NeuralHub)
-            HubConnectionCommands()
+            HubConnectionCommands(manual: .audacity)
             CommandGroup(before: .help) {
                 Button("Ask Audacity Studio…") { store.help.open() }
                     .disabled(store.hasOpenSheet || store.help.presented)
