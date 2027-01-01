@@ -13,7 +13,9 @@
 
 ## Neural Creative Suite
 
-[Download for Apple silicon](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.0/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) · [Install with Neural Hub](https://themarco.github.io/NeuralCreativeSuite/#downloads)
+**[Windows and Linux with Neural Hub](https://themarco.github.io/NeuralCreativeSuite/#downloads)** · Open **Apps** in Hub and start Audacity Studio 0.6.0. [Setup, updates and help](NEURAL-HUB.md#windows-and-linux-with-neural-creative-suite)
+
+[Download for Apple silicon](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.2/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) · [Install with Neural Hub](https://themarco.github.io/NeuralCreativeSuite/#downloads)
 
 Audacity Studio 4.2.0 for Mac includes [Neural Hub](https://github.com/TheMarco/NeuralCreativeSuite). Use **Audacity Studio → Manage Hub Connections…** even before opening a project. Choose **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural Hub…** to review a 48 kHz reference tone. Accept it to add a track, then use normal undo if needed. Existing Suno, ElevenLabs and local tools keep their own controls.
 
@@ -21,7 +23,7 @@ Audacity Studio 0.6.0 for Windows and Linux has its own update channel. The stan
 
 The [shared guide system](guides/README.md) adds 17 offline guides. Click the question mark beside Export on Mac or **Ask** on the desktop toolbar. Ask “How do I make those words quieter?” and choose **Show me**. The guide follows the selection to the volume control. Optional Local AI in Neural Hub can highlight a step. Choose **Stuck?** for a check you can try at the current step.
 
-[Release notes, Mac setup and rollback](NEURAL-HUB.md)
+[Release notes, installation and rollback](NEURAL-HUB.md)
 
 **New in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Windows and Linux 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1)**
 

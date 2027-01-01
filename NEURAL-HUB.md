@@ -1,12 +1,16 @@
 # Audacity Studio 4.2.0 · Neural Creative Suite
 
-The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neural-hub) adds a shared Neural Hub menu and an offline guide. The [published 4.1.1 installers](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) keep their independent setup. [Download the Mac installer](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.0/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) or open **Neural Hub → Apps** to install Audacity Studio.
+The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neural-hub) adds a shared Neural Hub menu and an offline guide. The [published 4.1.1 installers](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) keep their independent setup. [Download the Mac installer](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.2/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) or open **Neural Hub → Apps** to install Audacity Studio.
 
 [Neural Creative Suite](https://themarco.github.io/NeuralCreativeSuite/) · [All five manuals](https://themarco.github.io/NeuralCreativeSuite/#guides)
 
-## Windows and Linux test builds
+## Windows and Linux with Neural Creative Suite
 
-Install the matching test kit, open **Neural Hub → Apps** and launch this editor. In **AI Studio**, choose **Manage Hub Connections…** to review access. The test kit uses a separate Hub profile. Existing standalone downloads use their own setup.
+**Audacity Studio 0.6.0** can connect to Hub when installed from the [suite downloads](https://themarco.github.io/NeuralCreativeSuite/#downloads). Choose the kit for your computer, extract the whole folder and run **Install Neural Hub**. On Linux use the Ubuntu 24.04 instructions in the kit. Keep a backup of projects that you also edit with an older version.
+
+Open **Neural Hub → Apps** and launch Audacity Studio. Open **AI Studio**, then choose **Manage Hub Connections…**. Sign in through your browser and check which tools the service offers. You can close and reopen your editor without signing in again. If Hub quits or a provider expires access, reconnect from **Connections**.
+
+Use **Hub → Apps → Check for Updates** for this installation. Quit Hub and the editors before installing a newer kit. Existing standalone downloads have separate installers. A test profile or a loose copy cannot enroll itself in your suite. Keep the two editions separate when you test a project.
 
 Maintainers can run the installed executable with `--check-neural-hub` to check that Hub recognizes this copy and can report local help status. A successful check exits with code 0, even without the optional model. It leaves your projects and AI settings alone. The integration workflow checks both the enrolled copy and an identical copy outside the installation. It produces no public download.
 
@@ -29,6 +33,6 @@ This version adds **Ask Audacity Studio** to the linked Mac and portable builds.
 
 The Hub keeps sign-ins for the current session. Connecting lets you inspect a provider’s tools. Only compatible actions appear in the editor. Existing accounts and paid actions remain in their original apps. To return to the earlier version, quit this version, open the regular editor and use your project backup. Leave Hub in place if another editor uses it. Rerun setup to repair a missing Hub.
 
-The Windows and Linux version is 0.6.0. Its Hub bridge requires the SDK. The [current desktop downloads](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1) remain on 0.5.1. Windows and Linux require separate native builds. This kit contains Mac installers only.
+The Windows and Linux version is 0.6.0. Its Hub bridge requires the SDK. The [earlier standalone downloads](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1) remain on 0.5.1.
 
 Build from the [Hub 0.2.0 instructions](https://github.com/TheMarco/NeuralCreativeSuite/blob/main/docs/HANDOFF.md) with the matching SDK and editor branches. See [Using Neural Hub](https://github.com/TheMarco/NeuralCreativeSuite/blob/main/docs/Using%20Neural%20Hub.md) for instructions on sharing results between apps.

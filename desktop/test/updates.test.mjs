@@ -56,3 +56,13 @@ test("check interval, opt-out, incompatible assets, skipped and failed downloads
     }
   }
 });
+
+test("a Hub installation keeps updates with the suite", async () => {
+  const {calls, el} = await preview({managedByHub: true});
+  el().onclick();
+  await tick();
+  assert.equal(el("note").hidden, false);
+  assert.match(el("note").textContent, /Neural Hub.*Apps.*Check for Updates/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].name, "get_update_preferences");
+});

@@ -1,0 +1,311 @@
+name: Suite packages
+on:
+  push:
+    branches: [codex/suite-desktop-022]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: suite-packages-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  engine-linux:
+    uses: ./.github/workflows/studio-engine.yml
+    with:
+      platforms: '["linux"]'
+
+  engine-windows:
+    uses: ./.github/workflows/studio-engine.yml
+    with:
+      platforms: '["windows"]'
+  build-linux:
+    needs: engine-linux
+    name: Linux x64 (.deb + AppImage)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (no submodules)
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential curl wget file libasound2-dev libasound2-plugins pulseaudio pulseaudio-utils \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev patchelf libfuse2t64 \
+            librsvg2-dev \
+            libssl-dev \
+            libxdo-dev xvfb xauth dbus-daemon squashfs-tools libxkbcommon-x11-0 libsndfile1 libjack-jackd2-0
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Run tests
+        working-directory: desktop
+        run: npm test
+
+      - name: Download tested Linux engine
+        uses: actions/download-artifact@v4
+        with:
+          name: studio-engine-linux-x64
+          path: desktop/src-tauri/studio-runtime
+
+      - name: Restore Linux worker permissions
+        run: chmod +x desktop/src-tauri/studio-runtime/studio-engine
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test audio tools and package the Linux worker with optional NVIDIA support
+        working-directory: desktop
+        run: |
+          python -m pip install -r stems/requirements.txt
+          python test/stem_worker.py
+          python test/audio_tools.py
+          python scripts/build_stems.py
+
+      - name: Check out the pinned suite SDK source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: TheMarco/NeuralCreativeSuite
+          path: .suite
+          ref: 2eddd13fe9deb782f571c701d2169379c5a3b137
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile the release SDK for this editor
+        shell: python
+        run: |
+          import os, pathlib, subprocess, sys, tomllib
+          pin = tomllib.loads(pathlib.Path(".suite/rust-toolchain.toml").read_text())["toolchain"]["channel"]
+          work = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ReleaseSDK"
+          subprocess.run(["rustup", "toolchain", "install", pin, "--profile", "minimal"], check=True)
+          subprocess.run([sys.executable, ".suite/scripts/desktop_release.py", "sdk", str(work)],
+                         env=dict(os.environ, RUSTUP_TOOLCHAIN=pin), check=True)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              print("NEURAL_HUB_SDK=" + str(work / "SDK"), file=f)
+              print("RUSTUP_TOOLCHAIN=" + pin, file=f)
+      - name: Build Tauri app (deb + AppImage)
+        working-directory: desktop
+        run: npm run tauri -- build --bundles deb,appimage --ci --config src-tauri/engine.conf.json
+        env:
+          TAURI_SIGNING_SKIP: "true"
+
+      - name: Require expected bundles (.deb, .AppImage)
+        run: |
+          set -euo pipefail
+          ls desktop/src-tauri/target/release/bundle/deb/*.deb
+          ls desktop/src-tauri/target/release/bundle/appimage/*.AppImage
+
+      - name: Check native integrations on this platform
+        working-directory: desktop/src-tauri
+        run: "cargo test --locked --release"
+
+      - name: Verify Rust to packaged audio worker
+        working-directory: desktop/src-tauri
+        run: cargo test --locked --release packaged_audio_job -- --ignored
+
+      - name: Verify native overdub on a virtual audio interface
+        working-directory: desktop/src-tauri
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=studio_ci rate=48000 channels=2
+          pactl set-default-sink studio_ci
+          pactl set-default-source studio_ci.monitor
+          export PULSE_SOURCE=studio_ci.monitor PULSE_SINK=studio_ci
+          export ALSA_CONFIG_PATH="$RUNNER_TEMP/studio-asound.conf"
+          printf '%s\n' '</usr/share/alsa/alsa.conf>' 'pcm.!default { type pulse }' > "$ALSA_CONFIG_PATH"
+          printf '%s\n' "PULSE_SOURCE=$PULSE_SOURCE" "PULSE_SINK=$PULSE_SINK" "ALSA_CONFIG_PATH=$ALSA_CONFIG_PATH" >> "$GITHUB_ENV"
+          cargo test --locked --release virtual_duplex -- --ignored --nocapture
+
+      - name: Exercise the Debian package's engine and editor
+        working-directory: desktop
+        timeout-minutes: 5
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          NO_AT_BRIDGE: "1"
+        run: |
+          set -euo pipefail
+          dpkg-deb -x src-tauri/target/release/bundle/deb/*.deb "$RUNNER_TEMP/debian"
+          worker=$(find "$RUNNER_TEMP/debian" -type f -path '*/engine/studio-engine' -print -quit)
+          test -x "$worker"
+          python test/installed_stems.py "$(dirname "$worker")/stems/studio-stems"
+          python test/installed_audio.py "$(dirname "$worker")/stems/studio-stems"
+          python3 -u ../swiftui/engine/tests/desktop_roundtrip.py "$worker"
+          python3 -u test/codec-smoke.py "$worker"
+          xvfb-run -a dbus-run-session -- python3 -u test/native-smoke.py "$RUNNER_TEMP/debian/usr/bin/audacity-studio-desktop" --engine --native-audio
+      - name: Retain Debian dependencies and the complete application tree
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=(desktop/src-tauri/target/release/bundle/deb/*.deb)
+          test "${#deb[@]}" -eq 1
+          dpkg-deb -x "${deb[0]}" "$RUNNER_TEMP/SuiteDeb"
+          dpkg-deb -f "${deb[0]}" Depends | tee "$RUNNER_TEMP/SuiteDeb/usr/Ubuntu-Dependencies.txt"
+          python .suite/scripts/desktop_release.py audacity "$RUNNER_TEMP/ReleaseSDK" --payload "$RUNNER_TEMP/SuiteDeb/usr"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audacity-${{ runner.os }}
+          path: ${{ runner.temp }}/ReleaseSDK/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+  build-windows:
+    needs: engine-windows
+    name: Windows x64 (NSIS + MSI)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout (no submodules)
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Run tests
+        working-directory: desktop
+        run: npm test
+
+      - name: Download tested Windows engine
+        uses: actions/download-artifact@v4
+        with:
+          name: studio-engine-windows-x64
+          path: desktop/src-tauri/studio-runtime
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test audio tools and package the DirectML worker with optional NVIDIA support
+        working-directory: desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r stems/requirements.txt
+          python test/stem_worker.py
+          python test/audio_tools.py
+          python scripts/build_stems.py
+
+      - name: Check out the pinned suite SDK source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: TheMarco/NeuralCreativeSuite
+          path: .suite
+          ref: 2eddd13fe9deb782f571c701d2169379c5a3b137
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile the release SDK for this editor
+        shell: python
+        run: |
+          import os, pathlib, subprocess, sys, tomllib
+          pin = tomllib.loads(pathlib.Path(".suite/rust-toolchain.toml").read_text())["toolchain"]["channel"]
+          work = pathlib.Path(os.environ["RUNNER_TEMP"]) / "ReleaseSDK"
+          subprocess.run(["rustup", "toolchain", "install", pin, "--profile", "minimal"], check=True)
+          subprocess.run([sys.executable, ".suite/scripts/desktop_release.py", "sdk", str(work)],
+                         env=dict(os.environ, RUSTUP_TOOLCHAIN=pin), check=True)
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as f:
+              print("NEURAL_HUB_SDK=" + str(work / "SDK"), file=f)
+              print("RUSTUP_TOOLCHAIN=" + pin, file=f)
+      - name: Build Tauri app (NSIS + MSI)
+        working-directory: desktop
+        run: npm run tauri -- build --bundles nsis,msi --ci --config src-tauri/engine.conf.json
+        env:
+          TAURI_SIGNING_SKIP: "true"
+
+      - name: Require expected bundles (NSIS exe, MSI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ls desktop/src-tauri/target/release/bundle/nsis/*.exe
+          ls desktop/src-tauri/target/release/bundle/msi/*.msi
+
+      - name: Check native integrations on this platform
+        working-directory: desktop/src-tauri
+        run: "cargo test --locked --release"
+
+      - name: Verify Rust to packaged audio worker
+        working-directory: desktop/src-tauri
+        run: cargo test --locked --release packaged_audio_job -- --ignored
+
+      - name: Install NSIS package and exercise installed editor and engine
+        working-directory: desktop
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*.exe
+          $dest = Join-Path $env:RUNNER_TEMP 'StudioInstall'
+          $install = Start-Process -FilePath $setup.FullName -ArgumentList @('/S', "/D=$dest") -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Install failed ($($install.ExitCode))" }
+          python test/installed_stems.py "$dest/engine/stems/studio-stems.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed stem worker test failed' }
+          python test/installed_audio.py "$dest/engine/stems/studio-stems.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed audio tools test failed' }
+          python ../swiftui/engine/tests/desktop_roundtrip.py "$dest/engine/studio-engine.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed engine test failed' }
+          python -u test/codec-smoke.py "$dest/engine/studio-engine.exe"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed codec test failed' }
+          python -u test/native-smoke.py "$dest/audacity-studio-desktop.exe" --engine
+
+      - name: Verify MSI administrative image
+        working-directory: desktop
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $msi = Get-Item src-tauri/target/release/bundle/msi/*.msi
+          $dest = Join-Path $env:RUNNER_TEMP 'StudioMSI'
+          $admin = Start-Process -FilePath msiexec.exe -ArgumentList @('/a', ('"' + $msi.FullName + '"'), '/qn', ('TARGETDIR="' + $dest + '"')) -Wait -PassThru
+          if ($admin.ExitCode -ne 0) { throw "MSI extraction failed ($($admin.ExitCode))" }
+          $app = Get-ChildItem $dest -Recurse -Filter audacity-studio-desktop.exe | Select-Object -First 1
+          if (!$app -or !(Test-Path (Join-Path $app.DirectoryName 'engine/studio-engine.exe'))) { throw 'Incomplete MSI' }
+          & (Join-Path $app.DirectoryName 'engine/stems/studio-stems.exe') --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'MSI stem worker test failed' }
+      - name: Collect Windows runtime, application and notices
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $folder = Join-Path $env:RUNNER_TEMP "StudioMSI"
+          $app = @(Get-ChildItem $folder -Recurse -File -Filter audacity-studio-desktop.exe)
+          if ($app.Count -ne 1) { throw "Expected exactly one editor executable" }
+          python .suite/scripts/desktop_release.py audacity "$env:RUNNER_TEMP/ReleaseSDK" --payload $app[0].DirectoryName
+          if ($LASTEXITCODE) { throw "Could not stage the editor" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audacity-${{ runner.os }}
+          path: ${{ runner.temp }}/ReleaseSDK/candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

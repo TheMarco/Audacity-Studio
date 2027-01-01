@@ -105,7 +105,9 @@ fn save(dir: &Path, prefs: &Preferences) -> Result<(), String> {
 pub(super) fn get_update_preferences(app: AppHandle) -> Result<Value, String> {
     let mut settings = serde_json::to_value(prefs(&config(&app)?)?).map_err(|e| e.to_string())?;
     settings["current"] = CURRENT.into();
-    settings["backgroundAllowed"] = (!cfg!(debug_assertions) && !super::mcp_enabled()).into();
+    settings["managedByHub"] = cfg!(neural_hub).into();
+    settings["backgroundAllowed"] =
+        (!cfg!(neural_hub) && !cfg!(debug_assertions) && !super::mcp_enabled()).into();
     Ok(settings)
 }
 
@@ -135,6 +137,9 @@ pub(super) fn set_update_preferences(
 
 #[tauri::command]
 pub(super) async fn check_for_updates(app: AppHandle) -> Result<Value, String> {
+    if cfg!(neural_hub) {
+        return Err("In Neural Hub, open Apps and choose Check for Updates.".into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let response = ureq::AgentBuilder::new()
             .https_only(true)
@@ -187,7 +192,7 @@ struct Target {
 }
 
 fn target(app: &AppHandle, version: &str) -> Option<Target> {
-    if cfg!(debug_assertions) || super::mcp_enabled() || !newer_stable(version) {
+    if cfg!(neural_hub) || cfg!(debug_assertions) || super::mcp_enabled() || !newer_stable(version) {
         return None;
     }
     #[cfg(not(target_os = "linux"))]

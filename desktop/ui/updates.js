@@ -230,6 +230,14 @@ function setupUpdates(core) {
   core.invoke("get_update_preferences").then(result => {
     prefs = result;
     button.hidden = false;
+    if (prefs.managedByHub) {
+      button.textContent = "Suite updates";
+      button.onclick = () => {
+        note.textContent = "In Neural Hub, open Apps and choose Check for Updates.";
+        note.hidden = false;
+      };
+      return;
+    }
     render();
     backgroundCheck();
     window.setInterval(backgroundCheck, HOUR_MS);
