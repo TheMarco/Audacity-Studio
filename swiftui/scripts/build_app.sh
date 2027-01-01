@@ -131,7 +131,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
     <key>CFBundleShortVersionString</key>
     <string>4.2.0</string>
     <key>CFBundleVersion</key>
-    <string>15</string>
+    <string>16</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

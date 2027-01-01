@@ -237,7 +237,7 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
   function welcome() {
     const leads=node('div','','list');
     leads.append(node('small','Offline guide'),node('h3','What would you like to do?'),
-      node('p','Ask in your own words or choose a task. Select Show me to find each control. You make every edit.','quiet'));
+      node('p','Ask a question to search the manual, or choose a walkthrough. Show me points to each control.','quiet'));
     invite=button('Explore optional on-device highlights with LFM3…',()=>switchTo('settings'),'link');
     main.replaceChildren(leads,list(lessons.slice(0,5)),invite);
     progress();
@@ -255,13 +255,26 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
   function article(turn,active) {
     const el=node('article');
     el.append(node('p',turn.text,'bubble'));
-    const {answer:a,related}=turn.reply;
+    const {answer:a,reference,related}=turn.reply;
+    if (reference) {
+      el.append(node('small',turn.local?'Editor manual · LFM3 highlight':'Editor manual','source'),
+        node('h3',reference.source.title));
+      reference.passages.forEach((text,i)=>{
+        el.append(node('section',text,'step reading'+(reference.focus===i?' active':'')));
+      });
+      if (active && related.length) {
+        const more=node('details');
+        more.append(node('summary','Related manual sections'),list(related));
+        el.append(more);
+      }
+      return el;
+    }
     if (!a) {
-      el.append(node('h4','I couldn’t find that in this editor’s guide. Try one of these tasks.'));
+      el.append(node('h4','I couldn’t find that in this editor’s manual. Try the tool name or describe what you want to change.'));
       if (active) {
         const place=lesson;
         if (place) el.append(button('Resume guide',()=>void follow(place.source.id,place.bookmark.index),'primary'));
-        el.append(list(related));
+        el.append(button('Browse walkthroughs',()=>switchTo('guides'),'link'));
       }
       return el;
     }
@@ -372,7 +385,8 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
     if (new TextEncoder().encode(text).length>2048 || text.includes('\0')) {
       message='Try a shorter question.'; progress(); return;
     }
-    const mark=lesson?.bookmark??[...history].reverse().find(t=>t.reply.answer)?.reply.answer.bookmark;
+    const priorReply=[...history].reverse().find(t=>t.reply.answer||t.reply.reference)?.reply;
+    const mark=lesson?.bookmark??priorReply?.answer?.bookmark??priorReply?.reference?.bookmark;
     reset();
     const stamp=epoch;
     const prior=flags;
@@ -382,10 +396,16 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
     try {
       const reply = await query(topic ? {topic,browse:true} : {text,...(mark?{bookmark:mark}:{})});
       if (epoch!==stamp || !dialog.open) return;
-      if (!Array.isArray(reply?.related) || reply.answer && reply.answer.bookmark.scope!==scope) throw Error();
-      const selection=reply.answer?.selection;
-      if (reply.answer) delete reply.answer.selection;
-      if (reply.answer) lesson=undefined;
+      const result=reply?.answer??reply?.reference;
+      const ref=reply?.reference;
+      if (!Array.isArray(reply?.related) || result && result.bookmark.scope!==scope ||
+          ref && (reply.answer || !ref.passages?.[ref.focus] || ref.bookmark.index<ref.focus ||
+            !ref.source.id.startsWith('manual.') || ref.source.id!==ref.bookmark.topic)) throw Error();
+      const selection=result?.selection;
+      if (result) {
+        delete result.selection;
+        lesson=undefined;
+      }
       navigating=undefined;
       const item={text,reply};
       history=[...history.slice(-7),item];
@@ -394,14 +414,16 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
       busy=false;
       draw();
       if (eligible && flags===prior && selection?.question===text &&
-          selection.candidates.length===reply.answer.steps.length) {
+          selection.candidates.length===(reply.answer?.steps.length??ref?.passages.length)) {
         model.choose(selection, index=>{
           if (epoch!==stamp || history.at(-1)!==item || !dialog.open) return;
-          item.reply.answer.focus=index;
+          if (!Number.isInteger(index) || index<0 || index>=selection.candidates.length) return;
+          if (ref) ref.bookmark.index+=index-ref.focus;
+          result.focus=index;
           item.local=true;
           const el=log?.lastElementChild;
           if (el) {
-            el.querySelector('.source').textContent='Editor guide · LFM3 highlight';
+            el.querySelector('.source').textContent=ref?'Editor manual · LFM3 highlight':'Editor guide · LFM3 highlight';
             el.querySelectorAll('.reading').forEach((s,i)=>s.classList.toggle('active',i===index));
           }
         });

@@ -25,6 +25,16 @@ pub fn near(a: &str, b: &str) -> bool {
         || (i + 1 < a.len() && a[i] == b[i + 1] && a[i + 1] == b[i] && a[i + 2..] == b[i + 2..])
 }
 
+/// These common editor words are also one edit apart. Rewriting “voice”
+/// to “noise” or “black” to “blank” reverses the meaning of a question.
+pub(crate) fn correctable(word: &str) -> bool {
+    word.len() >= 5
+        && !matches!(
+            word,
+            "black" | "blank" | "white" | "right" | "light" | "noise" | "voice"
+        )
+}
+
 /// BM25 contribution with additional weights for authored vocabulary.
 pub fn term_score(tf: f32, normalizer: f32, title: bool, alias: bool) -> f32 {
     2.2 * tf / (tf + 1.2 * normalizer)
@@ -53,6 +63,40 @@ fn root(word: &str) -> &str {
         "objects" => "object",
         "points" => "point",
         "lines" => "line",
+        "curves" => "curve",
+        "fills" => "fill",
+        "vectors" => "vector",
+        "nodes" => "node",
+        "guides" => "guide",
+        "snapping" => "snap",
+        "rounded" | "rounding" => "round",
+        "stems" => "stem",
+        "panels" => "panel",
+        "arrows" => "arrow",
+        "buses" => "bus",
+        "layers" => "layer",
+        "patterns" => "pattern",
+        "stars" => "star",
+        "modes" => "mode",
+        "normalise" | "normalising" | "normalizing" | "normalization" => "normalize",
+        "automate" | "automating" => "automation",
+        "adjusting" | "adjusted" => "adjust",
+        "crossfades" | "crossfading" => "crossfade",
+        "gradients" => "gradient",
+        "bézier" | "beziers" | "béziers" => "bezier",
+        "handles" => "handle",
+        "anchors" => "anchor",
+        "paths" => "path",
+        "stops" => "stop",
+        "fades" | "fading" | "faded" => "fade",
+        "rotating" | "rotated" | "rotates" => "rotate",
+        "masks" => "mask",
+        "brushes" => "brush",
+        "filters" => "filter",
+        "effects" => "effect",
+        "fonts" => "font",
+        "swatches" => "swatch",
+        "artboards" => "artboard",
         "tracks" => "track",
         "clips" => "clip",
         "recordings" => "recording",
@@ -76,7 +120,7 @@ fn root(word: &str) -> &str {
     }
 }
 
-fn tokens(text: &str) -> Vec<String> {
+pub(crate) fn tokens(text: &str) -> Vec<String> {
     // “From scratch” is an idiom. “A scratch on a photo” is a defect.
     text.to_lowercase()
         .replace("from scratch", "fromscratch")
@@ -223,9 +267,50 @@ impl Index {
         }
     }
 
+    /// Prefer the guided version of a task. A named manual topic wins when
+    /// it covers specific vocabulary missing from the walkthrough, such as
+    /// “stems” in “split stems” or “mesh” in “mesh gradient”.
+    pub fn prefer_reference(
+        &self,
+        index: usize,
+        text: &str,
+        best: &crate::reference::Match,
+    ) -> bool {
+        let entry = &self.entries[index];
+        let query = tokens(text);
+        let mut labels = entry.names.iter().chain([&entry.title]);
+        let normalized = crate::reference::words(text);
+        if labels.clone().any(|label| {
+            *label == query
+                || (query.len() == 1 && *label == best.distinctive)
+                || (!normalized.is_empty()
+                    && label
+                        .iter()
+                        .filter(|w| crate::reference::include(w))
+                        .eq(normalized.iter()))
+        }) {
+            return false;
+        }
+        let extra = best
+            .distinctive
+            .iter()
+            .any(|term| !labels.clone().any(|label| label.contains(term)));
+        let all_named = query
+            .iter()
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .filter(|term| labels.clone().any(|name| name.contains(term)))
+            .count();
+        let full_phrase = labels.any(|label| label.len() > 1 && phrase(&query, label));
+        best.exact
+            || (extra
+                && (best.named > all_named
+                    || !full_phrase && all_named < 2 && best.named >= all_named))
+    }
+
     /// Require evidence from the topic heading, glossary or vocabulary. A
     /// casual mention in a procedure can refine the order but never win alone.
-    pub fn find(&self, text: &str) -> Vec<usize> {
+    pub fn find(&self, text: &str, manual: &crate::reference::Index) -> Vec<usize> {
         let mut query = tokens(text);
         if query.is_empty() {
             return vec![];
@@ -233,13 +318,7 @@ impl Index {
         for word in &mut query {
             // An ordinary word that already occurs in the manual is stronger
             // evidence than edit distance. In particular "black" isn't "blank".
-            if word.len() >= 5
-                && !self.df.contains_key(word)
-                && !matches!(
-                    word.as_str(),
-                    "black" | "blank" | "white" | "right" | "light" | "noise" | "voice"
-                )
-            {
+            if correctable(word) && !self.df.contains_key(word) && !manual.knows(word) {
                 let mut close = self.names.iter().filter(|w| w.len() >= 5 && near(w, word));
                 if let (Some(candidate), None) = (close.next(), close.next()) {
                     word.clone_from(candidate);

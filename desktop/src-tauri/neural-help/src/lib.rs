@@ -3,6 +3,7 @@
 mod book;
 mod follow;
 mod rank;
+mod reference;
 mod selection;
 
 pub use book::*;

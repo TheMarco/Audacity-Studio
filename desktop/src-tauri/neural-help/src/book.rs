@@ -1,4 +1,4 @@
-use crate::{intent, rank, Intent, Selection, MAX_CANDIDATES};
+use crate::{intent, rank, reference, Intent, Selection, MAX_CANDIDATES};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -27,6 +27,8 @@ struct Pack {
     #[serde(default)]
     requirements: BTreeMap<String, Preparation>,
     topics: Vec<Topic>,
+    #[serde(default)]
+    references: Vec<reference::Section>,
 }
 
 #[derive(Deserialize)]
@@ -204,7 +206,18 @@ pub struct Answer<'a> {
 }
 
 #[derive(Serialize)]
+pub struct ManualAnswer<'a> {
+    pub source: Link<'a>,
+    pub passages: &'a [String],
+    pub focus: usize,
+    pub bookmark: Bookmark,
+    pub selection: Option<Selection>,
+}
+
+#[derive(Serialize)]
 pub struct Reply<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<ManualAnswer<'a>>,
     pub answer: Option<Answer<'a>>,
     pub related: Vec<Link<'a>>,
 }
@@ -212,16 +225,17 @@ pub struct Reply<'a> {
 pub struct Book {
     pack: Pack,
     index: rank::Index,
+    references: reference::Index,
     flags: Vec<String>,
 }
 
-fn id(s: &str) -> bool {
+pub(crate) fn id(s: &str) -> bool {
     (1..=96).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
-fn prose(s: &str) -> bool {
+pub(crate) fn prose(s: &str) -> bool {
     !s.trim().is_empty() && !s.contains('\0') && s.len() <= 4096
 }
 
@@ -256,7 +270,7 @@ impl Book {
             .iter()
             .all(|v| id(v))
             || pack.topics.is_empty()
-            || pack.topics.len() > 2048
+            || pack.topics.len() + pack.references.len() > 2048
         {
             return Err("Manual and editor versions do not match".into());
         }
@@ -274,6 +288,7 @@ impl Book {
         }
         for topic in &pack.topics {
             if !id(&topic.id)
+                || topic.id.starts_with("manual.")
                 || !ids.insert(&topic.id)
                 || !prose(&topic.title)
                 || !prose(&topic.summary)
@@ -300,9 +315,16 @@ impl Book {
                 }
             }
         }
+        for section in &pack.references {
+            if !section.valid() || !ids.insert(&section.id) {
+                return Err(format!("Invalid manual section {}", section.id));
+            }
+        }
+        let references = reference::Index::build(&pack.references);
         let index = rank::Index::build(&pack.topics);
         Ok(Self {
             index,
+            references,
             pack,
             flags: host.flags.clone(),
         })
@@ -345,7 +367,21 @@ impl Book {
         }
     }
 
-    fn resume(&self, query: &Query) -> Option<(usize, usize, Intent)> {
+    fn bookmark(&self, q: &Query, topic: &str, index: usize, state: Progress) -> Bookmark {
+        Bookmark {
+            app: self.pack.app.clone(),
+            version: self.pack.version.clone(),
+            revision: self.pack.revision.clone(),
+            platform: self.pack.platform.clone(),
+            locale: self.pack.locale.clone(),
+            scope: q.scope.clone(),
+            topic: topic.to_owned(),
+            index,
+            state,
+        }
+    }
+
+    fn place<'q>(&self, query: &'q Query) -> Option<&'q Bookmark> {
         let place = query.bookmark.as_ref()?;
         if place.scope != query.scope
             || place.app != self.pack.app
@@ -356,6 +392,71 @@ impl Book {
         {
             return None;
         }
+        Some(place)
+    }
+
+    /// Keep adjacent paragraphs in source order. A reference can be read,
+    /// never used to drive controls or manufacture a walkthrough.
+    fn read(
+        &self,
+        q: &Query,
+        page: usize,
+        paragraph: usize,
+        typed: bool,
+        other: &[reference::Match],
+    ) -> Reply<'_> {
+        let section = &self.pack.references[page];
+        let start = paragraph
+            .saturating_sub(1)
+            .min(section.passages.len().saturating_sub(4));
+        let passages = &section.passages[start..(start + 4).min(section.passages.len())];
+        let selection = if typed && passages.len() > 1 {
+            Selection::new(q.text.clone(), passages.to_vec()).ok()
+        } else {
+            None
+        };
+        let link = |n: usize| {
+            let p = &self.pack.references[n];
+            Link {
+                id: &p.id,
+                title: &p.title,
+            }
+        };
+        Reply {
+            answer: None,
+            reference: Some(ManualAnswer {
+                source: link(page),
+                passages,
+                focus: paragraph - start,
+                bookmark: self.bookmark(q, &section.id, paragraph, Progress::Reading),
+                selection,
+            }),
+            related: other.iter().map(|m| link(m.page)).collect(),
+        }
+    }
+
+    fn resume_reading(&self, q: &Query) -> Option<Reply<'_>> {
+        let place = self.place(q)?;
+        let page = self
+            .pack
+            .references
+            .iter()
+            .position(|s| s.id == place.topic)?;
+        let count = self.pack.references[page].passages.len();
+        if place.state != Progress::Reading || place.index >= count {
+            return None;
+        }
+        let index = match intent(&q.text)? {
+            Intent::Back => place.index.saturating_sub(1),
+            Intent::Start => 0,
+            Intent::Next => (place.index + 1).min(count - 1),
+            _ => place.index,
+        };
+        Some(self.read(q, page, index, false, &[]))
+    }
+
+    fn resume(&self, query: &Query) -> Option<(usize, usize, Intent)> {
+        let place = self.place(query)?;
         let action = intent(&query.text)?;
         let i = self.pack.topics.iter().position(|t| t.id == place.topic)?;
         let steps = &self.pack.topics[i].steps;
@@ -386,6 +487,7 @@ impl Book {
             }
             return Ok(Reply {
                 answer: None,
+                reference: None,
                 related: self.contents(),
             });
         }
@@ -396,6 +498,15 @@ impl Book {
         let (i, index, action) = if let Some(topic) = &q.topic {
             if !q.text.is_empty() || q.bookmark.is_some() {
                 return Err("Ambiguous question");
+            }
+            if q.browse && topic.starts_with("manual.") {
+                let page = self
+                    .pack
+                    .references
+                    .iter()
+                    .position(|s| &s.id == topic)
+                    .ok_or("Unknown section")?;
+                return Ok(self.read(q, page, 0, false, &[]));
             }
             (
                 self.pack
@@ -408,11 +519,23 @@ impl Book {
             )
         } else if let Some((i, step, intent)) = self.resume(q) {
             (i, step, Some(intent))
+        } else if let Some(reply) = self.resume_reading(q) {
+            return Ok(reply);
         } else {
-            let hits = self.index.find(&q.text);
+            let hits = self.index.find(&q.text, &self.references);
+            let pages = self.references.find(&q.text);
+            if let Some((best, other)) = pages.split_first() {
+                if hits
+                    .first()
+                    .is_none_or(|&first| self.index.prefer_reference(first, &q.text, best))
+                {
+                    return Ok(self.read(q, best.page, best.paragraph, true, other));
+                }
+            }
             let Some((&first, rest)) = hits.split_first() else {
                 return Ok(Reply {
                     answer: None,
+                    reference: None,
                     related: self.contents(),
                 });
             };
@@ -438,17 +561,7 @@ impl Book {
         } else {
             Progress::Reading
         };
-        let bookmark = Bookmark {
-            app: self.pack.app.clone(),
-            version: self.pack.version.clone(),
-            revision: self.pack.revision.clone(),
-            platform: self.pack.platform.clone(),
-            locale: self.pack.locale.clone(),
-            scope: q.scope.clone(),
-            topic: topic.id.clone(),
-            index,
-            state,
-        };
+        let bookmark = self.bookmark(q, &topic.id, index, state);
         let direct = if reading {
             rank::explicit_step(&topic.steps, &q.text)
         } else {
@@ -482,6 +595,7 @@ impl Book {
         };
         Ok(Reply {
             answer: Some(answer),
+            reference: None,
             related,
         })
     }
@@ -493,8 +607,35 @@ pub fn manual(host: &[u8], pack: &[u8], request: &[u8]) -> Result<String, String
     if host.len() > 65536 || request.len() > 16384 {
         return Err("Help request too long".into());
     }
-    let host: Host = serde_json::from_slice(host).map_err(|_| "Invalid editor registry")?;
-    let book = Book::load(&host, pack)?;
     let query: Query = serde_json::from_slice(request).map_err(|_| "Invalid help request")?;
+    let book = cached_book(host, pack)?;
     serde_json::to_string(&book.ask(&query)?).map_err(|_| "Unable to read manual".into())
+}
+
+use std::sync::{Arc, Mutex};
+
+/// One editor embeds one immutable book. Only cache that input, never a
+/// question, response, document scope, live flags or model decision.
+struct CachedBook {
+    registry: Vec<u8>,
+    pack: Vec<u8>,
+    book: Arc<Book>,
+}
+
+fn cached_book(registry: &[u8], pack: &[u8]) -> Result<Arc<Book>, String> {
+    static CACHE: Mutex<Option<CachedBook>> = Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some(cached) = cache.as_ref() {
+        if cached.registry == registry && cached.pack == pack {
+            return Ok(Arc::clone(&cached.book));
+        }
+    }
+    let host: Host = serde_json::from_slice(registry).map_err(|_| "Invalid editor registry")?;
+    let book = Arc::new(Book::load(&host, pack)?);
+    *cache = Some(CachedBook {
+        registry: registry.to_vec(),
+        pack: pack.to_vec(),
+        book: Arc::clone(&book),
+    });
+    Ok(book)
 }

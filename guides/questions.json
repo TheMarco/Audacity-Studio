@@ -183,5 +183,16 @@
     "Can I redo an edit?",
     "How do I bring the edit I undid back?",
     "I hit Undo one step too many, can I redo?"
+  ],
+  "fade": [
+    "how do I fade out?",
+    "How do I fade in a clip?",
+    "How can I fade out a song?",
+    "How do I fade the music out at the end?",
+    "fade in and fade out",
+    "Can I have the sound gradually get quieter?",
+    "Fade out audio",
+    "How do I do a fadeout?",
+    "How do I fade out my recording?"
   ]
 }

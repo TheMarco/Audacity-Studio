@@ -1,0 +1,58 @@
+{
+  "mac": {
+    "manual.restoration-remove-clicks-and-pops": [
+      "how can I remove clicks and pops"
+    ],
+    "manual.shortcuts-toggle-mixer": [
+      "where is the mixer"
+    ],
+    "manual.split-stems": [
+      "how do I split stems"
+    ],
+    "manual.mac-automate-track-volume": [
+      "how to automate volume"
+    ],
+    "manual.mac-normalize-audio-and-match-loudness": [
+      "how do I normalize audio"
+    ],
+    "manual.mac-create-a-bus-or-add-reverb": [
+      "how do I add reverb",
+      "how to set up a bus"
+    ],
+    "manual.takes": [
+      "punch in"
+    ],
+    "manual.shortcuts-time-stretch-tool": [
+      "how do i time stretch"
+    ],
+    "manual.neural-quantize": [
+      "how to quantize"
+    ],
+    "manual.timeline-zoom-and-playback-speed": [
+      "how do I change playback speed"
+    ],
+    "manual.shortcuts": [
+      "keyboard shortcuts"
+    ]
+  },
+  "portable": {
+    "manual.timeline": [
+      "crossfade"
+    ],
+    "manual.restoration-remove-clicks-and-pops": [
+      "how can I remove clicks and pops"
+    ],
+    "manual.shortcuts-show-the-mixer": [
+      "where is the mixer"
+    ],
+    "manual.split-stems": [
+      "how do I split stems"
+    ],
+    "manual.takes": [
+      "punch in"
+    ],
+    "manual.shortcuts": [
+      "keyboard shortcuts"
+    ]
+  }
+}

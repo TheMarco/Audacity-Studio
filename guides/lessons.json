@@ -973,6 +973,85 @@
       ]
     },
     {
+      "id": "fade",
+      "title": "Fade a clip in or out",
+      "phrases": [
+        "fade",
+        "fade in",
+        "fade out",
+        "fade the end",
+        "fade out audio",
+        "fade out music",
+        "fade a song",
+        "fade a clip",
+        "fade in a clip",
+        "fade my recording",
+        "fade the sound out",
+        "slowly get quieter",
+        "volume fade",
+        "gradually quieter",
+        "fade music at the end",
+        "fade my track",
+        "start quietly",
+        "gradually louder",
+        "smooth ending",
+        "fade handles",
+        "music fade out",
+        "fadeout",
+        "fadein",
+        "fade out the end of a song",
+        "gradually reduce the volume",
+        "audio fade"
+      ],
+      "summary": "To fade out, drag the end handle to the left. To fade in, drag the beginning handle to the right.",
+      "glossary": {
+        "fade": "A gradual rise or drop in loudness at the edge of a clip."
+      },
+      "steps": [
+        {
+          "label": "Select a clip",
+          "target": "editor",
+          "instruction": "Choose Multitrack and click the clip you want to fade. Zoom in until you can see its edges.",
+          "detail": "The start is on the left. The end is on the right. Select just one clip to practice.",
+          "requires": [
+            "audio",
+            "multi"
+          ],
+          "recovery": "Click inside a clip with a visible waveform. If the edge is outside the window, zoom out or scroll until you can see it."
+        },
+        {
+          "label": "Pull a handle inward",
+          "target": "editor",
+          "instruction": {
+            "mac": "For a fade out, drag the diamond at the right end of the selected clip to the left. For a fade in, drag the left diamond to the right.",
+            "portable": "For a fade out, drag the gold corner at the right end of the clip to the left. For a fade in, drag the left gold corner to the right."
+          },
+          "detail": "Drag farther for a longer fade. The sound should change gradually without shortening the clip.",
+          "requires": [
+            "audio",
+            "multi"
+          ],
+          "recovery": "If the clip moved or became shorter, undo. Grab the fade handle itself and drag horizontally, away from the edge.",
+          "highlights": [
+            "fade in",
+            "fade out",
+            "fade handles"
+          ]
+        },
+        {
+          "label": "Listen to the transition",
+          "target": "play",
+          "instruction": "Place the playhead just before the fade and press Play. Listen through the end of the transition.",
+          "detail": "Undo and use a shorter fade if it hides the final word or note.",
+          "requires": [
+            "audio",
+            "multi"
+          ],
+          "recovery": "Check that the track is audible, then start playback inside the clip before the sound fades away."
+        }
+      ]
+    },
+    {
       "id": "hear",
       "title": "Find out why a track is silent",
       "phrases": [

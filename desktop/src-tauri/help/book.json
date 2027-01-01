@@ -4,7 +4,7 @@
   "locale": "en",
   "version": "0.6.0",
   "schema": 1,
-  "revision": "7eb488cfa8e493dbcab8",
+  "revision": "fedbe7430d2aa237730c",
   "requirements": {
     "audio": {
       "target": "import",
@@ -879,6 +879,82 @@
       ]
     },
     {
+      "id": "fade",
+      "title": "Fade a clip in or out",
+      "phrases": [
+        "fade",
+        "fade in",
+        "fade out",
+        "fade the end",
+        "fade out audio",
+        "fade out music",
+        "fade a song",
+        "fade a clip",
+        "fade in a clip",
+        "fade my recording",
+        "fade the sound out",
+        "slowly get quieter",
+        "volume fade",
+        "gradually quieter",
+        "fade music at the end",
+        "fade my track",
+        "start quietly",
+        "gradually louder",
+        "smooth ending",
+        "fade handles",
+        "music fade out",
+        "fadeout",
+        "fadein",
+        "fade out the end of a song",
+        "gradually reduce the volume",
+        "audio fade"
+      ],
+      "summary": "To fade out, drag the end handle to the left. To fade in, drag the beginning handle to the right.",
+      "glossary": {
+        "fade": "A gradual rise or drop in loudness at the edge of a clip."
+      },
+      "steps": [
+        {
+          "label": "Select a clip",
+          "target": "editor",
+          "instruction": "Choose Multitrack and click the clip you want to fade. Zoom in until you can see its edges.",
+          "detail": "The start is on the left. The end is on the right. Select just one clip to practice.",
+          "requires": [
+            "audio",
+            "multi"
+          ],
+          "recovery": "Click inside a clip with a visible waveform. If the edge is outside the window, zoom out or scroll until you can see it."
+        },
+        {
+          "label": "Pull a handle inward",
+          "target": "editor",
+          "instruction": "For a fade out, drag the gold corner at the right end of the clip to the left. For a fade in, drag the left gold corner to the right.",
+          "detail": "Drag farther for a longer fade. The sound should change gradually without shortening the clip.",
+          "requires": [
+            "audio",
+            "multi"
+          ],
+          "recovery": "If the clip moved or became shorter, undo. Grab the fade handle itself and drag horizontally, away from the edge.",
+          "highlights": [
+            "fade in",
+            "fade out",
+            "fade handles"
+          ]
+        },
+        {
+          "label": "Listen to the transition",
+          "target": "play",
+          "instruction": "Place the playhead just before the fade and press Play. Listen through the end of the transition.",
+          "detail": "Undo and use a shorter fade if it hides the final word or note.",
+          "requires": [
+            "audio",
+            "multi"
+          ],
+          "recovery": "Check that the track is audible, then start playback inside the clip before the sound fades away."
+        }
+      ]
+    },
+    {
       "id": "hear",
       "title": "Find out why a track is silent",
       "phrases": [
@@ -1482,6 +1558,744 @@
           "detail": "The shared copy uses about 1.1 GB plus memory while working. Hub receives the question and matching instructions on this computer. Leave private information out of your question. Each editor asks separately.",
           "recovery": "You can ask questions immediately without a download. If local highlights are unavailable, check the model and this app’s access in Neural Hub."
         }
+      ]
+    }
+  ],
+  "references": [
+    {
+      "id": "manual.first-session",
+      "title": "First session",
+      "keywords": [],
+      "passages": [
+        "Looking for a tool? Press Option Command K on Mac or Ctrl Shift P on Windows and Linux. Search by task in Find Commands, then click a shortcut to change it. If a command is unavailable, check the active clip, selection and transport.",
+        "In this release, try combining takes, syncing recorders, editing by transcript, mixing on buses or rendering a set of files.",
+        "Choose Try the demo to open the four-track Midnight session. Press Space to play. Click FX on a track to see its controls on the right.",
+        "1. Choose New for an empty session. Click Import or press Ctrl O to open a saved .asdp session or bring in audio. 2. Drop several WAV stems together to put each on a separate track at time zero. Use M to mute or S on a track header to solo it. 3. Click Save to keep an editable .asdp session. Use Export when you want a file to play elsewhere.",
+        "The interval beside Snap opens grid settings. Choose a time interval or set a tempo, time signature and note division.",
+        "Multichannel audio opens on separate numbered tracks in file order. A stereo recording stays on one stereo track. Solo each track to identify the microphones, then set the levels and pan before exporting a stereo mix. One Undo removes the entire import.",
+        "If Studio reports incomplete audio, download or copy the file again before editing. When one stem fails to load, the group stays out of the project. Check the end of recordings from interrupted downloads, especially when the format has no reliable length information."
+      ]
+    },
+    {
+      "id": "manual.recording",
+      "title": "Recording",
+      "keywords": [],
+      "passages": [
+        "For a hardware synthesizer, connect the instrument’s line output to a line input on your audio interface. Use a pair of inputs for stereo. Studio records the sound through the interface. It cannot program vintage FM chips at their hardware addresses.",
+        "1. Open Audio in the footer. Start with Prefer native, Auto per device and an automatic buffer. Choose an input, an output and the output pair. 2. Under Record from, select the microphone channel. For two adjacent inputs, enable Record a stereo pair. Use headphones for monitoring. 3. For an overdub, enable Play existing tracks while recording. Click Apply, then click the ruler where you want the take to start. 4. Click the red Record button. Press Space to stop. With standard inputs, Studio adds the take on a new track. For other destinations, see Recording inputs. Use Mute and Solo to compare takes.",
+        "If a take consistently arrives late, enter a positive value in Move recording earlier (ms). Compatibility mode pauses existing tracks while you record.",
+        "While Waiting for audio input… appears, the backing track and clock wait for the first input samples. Start performing when you see Recording and the clock advances. If a Linux driver reports missing or stale timing, Studio estimates the delay from the audio buffers. If you see Input latency estimated, check the timing of the new take against the backing track.",
+        "Studio waits up to ten seconds for the first input samples. If input stops arriving for three seconds after recording begins, Studio stops and keeps the audio it received. A quiet microphone still sends samples and can record silence. Check the end of an interrupted take before continuing. If a disk write fails, save the recovered take to a drive with free space.",
+        "If Studio shows Still recording input, the output stalled but Studio is still capturing your performance. Finish the take and click Stop. The backing track and monitoring stay off for the rest of the take. Check timing and playback before recording again.",
+        "If Studio shows Recording captured, keep Studio open. Click Retry to add the take to the timeline, or Save WAV… to keep a separate 32-bit float file. Cancelling the save lets you try again. Discard Take… deletes the pending recording after confirmation. Very large WAV files use RF64. You can reopen them with Import. Studio reads them in small blocks. You still need enough memory for the decoded tracks, so keep the saved file if you need to switch computers.",
+        "In Compatibility mode, choose Save Original… if Studio cannot open a recording. This keeps the original encoded audio for recovery. Studio asks before discarding a take.",
+        "If a take would extend past the 24-hour timeline, Studio moves it earlier on its own track and shows the new start time. Check alignment before mixing."
+      ]
+    },
+    {
+      "id": "manual.takes",
+      "title": "Punch in and choose takes",
+      "keywords": [],
+      "passages": [
+        "Replace one line without losing the original performance. Select the phrase inside one clip. Leave room on either side so you can hear the cue and sing past the last word.",
+        "For a normal multichannel recording, use the arrow beside Record to open Recording inputs. Assign lanes to the channels on your interface. Set the tempo, meter and count-in with the metronome button.",
+        "For a replacement, choose Edit → Punch recording and loop takes. Choose an input or stereo pair. Set Passes, Lead-in and Tail, then start the punch.",
+        "Use headphones. The original drops out between the punch points. Studio captures the lead-in and tail too. After recording, listen before you replace anything.",
+        "1. Click a take name to use a whole pass. Drag across another lane to borrow just one phrase. Pick Original for any section you want to keep. 2. Use Set Phrase for precise boundaries. Try a short smoothing time and preview the joins. Move a boundary into a quiet spot if you hear a click or a doubled consonant. 3. Apply your choices and save the project. Exporting a mix alone will not preserve the alternate recordings.",
+        "Reselect the clip and open Edit → Choose takes to change your choices. Use Copy to muted track to compare a whole pass on its own track. Save the session to keep the takes together."
+      ]
+    },
+    {
+      "id": "manual.timeline",
+      "title": "Timeline and clips",
+      "keywords": [],
+      "passages": [
+        "Drag track headers to change the order. Use clip settings to name and color a clip, mute it or enter a precise position. A slip changes the source heard within fixed boundaries. A move shifts the entire clip. To repeat a phrase, loop the clip. To fill a fixed slot with music, try Fit to Duration and audition the join. Check the incoming and outgoing fades on overlaps.",
+        "Drag a clip to move it or drag an edge to trim it. Shift-drag the body of a trimmed clip to slip the audio under its boundaries. Shift-drag the right edge to change duration while keeping pitch.",
+        "Select a clip, place the playhead and press S to split it. Shift S splits all tracks. For repeated cuts, press R, click the waveform and press Escape when finished.",
+        "Drag the gold corners to fade. Overlap two clips on the same track and choose Edit → Crossfade overlap.",
+        "Press V and click to add volume points. Shift-click a point to remove it. Press V again to finish.",
+        "Press M to mark the playhead or a selected range. Open Markers in the footer to jump, rename or remove a marker.",
+        "Applying an effect to one clip preserves the extra audio behind other clips’ trim handles. Save a Studio project (.asdp) to keep that audio available for slip edits.",
+        "Choose Edit → Fit to duration. Enter the target in seconds and the bed tempo. Set how much to keep at each end. Include aligned tracks that need the same edit. Suggest beat-aligned joins, listen across a candidate and choose Fit and mark seam.",
+        "A fractional beat can sound abrupt. If a join catches a syllable or drum attack, reject it and listen to another position. Keep related tracks aligned. After applying the edit, check the ending against picture or narration."
+      ]
+    },
+    {
+      "id": "manual.timeline-grid-and-zoom",
+      "title": "Grid and zoom",
+      "keywords": [],
+      "passages": [
+        "Press G to toggle snapping. Hold Alt during a drag for free placement. Click Fit to see the whole session. In Waveform, Ctrl E zooms to the selection. The vertical scale in the footer changes only the display."
+      ]
+    },
+    {
+      "id": "manual.timeline-fit-music-under-a-fixed-length-segment",
+      "title": "Fit music under a fixed-length segment",
+      "keywords": [],
+      "passages": [
+        "Use Loop Clip for a phrase that should repeat. The count includes the first pass. For a short music bed with an ending you want to keep, use Fit to Duration. Studio skips or repeats an interior passage and crossfades the join at the original speed."
+      ]
+    },
+    {
+      "id": "manual.sync",
+      "title": "Sync recordings and protect timing",
+      "keywords": [],
+      "passages": [
+        "For a camera and a separate recorder, import the audio from both. Use a passage with clear shared sound, such as a slate clap or a spoken line. A steady tone or repeated beat can give several plausible matches.",
+        "Select a clip and open Edit → Sync by waveform. Choose the reference and the recording that should move. Check the clip labels and starting times if a track contains several takes.",
+        "Find the offset, preview the move and listen for a doubled voice. Check the end too. Align Clip shifts the recording once. It leaves speed and pitch alone, so a growing delay needs a separate timing correction.",
+        "Split Cut copies and removes the selected clip’s passage, leaving a gap. Overlapping neighbors stay in place. Cut, Copy and Duplicate carry mute and takes with the clip.",
+        "Use Paste to keep a muted clip silent or retain clip effects. For Paste Special, unmute the destination and copy from an unmuted source. If an assistant switches stereo tracks, check the Waveform channel buttons. The new track starts on Both."
+      ]
+    },
+    {
+      "id": "manual.sync-keep-the-edit-together",
+      "title": "Keep the edit together",
+      "keywords": [],
+      "passages": [
+        "Time Lock protects position, source offset and boundaries. Unlock before slipping, trimming, splitting, joining or removing a clip. Studio also stops a ripple or insertion that would move a locked clip. You can still mute it, adjust gain or silence audio in place.",
+        "Group clips that should move together. Use snap targets to land on an edge or marker. Pin a marker to keep its timeline position or attach it to a clip so it travels with that clip. After a split, the marker follows the section containing its start, even if you extend the other section over the same source audio.",
+        "To shorten a section, audition the cut, then open Edit → Ripple Edit or Close Gap. Check which tracks and markers should follow before applying. Avoid shifting music or picture cues that must stay on time."
+      ]
+    },
+    {
+      "id": "manual.waveform",
+      "title": "Waveform and spectral editing",
+      "keywords": [],
+      "passages": [
+        "Use Paste Special to insert, overwrite or mix a copied section with the original at separate levels. Use Paste to New for a separate document. For a defect in one side of a stereo file, choose that channel and a same-length edit to keep both sides aligned. Collect separate ranges to silence or change their gain together.",
+        "For a narrow mark in the spectrogram, use the spectral brush and preview the affected area.",
+        "For clipping, noise prints and click removal, see Restore audio.",
+        "Click the clip and press W to focus its track. Drag over the waveform to select time. Drag the title to move the clip. Press Escape to clear a selection. Press W again to return to Multitrack.",
+        "Choose Edit → Review sounds. Scan the track, then check only the sounds you want to change. Ignore a false match to keep it out of the current repair. Use Restore on that row if you change your mind.",
+        "Review the selection count across categories before choosing Repair Selected. To work on a continuous problem such as background hiss, see Restore audio."
+      ]
+    },
+    {
+      "id": "manual.waveform-reduce-a-whistle-or-hiss-in-spectrum",
+      "title": "Reduce a whistle or hiss in Spectrum",
+      "keywords": [],
+      "passages": [
+        "1. Press B or click Spectrum. An existing time selection limits the audio that opens. Clear it first if you need the entire clip. 2. For a whistle, draw a tight box around the sound. Lower Gain (dB) or choose Spectral Delete. Compare Preview original and Preview processed, then click Apply. 3. For steady hiss, select an interval of noise alone. Choose Capture noise print. Adjust Strength, select the passage and choose Preview denoise. Finish with Denoise time range or Denoise whole clip. Noise reduction uses all frequencies in the interval.",
+        "The main editor’s Delete key cuts audio in time. Use the controls inside Spectrum for frequency edits. Press Ctrl Z to undo."
+      ]
+    },
+    {
+      "id": "manual.waveform-review-individual-sounds",
+      "title": "Review individual sounds",
+      "keywords": [],
+      "passages": [
+        "For a handful of ticks in an interview, scan a track or select one short example and find similar sounds. Listen to each candidate in context. Try Removed Sound as well as Original and Repaired. If the removed part includes speech, reduce strength or leave that item unchecked."
+      ]
+    },
+    {
+      "id": "manual.dialogue",
+      "title": "Edit speech and pauses",
+      "keywords": [],
+      "passages": [
+        "Choose Edit → Speech Edits. For a conversation, select every microphone containing speech under Listen. Mark the tracks that must stay together under Edit. A music bed can prevent the scanner from finding quiet gaps, so leave it out of Listen.",
+        "Use the mode menu for Pauses or Transcript. For a text edit, choose a file containing timed captions or words. Search for a phrase and check the right occurrence. Two speakers might say the same words.",
+        "In Transcript mode, import SRT, WebVTT or JSON with start and end times for each word or phrase. The selection follows the imported timestamps. With sentence-level captions, review the whole cue before removing it.",
+        "Listen before and after each proposed edit. Review the checked items, including matches hidden by a new search. Choose Split in place to keep timing, or Remove & Close Gaps to shorten the checked tracks and retime captions. Pinned markers stay fixed.",
+        "After the dialogue timing is settled, open Edit → Duck Music Under Speech. Choose speech and music separately. Listen to the level coming back between sentences. Revisit ducking after moving speech."
+      ]
+    },
+    {
+      "id": "manual.restoration",
+      "title": "Restore audio",
+      "keywords": [],
+      "passages": [
+        "Which version do I have? The Restore sidebar is available in Mac 4.0.7 and later. Windows and Linux have a separate Restore Audio window in version 0.4.1 and later. Older releases have individual effects.",
+        "On Windows and Linux, select a clip and click Restore, press H or right-click and choose Restore Audio…. A separate window opens with its own waveform. It starts with your selection or the entire clip. Drag to change the range or enter start and end times in seconds from the clip’s beginning. Fit view changes the zoom. Entire clip changes the edit range.",
+        "In version 0.4.0, select a clip or time range, press E for Effects and search for Clip Fix, Click Removal or Repair. For hiss or a whistle, use Spectrum.",
+        "The window zooms to the first peak. Compare Play Original and Preview, then click Clip Fix to apply to the full edit range. Press Ctrl Z to undo.",
+        "If the level was reduced after recording, the scan can miss audible clipping. Zoom in and look for flat peaks. Try Clip Fix on a copy of a short passage first.",
+        "Hear the level-matched example or download the clipped keys (WAV) to try these settings. Start at a low playback volume.",
+        "Capture at least 2,048 samples (about 43 ms). The window shows the print’s duration and source. Choose Entire clip or drag over a new range, then use Preview and Noise Reduction. The print can be reused across clips until you change sessions or quit.",
+        "Choose Repeated clicks → Remove Clicks for a passage. For one glitch, choose Single glitch, zoom in on the window’s waveform, select the damaged samples and click Repair.",
+        "Choose Open Spectrogram…, adjust Gain (dB) and compare Preview original with Preview processed before clicking Apply.",
+        "For the other repairs, use Play Original and Preview to compare up to ten seconds. The blue button applies the repair to the full edit range. Press Ctrl Z to undo."
+      ]
+    },
+    {
+      "id": "manual.restoration-fix-clipped-audio",
+      "title": "Fix clipped audio",
+      "keywords": [],
+      "passages": [
+        "When a loud note hits the recording limit, the tops of the peaks can flatten and sound raspy. Clip Fix estimates the missing curves from nearby samples. Severe distortion may remain. If the recording itself is clean and only the mix overloads, turn down the tracks or master instead.",
+        "Using the individual effects in an older version? Find Clip Fix in your editor and start with a 95% threshold and a −9 dB gain change. The steps below use the new Restore controls.",
+        "1. Open Restore → Clipping and select the passage with a little clean audio on both sides. Choose Scan for Clipping. This scan finds runs of at least three full-scale samples in either channel. It leaves the audio, history and markers alone. 2. Use the arrows and time readout to inspect the peaks. Zooming keeps the edit range intact. You can visit the first 256 regions. For more, select a shorter passage and scan again. 3. Start with Clip threshold at 95% and Headroom at 9 dB. The threshold is relative to the loudest peak in the range. Headroom lowers all of that range to give rebuilt peaks room. Listen across both boundaries for a jump in volume."
+      ]
+    },
+    {
+      "id": "manual.restoration-reduce-steady-hiss",
+      "title": "Reduce steady hiss",
+      "keywords": [],
+      "passages": [
+        "In Restore, select a short patch of background noise with no speech or music. Choose Noise Reduction → Capture Noise Print. This teaches Studio what to remove. Now select the audio you want to clean. Start with 6 dB of reduction. Sensitivity controls how readily Studio treats sound as noise. Smoothing spreads the reduction across neighboring frequency bands. If speech sounds watery, try less reduction or lower sensitivity."
+      ]
+    },
+    {
+      "id": "manual.restoration-remove-clicks-and-pops",
+      "title": "Remove clicks and pops",
+      "keywords": [],
+      "passages": [
+        "For repeated crackle, open Restore and select more than 4,096 samples. In Clicks & Pops, start with a threshold of 200 and a maximum width of 20 samples. Lower the threshold to catch more clicks. Listen for softened drum hits. For one glitch, select only 1–128 damaged samples, about 2.67 ms at most at 48 kHz. Leave clean audio on at least one side."
+      ]
+    },
+    {
+      "id": "manual.restoration-quiet-a-whistle-and-compare-the-result",
+      "title": "Quiet a whistle and compare the result",
+      "keywords": [],
+      "passages": [
+        "Use Restore → Spectral Repair for a sound you can isolate by frequency. Drag a narrow rectangle around the unwanted sound in the spectrogram. Try lowering its level first. Spectral Delete removes that band during the selected interval and keeps the timing intact."
+      ]
+    },
+    {
+      "id": "manual.local-audio",
+      "title": "AI Audio Tools",
+      "keywords": [],
+      "passages": [
+        "Included since Mac 4.0.10 and version 0.4.4 for Windows and Linux. Studio includes the audio processor. On first use, download the model for the tool you choose. After that, built-in processing works offline. Rebuild Peaks needs no download. ComfyUI requires a separate local installation.",
+        "To clean up an interview, start with a phrase containing both speech and a brief pause. You can hear what happens to the voice and to the background in one pass. Speech Cleanup works without recording a noise sample.",
+        "Select a clip or drag over a passage in Waveform view, then choose Edit → AI Audio Tools…. You can also use the right-click menu or the Restore window. If Source FX is active, keep the current sound or restore the original in the track inspector first.",
+        "Choose Edit → Model Manager…. Click Remove and confirm to free space.",
+        "Download just the models you use. Once installed, built-in processing works offline. Use Verify to compare the file with Studio’s catalog and Repair to replace a damaged file. Removing a model leaves audio already in your projects intact. You can also reach Model Manager from AI Audio Tools or Split Stems.",
+        "For your own workflow, choose API JSON file in the Workflow menu, then select the exported file.",
+        "At 48 kHz Studio accepts ten minutes for a single output, 8 minutes 20 seconds for six parts and 4 minutes 10 seconds for twelve. For higher rates or more parts, try a shorter selection.",
+        "Preview works but Apply hits an upload limit? A server set to 100 MiB accepts about 4 minutes 33 seconds of 48 kHz stereo. Select a shorter passage or raise ComfyUI’s upload limit. If you start ComfyUI from a terminal, --max-upload-size 256 allows a ten-minute stereo WAV at that rate.",
+        "Studio sends a WAV to ComfyUI on this computer. A workflow can call external services. Files and queued jobs may remain in ComfyUI after cancellation. A longer selection needs a second run when you apply after previewing."
+      ]
+    },
+    {
+      "id": "manual.local-audio-clean-up-speech",
+      "title": "Clean up speech",
+      "keywords": [],
+      "passages": [
+        "1. Choose Speech Cleanup → Fast. Start with moderate noise reduction. Try Studio for a difficult background. The larger filter takes longer. 2. Choose Download & Preview on first use, or Preview when the model is ready. Preview plays up to the first 12 seconds of your range. Listen to soft consonants and the ends of words. Switch between Original and Result at the same position. Click the waveform to seek. 3. Raise Reduce room for lingering reflections or Wind & rumble for low-frequency bursts. Move one control at a time. If the voice sounds thin or watery, ease back. With noise reduction at zero, the room and wind controls work without a model. 4. Use Replay to hear the same result again. Changing a setting clears that preview. Check the time range, then apply to the selection or clip. A short preview never shortens the full edit. Cancel Processing leaves the project unchanged.",
+        "For a steady fan or electrical hiss with a clean sample of background sound, also try Noise Reduction with a noise print."
+      ]
+    },
+    {
+      "id": "manual.local-audio-choose-a-different-repair",
+      "title": "Choose a different repair",
+      "keywords": [],
+      "passages": [
+        "Voice Isolation tries to bring the main speaker forward over music and noise. Start with a short passage. It uses more memory and can run much slower than playback. Use a track at 32 kHz or higher.",
+        "Speech Detail estimates upper frequencies missing from telephone or low-bandwidth speech. It cannot recover the original missing sound. Use a track at 22.05 kHz or higher, ideally 44.1 or 48 kHz. Studio keeps the track rate unchanged."
+      ]
+    },
+    {
+      "id": "manual.local-audio-rebuild-peaks",
+      "title": "Rebuild Peaks",
+      "keywords": [],
+      "passages": [
+        "For short clipped peaks, try AI Audio Tools → Rebuild Peaks. Studio estimates the missing tips from intact peaks in the same recording. When there are too few examples, it follows the slopes on either side. No model download is needed.",
+        "1. Select a short passage with audible distortion. Zoom in to find the flat tops. Set Clip threshold at or just below their level. 2. Preview the repair. Switch between Original and Result and adjust Reconstruction. Only the flattened samples change. The surrounding audio keeps its level. 3. Apply the repair. Studio keeps peaks above 0 dBFS in floating point. If you see a peak warning, lower the track gain and check the mix meters before exporting.",
+        "Compare with Clip Fix in Restore. A long, severely overloaded passage may need a different take."
+      ]
+    },
+    {
+      "id": "manual.local-audio-use-a-local-comfyui-workflow",
+      "title": "Use a local ComfyUI workflow",
+      "keywords": [],
+      "passages": [
+        "1. Install ComfyUI separately and start it on this computer. Select a short clip in Studio and open AI Audio Tools → ComfyUI. Enter your server’s port as a whole number from 1 to 65535. The default is 8188. 2. In Workflow, try Volume −6 dB. This built-in example tests the connection without a model download. You can also inspect the example JSON. 3. For your own workflow, export API JSON from ComfyUI. Use one Load Audio and a separate Save Audio for each output. For Save Audio (Advanced), choose FLAC. Keep the duration the same. Review the workflow and installed nodes before confirming that you trust them. 4. For one output, preview at 100% wet mix, then blend with the original if needed. Apply the effect to your clip or selection."
+      ]
+    },
+    {
+      "id": "manual.local-audio-bring-separate-parts-into-multitrack",
+      "title": "Bring separate parts into Multitrack",
+      "keywords": [],
+      "passages": [
+        "Choose Split left and right on a stereo clip. The stereo channel example puts each channel on a separate mono track. To separate instruments, connect each output of your own separator to a Save Audio node. Rename those nodes for the parts you want, such as Vocals, Bass and Drums.",
+        "1. Choose the workflow. With 2–12 outputs, the button shows how many tracks you’ll add. Click Preview and use Listen to to switch between parts without restarting playback. 2. By default, the new tracks start muted. For a whole clip, Mute original track plays the parts instead and mutes all clips on that track. For a shorter selection, the original stays unchanged. 3. Click Add Tracks. Studio checks every file and lines up all parts at the clip or selection start. One Undo restores the previous mix."
+      ]
+    },
+    {
+      "id": "manual.neural-quantize",
+      "title": "Neural Quantize",
+      "keywords": [],
+      "passages": [
+        "Neural Quantize adjusts recorded audio. It moves individual notes or drum hits within your selection and keeps its length fixed. The first preview downloads a timing model. You can also install it in Model Manager.",
+        "Choose the track with the clearest attacks. For a drum recording, start with a close microphone. Select one clip or a range inside it. Right-click and choose Neural Quantize….",
+        "You can also use Edit → Neural Quantize…. Choose the timing source in the Align to menu. Each linked track needs an editable clip covering the same interval.",
+        "1. Choose Project grid to count from timeline zero, First attack to start the grid on the first detected note or hit, or Another track to follow a performance. The reference track stays unchanged. 2. For grid alignment, enter a tempo from 20 to 400 BPM or use Detect. Choose a subdivision such as 1/8. Check the preview tempo against the song. A steady pattern can suggest half or double the intended BPM. Enter the BPM manually if needed. This setting does not change the project tempo. 3. Start with Strength around 50% for a natural feel. Swing at 50% keeps pairs even. Raise it to delay the second beat of each pair. Triplets use fixed spacing. Catch within leaves hits outside that distance alone. 4. Expand Detection & linked tracks to adjust sensitivity or link other microphones. Each clip must cover the entire range. Studio uses the same timing moves across linked tracks, up to 16 tracks including the main one. 5. Preview and listen across the edits. Yellow lines show where attacks move. Studio limits moves near adjacent attacks and clip boundaries. If a hit doubles or sounds smeared, reduce Strength or narrow Catch within. Apply once to commit the group. One Undo restores all the affected tracks."
+      ]
+    },
+    {
+      "id": "manual.split-stems",
+      "title": "Split stems",
+      "keywords": [],
+      "passages": [
+        "On Windows and Linux, split a clip locally without an account or credits. For a song generated with Suno, you can also use AI Studio and Suno if the service offers separation. For parts you already have, drop the WAV files together to align them at zero."
+      ]
+    },
+    {
+      "id": "manual.split-stems-split-a-clip-on-this-computer",
+      "title": "Split a clip on this computer",
+      "keywords": [],
+      "passages": [
+        "1. Right-click the waveform or a Multitrack clip and choose Split Stems…, or select a clip and use Edit → Split Stems…. Studio processes the whole trimmed clip. Split the clip first to isolate a shorter passage. 2. Choose vocals and instrumental, drums and backing, four stems, or six stems including guitar and piano. For vocals or four stems you can choose Fine-tuned. Fine-tuned four stems takes four passes. 3. Leave Engine on Automatic to try DirectML on Windows. Linux uses CPU until you choose CUDA · NVIDIA to download the optional runtime. CUDA on either platform requires compatible NVIDIA drivers, CUDA 12 and cuDNN 9. Choose CPU if the graphics driver struggles. 4. Check Mute original track to hear the new tracks in place of the original. This mutes every clip on the original track. Leave it off to start the stems muted and keep the current mix. 5. Choose Download & Split the first time, then Split Stems for cached models. Audio stays on this computer. Cancel leaves the session unchanged. When finished, the parts appear at the original clip’s position in Multitrack. Press Ctrl Z once to undo.",
+        "CPU separation uses less memory. If your computer is low on memory, start with Standard for vocals or four stems. The progress bar includes reading the source, separating it and loading the new tracks. Split Stems also keeps mono recordings mono and stereo recordings stereo. Mono stems created in version 0.4.4 can play louder than the original. Check the meters before exporting.",
+        "Export → WAV → All tracks as stems writes the tracks you already have as separate files. It can’t isolate instruments from a finished stereo mix."
+      ]
+    },
+    {
+      "id": "manual.mixing",
+      "title": "Mixing and effects",
+      "keywords": [],
+      "passages": [
+        "For processing that should follow one region, select it and find Clip Effects. For processing shared by the whole track, use the track rack. Save a chain to reuse it. Try temporary solo to check a single part. Mono and Dim affect monitoring only and leave the exported channels and level alone.",
+        "Open Mixer with Ctrl 3 to balance multiple tracks. Choose the processing path that fits the edit.",
+        "Realtime FX processes a track during playback. Open Mixer → Master FX for the output. Each rack holds up to 16 built-in processors. Bypass or reorder them as you listen.",
+        "Source FX → Add processor renders Audacity effects and compatible VST3 plug-ins across the source. Use Hear original to compare. Before editing samples, choose Keep current sound or Restore original. Both choices support Undo.",
+        "Effects (E) opens the effects browser for the current clip or selection. Preview the result before applying. Use Spectrum (B) for a frequency edit.",
+        "Press Ctrl 4 for Meters & Scope and its live spectrum. The Windows and Linux editor uses its own parameter controls. Audio Units and native plug-in windows are unavailable."
+      ]
+    },
+    {
+      "id": "manual.routing",
+      "title": "Buses, automation and freeze",
+      "keywords": [],
+      "passages": [
+        "To control two microphones with one fader, create a Dialogue bus and change both track outputs to that bus. Leave the bus output on Main mix. Use a send for a shared reverb when you want to keep the direct sound as well.",
+        "Open Edit → Routing & sends. Choose + Bus or + Room return. Set each track’s output and send level. Play the mix and click Apply mix when the balance is right.",
+        "A post-fader send follows the fader. A pre-fader send follows trim but ignores volume and pan. If the reverb stays loud after you pull a voice down, check which type you selected.",
+        "Choose Freeze in the track inspector and set a tail for lingering effects. A tail of zero ends at the last clip. Volume and pan stay live. Editing a clip or its effects releases the freeze. You can also choose Unfreeze yourself."
+      ]
+    },
+    {
+      "id": "manual.routing-ride-the-mix",
+      "title": "Ride the mix",
+      "keywords": [],
+      "passages": [
+        "Open Track Automation from the same menu. Choose a track and parameter, arm the control and play. Touch returns to the old curve after you let go. Latch continues writing at the last value until you stop. Disarm and listen back before making another pass."
+      ]
+    },
+    {
+      "id": "manual.workspaces",
+      "title": "Workspaces and panels",
+      "keywords": [],
+      "passages": [
+        "Use Media → Open recordings in tabs for separate documents. Media also has recent files, templates, versions and Preview and insert. Use Import to add recordings to one session instead.",
+        "1. With audio loaded, open Audacity Studio ▾. Choose Multitrack, Mixing, Waveform or Analysis. 2. Adjust Track height. Drag the inspector or mixer divider to resize it. Double-click a divider to reset it. 3. Enter a layout name and click Save layout. Return to this menu to recall it or remove it.",
+        "Use the inspector button at the right of the top toolbar. Mixer and Meters & Scope are in the footer.",
+        "Open Media → Templates and versions. Enter a name and save the template. Switch to Versions to save a mix for comparison. Choose the same passage in both mixes to compare at matched levels.",
+        "Use Open Recent to pin frequently used projects. If a file has moved, use Locate and choose the new path. Keep a separate project backup before moving work to another computer."
+      ]
+    },
+    {
+      "id": "manual.workspaces-start-from-a-template-or-open-a-version",
+      "title": "Start from a template or open a version",
+      "keywords": [],
+      "passages": [
+        "Choose Templates and Versions. A template keeps the track setup, mixer, markers and effects. Leave Include audio on None for an empty session, or choose a track for a recurring introduction. That includes the whole track. Keep interview audio on a separate track. Video and transcripts stay out of the template."
+      ]
+    },
+    {
+      "id": "manual.providers-ask-audacity-studio",
+      "title": "Ask Audacity Studio",
+      "keywords": [],
+      "passages": [
+        "Try “How do I make these words quieter?” in a project with a voice recording. Choose Show me. The guide follows your selection. Choose Why? for a listening tip, Ask about this to ask a follow-up, or Done to close the guide.",
+        "In the portable development build click Ask beside Save. Select the voice and click Waveform. Drag across the words below the clip title. Click Gain / Silence, enter −3 in Gain dB, then choose Apply gain. Play the sentence again.",
+        "Try “How do I put together a podcast?” or “I undid one change too many.” Choose Show me to follow a walkthrough. To go straight to a particular step, click Show beside it on Mac or Show step with its number in the portable editor. Stuck? gives you a check to try. Choose Ask about this and type “That didn’t work” to ask about the same step. You decide which changes to make.",
+        "Try “How do I fade out?” for a walkthrough. Ask “How do I split stems?” to find the instructions for separating parts of a recording. Ask searches the manual and walkthroughs offline. A manual answer shows the relevant passage directly.",
+        "All 18 lessons work offline. With Local AI turned on for this editor, Neural Hub can highlight one step using your question and matching instructions on this computer. It can pick the wrong step. You can always read the complete guide. The shared model takes about 1.1 GB. Review the model terms in Hub before installing."
+      ]
+    },
+    {
+      "id": "manual.providers-neural-hub",
+      "title": "Neural Hub",
+      "keywords": [],
+      "passages": [
+        "Audacity Studio 4.2.0 for Mac includes a shared provider manager. Windows and Linux use Audacity Studio 0.6.0. The current public downloads use the setup described further down this page."
+      ]
+    },
+    {
+      "id": "manual.providers",
+      "title": "Providers and AI tools",
+      "keywords": [],
+      "passages": [
+        "Open AI Studio in the top toolbar. Pick a provider or a custom HTTPS MCP server and finish sign-in in your browser. Check the tool, inputs and credit cost before sending a request. Connections last until you disconnect or quit.",
+        "ElevenLabs. Choose Create voiceover. If available, choose a voice by name and use the recommended model. Local Mac Voices is exclusive to the Mac app.",
+        "Scenario and fal.ai. Look for a team, project, model or workflow picker. Available controls depend on the tools your account exposes.",
+        "Reuse a result. Choose Use in… to fill in text or an HTTPS audio link for another service. Review the form before choosing Run."
+      ]
+    },
+    {
+      "id": "manual.providers-connect-an-assistant-on-windows-and-linux",
+      "title": "Connect an assistant on Windows and Linux",
+      "keywords": [],
+      "passages": [
+        "Assistant edits share your normal history. Ctrl Z undoes the latest entry. Undoing an older cut also reverses the edits that followed it. A series of assistant commands can create several entries.",
+        "Follow the desktop MCP setup. Configure your assistant to launch the installed executable with --mcp. On Windows use audacity-studio-desktop.exe. On Linux use the executable or AppImage.",
+        "Import audio into the window that says MCP connected in the footer. Ask the assistant to list tracks or solo the drums. You choose the files and handle saves and exports. Launching Studio normally leaves this connection off."
+      ]
+    },
+    {
+      "id": "manual.suno",
+      "title": "Suno music and stems",
+      "keywords": [],
+      "passages": [
+        "1. Open AI Studio → Suno and sign in. Choose Create a song. Describe it and add lyrics or select an instrumental if offered. Review any credit cost before running the tool. 2. Choose Listen on a finished take. Choose Import song for a single mix. 3. For separate parts, choose Vocals + music or 12 stems if available. Check the cost before confirming separation or downloading. Select a take to import. Once all files load, the parts appear on separate tracks at zero.",
+        "Recent results holds the last ten results for this connection. Check it before repeating a request. Disconnecting or quitting clears the list."
+      ]
+    },
+    {
+      "id": "manual.export",
+      "title": "Export and project files",
+      "keywords": [],
+      "passages": [
+        "Use Save for an editable .asdp session. It includes source samples, edits, grid and racks. Open it again with Import. For a file to share, choose Export.",
+        "If an earlier Linux version saved a session without the .asdp extension, add it to the filename and import the session again. Studio also recognizes these files when you drop them onto the editor. It adds the matching extension when you save or export. To replace a file, select its full name in the save dialog.",
+        "Mix or excerpt. Choose Full mix, Selected time across audible tracks, or Current track. For WAV, set the sample rate and choose 16-bit, 24-bit or 32-bit float.",
+        "FLAC. Choose 16-bit or 24-bit PCM under Resolution. Both use 48 kHz.",
+        "Aligned tracks. Choose WAV and All tracks as stems (.zip). Each file starts at zero and includes its track effects. Muted tracks are included. Solo and the master rack are ignored.",
+        "Exchange with Audacity. Choose Audacity project for .aup3. Track effects and fades are rendered. Markers and compatible cuts carry over. Shared master effects cannot be split across tracks. Keep the .asdp for future edits.",
+        "If the destination changes during a save or export, choose a new name and try again. If Studio says an Audacity project may be open or need recovery, open it in its original editor and check for unsaved work before replacing it.",
+        "Importing an Audacity project brings in rendered tracks. Check the timing and mix before continuing. To move a session to Mac, use .aup3 or aligned WAV tracks.",
+        "Master effects. If the Audacity project has active master effects, choose Stereo mix to hear all audible tracks together through those effects. Choose Separate tracks to edit each part. This keeps individual track effects but bypasses the shared master effects. Check the level before playing, especially if the project used a limiter.",
+        "Imported Audacity tracks retain their extended fader range and use Balance. Turning it left reduces the right channel, and vice versa. When you export a desktop track to .aup3, Studio converts its pan to balance and renders the difference into the track. The displayed value can change to keep the same sound. Keep your .asdp to adjust the original pan later."
+      ]
+    },
+    {
+      "id": "manual.delivery",
+      "title": "Render a set of files",
+      "keywords": [],
+      "passages": [
+        "Save the editable project first. For a podcast, try delivering the full mix, a short selection for a teaser and one file per voice. Use labels or chapter ranges to add separate sections.",
+        "Review the output names. When two names match, Studio adds a number to distinguish them. If Studio cannot read saved export presets, it leaves the collection untouched. You can still export by choosing the settings manually.",
+        "Use Edit → Selection statistics to check a passage. Choose Media → Save edited audio as for a copy. For several files, open Media → Render queue, select sources and presets, and review the names before choosing a destination.",
+        "On Windows and Linux, stems include their routed buses and returns and skip the master rack. Export the master too if the recipient needs to hear the final processing.",
+        "If you see “Could not save export settings” after an export, check the destination for your file. You may need to enter the settings again next time. The queue prefixes reserved Windows names such as AUX with an underscore.",
+        "Check what is audible. Mixes and chapters follow mute and solo. Stem exports include muted tracks and align to a common length. Deselect any tracks you do not want to deliver. These stems are separate session tracks. To extract instruments from one mixed recording, use Split Stems.",
+        "Choose Render pending. If a write fails, check disk space, names and the destination, then retry the failed files. Listen to the start, the quietest passage and the end of the exported files.",
+        "To match several finished files, choose Media → Match loudness across files. Review measured output and any warnings before replacing your delivery copies."
+      ]
+    },
+    {
+      "id": "manual.shortcuts",
+      "title": "Keyboard shortcuts",
+      "keywords": [],
+      "passages": [
+        "Press Ctrl Shift P or open Edit → Find commands. Try typing “cut without closing the gap.” Click the shortcut to change it. If the key is already taken, choose another combination.",
+        "The tables list default shortcuts. Enable J/K/L shuttle to move backward with J, stop with K and move forward with L. Return focus to the editor after typing in a field.",
+        "Use the keyboard with focus in the editor. Press W for the waveform or B for a frequency selection."
+      ]
+    },
+    {
+      "id": "manual.shortcuts-find-commands",
+      "title": "Find commands",
+      "keywords": [],
+      "passages": [
+        "Find commands — Ctrl Shift P"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-play-or-pause-or-stop-recording",
+      "title": "Play or pause, or stop recording",
+      "keywords": [],
+      "passages": [
+        "Play or pause, or stop recording — Space"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-split-the-selected-clip-at-the-playhead",
+      "title": "Split the selected clip at the playhead",
+      "keywords": [],
+      "passages": [
+        "Split the selected clip at the playhead — S"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-split-all-tracks-at-the-playhead",
+      "title": "Split all tracks at the playhead",
+      "keywords": [],
+      "passages": [
+        "Split all tracks at the playhead — Shift S"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-turn-the-razor-tool-on-or-off",
+      "title": "Turn the Razor tool on or off",
+      "keywords": [],
+      "passages": [
+        "Turn the Razor tool on or off — R"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-turn-the-volume-envelope-on-or-off",
+      "title": "Turn the volume envelope on or off",
+      "keywords": [],
+      "passages": [
+        "Turn the volume envelope on or off — V"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-switch-between-waveform-and-multitrack",
+      "title": "Switch between Waveform and Multitrack",
+      "keywords": [],
+      "passages": [
+        "Switch between Waveform and Multitrack — W"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-open-the-spectrum-view",
+      "title": "Open the Spectrum view",
+      "keywords": [],
+      "passages": [
+        "Open the Spectrum view — B"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-open-restore-version-0-4-1-and-later",
+      "title": "Open Restore (version 0.4.1 and later)",
+      "keywords": [],
+      "passages": [
+        "Open Restore (version 0.4.1 and later) — H"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-open-effects-for-the-selected-clip",
+      "title": "Open Effects for the selected clip",
+      "keywords": [],
+      "passages": [
+        "Open Effects for the selected clip — E"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-turn-snapping-on-or-off",
+      "title": "Turn snapping on or off",
+      "keywords": [],
+      "passages": [
+        "Turn snapping on or off — G"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-mark-the-cursor-or-the-selected-range",
+      "title": "Mark the cursor or the selected range",
+      "keywords": [],
+      "passages": [
+        "Mark the cursor or the selected range — M"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-go-to-the-start-of-the-session",
+      "title": "Go to the start of the session",
+      "keywords": [],
+      "passages": [
+        "Go to the start of the session — Home"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-zoom-in",
+      "title": "Zoom in",
+      "keywords": [],
+      "passages": [
+        "Zoom in — + or ="
+      ]
+    },
+    {
+      "id": "manual.shortcuts-zoom-out",
+      "title": "Zoom out",
+      "keywords": [],
+      "passages": [
+        "Zoom out — -"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-delete-the-selection-or-the-selected-clip",
+      "title": "Delete the selection or the selected clip",
+      "keywords": [],
+      "passages": [
+        "Delete the selection or the selected clip — Delete or Backspace"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-select-the-previous-or-next-track",
+      "title": "Select the previous or next track",
+      "keywords": [],
+      "passages": [
+        "Select the previous or next track — Alt Up or Alt Down"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-move-to-the-previous-or-next-clip",
+      "title": "Move to the previous or next clip",
+      "keywords": [],
+      "passages": [
+        "Move to the previous or next clip — Alt Left or Alt Right"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-cut",
+      "title": "Cut",
+      "keywords": [],
+      "passages": [
+        "Cut — Ctrl X"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-copy",
+      "title": "Copy",
+      "keywords": [],
+      "passages": [
+        "Copy — Ctrl C"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-paste",
+      "title": "Paste",
+      "keywords": [],
+      "passages": [
+        "Paste — Ctrl V"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-duplicate-to-a-new-track",
+      "title": "Duplicate to a new track",
+      "keywords": [],
+      "passages": [
+        "Duplicate to a new track — Ctrl D"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-select-the-clip-audio",
+      "title": "Select the clip audio",
+      "keywords": [],
+      "passages": [
+        "Select the clip audio — Ctrl A"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-zoom-to-the-selection",
+      "title": "Zoom to the selection",
+      "keywords": [],
+      "passages": [
+        "Zoom to the selection — Ctrl E"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-undo",
+      "title": "Undo",
+      "keywords": [],
+      "passages": [
+        "Undo — Ctrl Z"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-redo",
+      "title": "Redo",
+      "keywords": [],
+      "passages": [
+        "Redo — Ctrl Shift Z or Ctrl Y"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-save-the-session",
+      "title": "Save the session",
+      "keywords": [],
+      "passages": [
+        "Save the session — Ctrl S"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-import-audio",
+      "title": "Import audio",
+      "keywords": [],
+      "passages": [
+        "Import audio — Ctrl O"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-show-the-waveform-view",
+      "title": "Show the Waveform view",
+      "keywords": [],
+      "passages": [
+        "Show the Waveform view — Ctrl 1"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-show-the-multitrack-view",
+      "title": "Show the Multitrack view",
+      "keywords": [],
+      "passages": [
+        "Show the Multitrack view — Ctrl 2"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-show-the-mixer",
+      "title": "Show the mixer",
+      "keywords": [],
+      "passages": [
+        "Show the mixer — Ctrl 3"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-show-meters-and-scope",
+      "title": "Show Meters and Scope",
+      "keywords": [],
+      "passages": [
+        "Show Meters and Scope — Ctrl 4"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-fit-the-session-in-the-view",
+      "title": "Fit the session in the view",
+      "keywords": [],
+      "passages": [
+        "Fit the session in the view — Ctrl 0"
+      ]
+    },
+    {
+      "id": "manual.shortcuts-close-the-menu-leave-the-active-tool-or-clear-the-select",
+      "title": "Close the menu, leave the active tool or clear the selection",
+      "keywords": [],
+      "passages": [
+        "Close the menu, leave the active tool or clear the selection — Escape"
+      ]
+    },
+    {
+      "id": "manual.troubleshooting-why-cant-i-find-ai-audio-tools-or-neural-quantize",
+      "title": "Why can’t I find AI Audio Tools or Neural Quantize?",
+      "keywords": [],
+      "passages": [
+        "Check your version. These tools first shipped in Mac 4.0.10 and version 0.4.4 for Windows and Linux. Update on Mac or update on Windows and Linux, then select a clip. Open AI Audio Tools from the clip’s right-click menu. If you built Studio yourself, make sure you packaged the audio worker."
+      ]
+    },
+    {
+      "id": "manual.troubleshooting-a-model-download-stopped",
+      "title": "A model download stopped",
+      "keywords": [],
+      "passages": [
+        "Check your connection and free space on the drive that stores Studio’s models. Leave room for the entire download, even when replacing a damaged model. Open Model Manager and choose Verify for an installed file. Choose Repair if verification fails, or Download if the model is missing."
+      ]
+    },
+    {
+      "id": "manual.troubleshooting-no-sound-or-delayed-recording",
+      "title": "No sound or delayed recording",
+      "keywords": [],
+      "passages": [
+        "Open Audio in the footer. Check the input and output pairs, microphone permission and Mute or Solo. Try automatic rates and buffer size. If the device won’t open, try Compatibility. For overdubbing, switch back to native audio."
+      ]
+    },
+    {
+      "id": "manual.troubleshooting-restore-is-missing-or-wont-apply",
+      "title": "Restore is missing or won’t apply",
+      "keywords": [],
+      "passages": [
+        "On Windows and Linux, version 0.4.0 has Effects and Spectrum. The Restore window requires version 0.4.1 or later with the audio engine. Select a clip and stop recording. If Source FX is active, open the track inspector and choose Keep current sound or Restore original first."
+      ]
+    },
+    {
+      "id": "manual.troubleshooting-missing-plug-in-installer-or-panel",
+      "title": "Missing plug-in, installer or panel",
+      "keywords": [],
+      "passages": [
+        "Install a compatible VST3 and reopen Source FX. For another installer, see the download guide. To bring back panels, choose a layout from Audacity Studio ▾."
       ]
     }
   ]

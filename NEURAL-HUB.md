@@ -1,6 +1,6 @@
 # Audacity Studio 4.2.0 · Neural Creative Suite
 
-The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neural-hub) adds a shared Neural Hub menu and an offline guide. The [published 4.1.1 installers](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) keep their independent setup. [Download the Mac installer](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.0/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) or open **Neural Hub → Apps** to install Audacity Studio.
+The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neural-hub) adds a shared Neural Hub menu and an offline guide. The [published 4.1.1 installers](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) keep their independent setup. [Download the Mac installer](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.1/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) or open **Neural Hub → Apps** to install Audacity Studio.
 
 [Neural Creative Suite](https://themarco.github.io/NeuralCreativeSuite/) · [All five manuals](https://themarco.github.io/NeuralCreativeSuite/#guides)
 
@@ -15,7 +15,9 @@ Open **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural H
 
 ## Ask and walkthroughs
 
-This version adds **Ask Audacity Studio** to the linked Mac and portable builds. Choose **Help → Ask Audacity Studio** on Mac or **Ask** on the desktop toolbar. Explore 17 offline guides including recording, removing hiss, mixing music under speech, saving and exporting. Click **Show me**, follow the outline, and choose **Why?** for an explanation. The guide leaves edits to you. Choose **Stuck?** for a check you can try at the current step.
+Try “How do I fade out?” for a walkthrough. Ask “How do I split stems?” to find the instructions for separating parts of a recording. Ask searches the manual and walkthroughs offline. Choose **Show me** to follow a walkthrough. A manual answer shows the relevant passage directly.
+
+This version adds **Ask Audacity Studio** to the linked Mac and portable builds. Choose **Help → Ask Audacity Studio** on Mac or **Ask** on the desktop toolbar. Explore 18 offline guides including recording, removing hiss, mixing music under speech, saving and exporting. Click **Show me**, follow the outline, and choose **Why?** for an explanation. The guide leaves edits to you. Choose **Stuck?** for a check you can try at the current step.
 
 **Local AI** is optional. Neural Hub manages one LFM3-1.7B copy for the suite, with separate model terms and a switch for each editor. The guide works before setup. [Using and building the guide](guides/README.md)
 
