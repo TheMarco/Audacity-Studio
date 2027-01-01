@@ -59,4 +59,4 @@ STUDIO_PREVIOUS_APP="/absolute/path/to/previous/Audacity Studio.app" \
 swift test --filter SoftwareUpdateTests
 ```
 
-For the Windows and Linux editor use `cargo test --locked updates::` in `desktop/src-tauri`. For the optional notarized Mac Preview rehearsal, put the matching public key beside the package as `update-key.pub`, set `STUDIO_TEST_RELEASE` to that directory and `STUDIO_TEST_VERSION` to the numeric version, and run `cargo test --locked update_signed_mac_rehearsal -- --ignored`.
+For the Windows and Linux editor use `cargo test --locked updates::` in `desktop/src-tauri`. For the optional notarized Mac release rehearsal, put the matching public key beside the package as `update-key.pub`, set `STUDIO_TEST_RELEASE` to that directory and `STUDIO_TEST_VERSION` to the numeric version, and run `cargo test --locked update_signed_mac_rehearsal -- --ignored`.
