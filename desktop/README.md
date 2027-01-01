@@ -1,6 +1,6 @@
-# Audacity Studio for Windows and Linux 0.6.0 preview
+# Audacity Studio for Windows and Linux 0.6.0
 
-The 0.6.0 source branch adds Neural Hub integration when built with the shared SDK. The Mac preview has its own SwiftUI installer. The 0.5.1 downloads below remain unchanged. Existing account connections stay in this editor.
+The 0.6.0 source branch adds Neural Hub integration when built with the shared SDK. The Mac version has its own SwiftUI installer. The 0.5.1 downloads below remain unchanged. Existing account connections stay in this editor.
 
 Audacity Studio for Windows x64 and Linux x64 pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/#open-files-from-finder) has a separate interface and project format. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 

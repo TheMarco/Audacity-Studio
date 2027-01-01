@@ -1,6 +1,6 @@
 # Audacity engine updates
 
-**Mac 4.2.0 and desktop 0.6.0 source preview.** Neural Hub integration lives in the editor. The audio engine, project format and real-time recording path are unchanged. Mac users review a mono 48 kHz tone before creating a track.
+**Mac 4.2.0 and desktop 0.6.0.** Neural Hub integration lives in the editor. The audio engine, project format and real-time recording path are unchanged. Mac users review a mono 48 kHz tone before creating a track.
 
 The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal interface. The [Windows and Linux editors](../desktop/) use the same C++ engine in a local worker for processing. Their live playback, recording and mixing follow different paths, so a fix can affect different platforms in different ways.
 

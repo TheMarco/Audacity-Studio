@@ -11,13 +11,13 @@
 
 **Audacity Studio is a free, open-source, AI-first audio editor.** Record takes, cut clips, automate a mix and export the master. Mac and Windows/Linux use separate version numbers. Both downloads below are current.
 
-## Neural Creative Suite preview
+## Neural Creative Suite
 
-The Mac 4.2.0 pilot includes [Neural Hub](https://github.com/TheMarco/Neural-Hub). Use **Audacity Studio → Manage Hub Connections…** even before opening a project. Choose **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural Hub…** to review a 48 kHz reference tone. Accept it to add a track, then use normal undo if needed. Existing Suno, ElevenLabs and local tools keep their own controls.
+Audacity Studio 4.2.0 for Mac includes [Neural Hub](https://github.com/TheMarco/NeuralCreativeSuite). Use **Audacity Studio → Manage Hub Connections…** even before opening a project. Choose **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural Hub…** to review a 48 kHz reference tone. Accept it to add a track, then use normal undo if needed. Existing Suno, ElevenLabs and local tools keep their own controls.
 
-The 0.6.0 Windows and Linux source preview is a separate channel. The public installers remain Mac 4.1.1 and desktop 0.5.1. Keep project backups and the previous editor.
+Audacity Studio 0.6.0 for Windows and Linux has its own update channel. The public installers remain Mac 4.1.1 and desktop 0.5.1. Keep project backups and the previous editor.
 
-[Preview release notes, Mac setup and rollback](NEURAL-HUB-PREVIEW.md)
+[Release notes, Mac setup and rollback](NEURAL-HUB.md)
 
 **New in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Windows and Linux 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1)**
 

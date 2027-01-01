@@ -1,6 +1,6 @@
 # Local audio tools
 
-**Preview compatibility.** Local restoration, stem separation and Neural Quantize still run in Studio. The Neural Hub preview adds a separate reference tone workflow. You can use local audio tools without signing in or granting access to a provider.
+**Compatibility with Neural Hub.** Local restoration, stem separation and Neural Quantize still run in Studio. The Neural Hub adds a separate reference tone workflow. You can use local audio tools without signing in or granting access to a provider.
 
 AI Audio Tools first shipped with version 4.0.10 on Mac and version 0.4.4 on Windows and Linux. The installers include the processing worker. Only the models you use need a separate download. [Explore the tools](https://themarco.github.io/Audacity-Studio/#ai-audio) or follow the illustrated steps for [Mac](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#local-audio) or [Windows and Linux](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#local-audio).
 

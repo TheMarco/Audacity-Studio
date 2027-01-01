@@ -1,0 +1,22 @@
+# Audacity Studio 4.2.0 · Neural Creative Suite
+
+The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neural-hub) adds a shared Neural Hub menu and an offline guide. The [published 4.1.1 installers](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) keep their independent setup. The installers for this version are local only.
+
+[Neural Creative Suite](https://themarco.github.io/NeuralCreativeSuite/) · [All five manuals](https://themarco.github.io/NeuralCreativeSuite/#guides)
+
+## Set up on Mac
+
+1. Back up your project and quit earlier versions. Use an Apple silicon Mac with macOS 14 or later for this local package. It has a development signature. Keep your regular installation.
+2. Open **Install Audacity Studio**. Choose **Install Both** if Neural Hub is missing. Setup verifies and reuses a compatible Hub. Canceling the required step cancels the editor installation. The apps go in **Home → Applications → Neural Creative Suite**.
+3. In the application menu next to the Apple logo, choose **Manage Hub Connections…**. Pick **Connect…** beside any listed provider or **Add MCP Server** for your own endpoint. Hub starts offline and asks before going online. **Help → Neural Hub Help** opens the connection guide.
+4. Choose **Help → Audacity Studio Help** for the editor manual. In the complete Mac kit, **All guides** opens any of the five manuals offline.
+
+Open **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural Hub…**. Preview a 48 kHz mono reference tone before adding a track. Mac Voices and the existing generation tools stay in Audacity Studio.
+
+## Compatibility and rollback
+
+The Hub keeps sign-ins for the current session. Connecting lets you inspect a provider’s tools. Only compatible actions appear in the editor. Existing accounts and paid actions remain in their original apps. To return to the published version, quit this version, open the regular editor and use your project backup. Leave Hub in place if another editor uses it. Rerun setup to repair a missing Hub.
+
+The Windows and Linux version is 0.6.0. Its Hub bridge requires the SDK. The [current desktop downloads](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1) remain on 0.5.1. Windows and Linux require separate native builds. This kit contains Mac installers only.
+
+Build from the [Hub 0.2.0 instructions](https://github.com/TheMarco/NeuralCreativeSuite/blob/main/docs/HANDOFF.md) with the matching SDK and editor branches. See [Using Neural Hub](https://github.com/TheMarco/NeuralCreativeSuite/blob/main/docs/Using%20Neural%20Hub.md) for instructions on sharing results between apps.

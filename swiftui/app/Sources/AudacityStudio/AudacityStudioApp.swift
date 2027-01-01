@@ -401,7 +401,7 @@ struct AudacityStudioApp: App {
         .defaultSize(width: 1460, height: 900)
         .commands {
             #if canImport(NeuralHub)
-            HubConnectionCommands()
+            HubConnectionCommands(manual: .audacity)
             #endif
             CommandGroup(replacing: .appInfo) {
                 Button("About Audacity Studio") { StudioAboutPanel.shared.showAbout() }
