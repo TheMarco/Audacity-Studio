@@ -51,6 +51,7 @@ details .list{margin-top:8px}
 .status{padding:6px 18px;font-size:13px}
 aside{position:fixed;width:min(332px,calc(100vw - 24px));padding:15px;font-size:13px;line-height:1.45;max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain}
 aside :is(.row,small){font-size:12px}
+aside .guide-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 aside button{padding:5px 8px;font-size:12px}
 aside button.link{padding:3px 0}
 progress{display:block;width:100%;height:5px;accent-color:#5689e5}
@@ -84,7 +85,7 @@ function row(...elements) {
 
 // Use the browser’s actual intersection with nested scrollers, transforms,
 // containing blocks and the viewport. The control itself stays interactive.
-function align(card, ring, raw) {
+function align(card, ring, raw, move, alternate) {
   const pad = 12;
   const {width:w,height:h} = card.getBoundingClientRect();
   const W=window.innerWidth, H=window.innerHeight;
@@ -92,7 +93,7 @@ function align(card, ring, raw) {
   const t=Math.max(0,raw?.top??0), b=Math.min(H,raw?.bottom??0);
   const visible = l < r && t < b;
   const x=(l+r)/2, y=(t+b)/2;
-  let left=W-w-pad, top=H-h-pad;
+  let left=W-w-pad, top=H-h-pad, overlap=false;
   if (visible) {
     Object.assign(ring.style, {left:(l-4)+'px',top:(t-4)+'px',width:(r-l+8)+'px',height:(b-t+8)+'px'});
     left=x-w/2; top=y-h/2;
@@ -100,8 +101,13 @@ function align(card, ring, raw) {
     else if (l >= w+pad*2) left=l-w-pad;
     else if (H-b >= h+pad*2) top=b+pad;
     else if (t >= h+pad*2) top=t-h-pad;
-    else { left=x<W/2?W-w-pad:pad; top=y<H/2?H-h-pad:pad; }
+    else {
+      overlap=true;
+      left=(x<W/2)!==alternate?W-w-pad:pad;
+      top=(y<H/2)!==alternate?H-h-pad:pad;
+    }
   }
+  move.hidden=!(overlap && (W>w+pad*2 || H>h+pad*2));
   ring.hidden = !visible;
   card.style.left=Math.max(pad,Math.min(left,W-w-pad))+'px';
   card.style.top=Math.max(pad,Math.min(top,H-h-pad))+'px';
@@ -128,7 +134,7 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
   shadow.append(node('style',style),dialog,ring,card);
   document.body.append(host);
   const model = new LocalHelp(hub);
-  let key, scope=newScope(), flags=[];
+  let key, scope=newScope(), flags=[], alternate=false;
   let history=[], lessons=[], draft='', lesson, navigating;
   let mode='closed', busy=false, message='', epoch=0, catalogLoad=0;
   let settings, watching, timer, observer, locateNow, input, localButton, invite, log;
@@ -415,7 +421,7 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
       busy=false;
       dialog.close();
       const step=next.steps[index];
-      if (!same) reveal(step.target);
+      if (!same) { alternate=false; reveal(step.target); }
       if (epoch!==stamp) return;
       coach(next,step,index);
     } catch {
@@ -430,7 +436,11 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
   function coach(answer,step,index) {
     const focus=card.contains(shadow.activeElement)?shadow.activeElement.textContent:null;
     const total=answer.steps.length;
-    const title=node('small',answer.source.title,'grow');
+    const title=node('small',answer.source.title,'grow guide-title');
+    title.title=answer.source.title;
+    const move=button('Move tip',()=>{alternate=!alternate; paint()},'link');
+    move.title='Move this tip to the opposite corner';
+    move.hidden=true;
     const meter=node('progress');meter.max=total;meter.value=index+1;
     meter.setAttribute('aria-label','Guide progress');
     const detail=node('p',step.ready?step.detail:'Then · '+step.detail,'quiet');
@@ -448,22 +458,25 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
     else controls.append(button('Finish',finish,'primary'));
     const missing=node('p','The control is out of view. Follow the directions above or return to the answer.','quiet');
     missing.hidden=true;
-    card.replaceChildren(row(title,node('small',(index+1)+' of '+total),button('Done',finish,'link')),
+    card.replaceChildren(row(title,node('small',(index+1)+' of '+total),move,button('Done',finish,'link')),
       meter,node('h4',step.label),node('p',step.instruction),detail,missing,controls);
     card.hidden=false;
     card.scrollTop=0;
-    if (focus) {
-      const buttons=Array.from(card.querySelectorAll('button:not(:disabled)'));
-      const next=buttons.find(b=>b.textContent===focus)??buttons.at(-1);
+    function restoreFocus(label) {
+      const buttons=Array.from(card.querySelectorAll('button:enabled:not([hidden])'));
+      const next=buttons.find(b=>b.textContent===label)??buttons.at(-1);
       next?.focus({preventScroll:true});
     }
     let last, box, bounds;
     function paint() {
-      const seen=align(card,ring,box);
+      const moving=shadow.activeElement===move;
+      const seen=align(card,ring,box,move,alternate);
       if (missing.hidden!==seen) {
         missing.hidden=seen;
-        align(card,ring,box);
+        align(card,ring,box,move,alternate);
       }
+      // A resize or clipping change can remove the action after the first measurement.
+      if (moving && move.hidden) restoreFocus('Move tip');
     }
     function locate(event) {
       if (mode!=='guide' || busy || epoch!==stamp) return;
@@ -492,7 +505,7 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
       if (changed) {
         box=undefined;
         missing.hidden=true;
-        align(card,ring,rect);
+        align(card,ring,rect,move,alternate);
         ring.hidden=true;
       }
       const measure=new IntersectionObserver(entries=>{
@@ -507,6 +520,9 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
     const stamp=epoch;
     ring.hidden=true;
     locate();
+    // A hidden Move tip cannot accept focus. First locate the control and
+    // determine which buttons are available in this step.
+    if (focus) restoreFocus(focus);
     locateNow=locate;
     window.addEventListener('resize',locate);
     window.addEventListener('scroll',locate,true);
