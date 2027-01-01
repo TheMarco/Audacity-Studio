@@ -4,6 +4,12 @@ The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neu
 
 [Neural Creative Suite](https://themarco.github.io/NeuralCreativeSuite/) · [All five manuals](https://themarco.github.io/NeuralCreativeSuite/#guides)
 
+## Windows and Linux test builds
+
+Install the matching test kit, open **Neural Hub → Apps** and launch this editor. In **AI Studio**, choose **Manage Hub Connections…** to review access. The test kit uses a separate Hub profile. Existing standalone downloads use their own setup.
+
+Maintainers can run the installed executable with `--check-neural-hub` to check that Hub recognizes this copy and can report local help status. A successful check exits with code 0, even without the optional model. It leaves your projects and AI settings alone. The integration workflow checks both the enrolled copy and an identical copy outside the installation. It produces no public download.
+
 ## Set up on Mac
 
 1. Back up your project and quit earlier versions. Use an Apple silicon Mac with macOS 14 or later. Apple has notarized the signed Mac installers.

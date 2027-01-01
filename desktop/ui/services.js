@@ -20,7 +20,8 @@ async function chooser(){
   const d=document.createElement('dialog');d.id='service-chooser';
   d.innerHTML=`<form method="dialog"><div class="flex"><h2>AI Studio</h2><span class="spacer"></span><button aria-label="Close">✕</button></div>
   <p class="note">Sign in through your browser. Connections last until you disconnect or quit. Generation and downloads can cost credits.</p>
-  <button type="button" id="create-hub">Create in Neural Hub…</button>
+  <div class="flex"><button type="button" id="create-hub">Create in Neural Hub…</button>
+  <button type="button" id="manage-hub">Manage Hub Connections…</button></div>
   <div id="service-list"></div>
   <details><summary>Custom MCP server</summary><input type="url" placeholder="https://example.com/mcp" aria-label="Server address"><div class="flex"><button type="button">Connect</button><button type="button">Public server</button></div></details>
   <output role="status"></output></form>`;
@@ -28,6 +29,13 @@ async function chooser(){
   const output=d.querySelector('output');
   let pending=false,selected;
   d.querySelector('#create-hub').onclick=()=>{if(!pending){selected='hub';d.close()}};
+  d.querySelector('#manage-hub').onclick=async()=>{
+    if(pending)return;
+    pending=true;
+    try{await invoke('hub_connections');d.close()}
+    catch(e){output.textContent=String(e)}
+    finally{pending=false}
+  };
   async function connect(id,name,method='connect'){
     if(pending)return;
     pending=true;output.textContent=method==='connect'?'Complete sign-in in your browser…':'Loading tools…';

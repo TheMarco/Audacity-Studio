@@ -1,0 +1,33 @@
+name: Neural Hub integration
+on:
+  push:
+    branches: [codex/hub-desktop]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: editor-hub-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  enrolled:
+    name: Check enrollment · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: editor
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: TheMarco/NeuralCreativeSuite
+          ref: 04beaa9a62a50fcaa8fecf6a0d4250d6ddf6332f
+          path: hub
+          persist-credentials: false
+      - uses: ./hub/.github/actions/editor
+        with:
+          editor: audacity

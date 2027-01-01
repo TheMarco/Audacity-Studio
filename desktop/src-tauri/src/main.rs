@@ -80,6 +80,7 @@ fn send_reply(line: String) -> Result<(), String> {
 }
 
 fn main() {
+    neural_hub::check_connection_argument();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(audio::Audio::default())
@@ -110,6 +111,7 @@ fn main() {
             updates::prepare_update,
             updates::cancel_update,
             updates::open_update_releases,
+            neural_hub::hub_connections,
             hub_audio,
             providers::provider_request,
             providers::provider_audio,
