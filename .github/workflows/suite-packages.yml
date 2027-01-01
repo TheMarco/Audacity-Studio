@@ -73,7 +73,7 @@ jobs:
       - name: Test audio tools and package the Linux worker with optional NVIDIA support
         working-directory: desktop
         run: |
-          python -m pip install -r stems/requirements.txt
+          python -m pip install -r stems/requirements.txt certifi==2026.11.20
           python test/stem_worker.py
           python test/audio_tools.py
           python scripts/build_stems.py
@@ -83,7 +83,7 @@ jobs:
         with:
           repository: TheMarco/NeuralCreativeSuite
           path: .suite
-          ref: 2eddd13fe9deb782f571c701d2169379c5a3b137
+          ref: bb100fed15ce0835d1e746c427dedf28b43d2929
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -212,7 +212,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python -m pip install -r stems/requirements.txt
+          python -m pip install -r stems/requirements.txt certifi==2026.11.20
           python test/stem_worker.py
           python test/audio_tools.py
           python scripts/build_stems.py
@@ -222,7 +222,7 @@ jobs:
         with:
           repository: TheMarco/NeuralCreativeSuite
           path: .suite
-          ref: 2eddd13fe9deb782f571c701d2169379c5a3b137
+          ref: bb100fed15ce0835d1e746c427dedf28b43d2929
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
