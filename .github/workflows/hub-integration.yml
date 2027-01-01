@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: TheMarco/NeuralCreativeSuite
-          ref: 04beaa9a62a50fcaa8fecf6a0d4250d6ddf6332f
+          ref: 0c2a8012035579b2a856f94bbc613bcae533e8d1
           path: hub
           persist-credentials: false
       - uses: ./hub/.github/actions/editor
