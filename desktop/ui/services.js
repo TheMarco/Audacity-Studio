@@ -20,12 +20,14 @@ async function chooser(){
   const d=document.createElement('dialog');d.id='service-chooser';
   d.innerHTML=`<form method="dialog"><div class="flex"><h2>AI Studio</h2><span class="spacer"></span><button aria-label="Close">✕</button></div>
   <p class="note">Sign in through your browser. Connections last until you disconnect or quit. Generation and downloads can cost credits.</p>
+  <button type="button" id="create-hub">Create in Neural Hub…</button>
   <div id="service-list"></div>
   <details><summary>Custom MCP server</summary><input type="url" placeholder="https://example.com/mcp" aria-label="Server address"><div class="flex"><button type="button">Connect</button><button type="button">Public server</button></div></details>
   <output role="status"></output></form>`;
   document.body.append(d);
   const output=d.querySelector('output');
   let pending=false,selected;
+  d.querySelector('#create-hub').onclick=()=>{if(!pending){selected='hub';d.close()}};
   async function connect(id,name,method='connect'){
     if(pending)return;
     pending=true;output.textContent=method==='connect'?'Complete sign-in in your browser…':'Loading tools…';
@@ -72,9 +74,30 @@ async function chooser(){
   d.remove();return selected;
 }
 
-export async function services({openAudio,append,approve}){
+export async function services({openAudio,append,approve,currentTarget}){
   const id=await chooser();
   if(!id)return;
+  if(id==='hub'){
+    const bytes=await invoke('hub_audio');
+    const parts=await openAudio(bytes,'Neural Hub.wav');
+    const tracks=importedTracks('Neural Hub',parts);
+    if(!tracks.length||!currentTarget())throw Error('The project changed. The take was kept separately.');
+    const clip=new Blob([bytes],{type:'audio/wav'}), url=URL.createObjectURL(clip);
+    const dialog=document.createElement('dialog'), player=document.createElement('audio');
+    player.src=url; player.controls=true;
+    dialog.append(player);
+    for(const label of ['Add as new track','Discard']){
+      const button=document.createElement('button');button.textContent=label;
+      button.onclick=()=>dialog.close(label);dialog.append(button);
+    }
+    document.body.append(dialog);
+    try{
+      dialog.showModal();
+      await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+      if(dialog.returnValue==='Add as new track'&&currentTarget())append(tracks);
+    }finally{player.pause();dialog.remove();URL.revokeObjectURL(url)}
+    return;
+  }
   let source,epoch=0,closed=false;
   const get=async (url,preview=false)=>{
     if(url.startsWith('data:audio/')){

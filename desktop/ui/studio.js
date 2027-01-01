@@ -2370,7 +2370,8 @@ $('#split-stems').onclick=()=>run(async()=>{
 $('#process').onclick=()=>run(()=>editAudio('effects'));
 $('#services').onclick=()=>run(async()=>{
   pause();
-  await services({openAudio,append,approve:ask});
+  const captured=tracks;
+  await services({openAudio,append,approve:ask,currentTarget:()=>tracks===captured&&!recording});
 });
 $('#inspect').onclick=()=>{inspector.hidden=!inspector.hidden;inspect()};
 $('#undo').onclick=()=>history(past,future);

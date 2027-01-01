@@ -1,5 +1,7 @@
 # Editing and recording in Audacity Studio
 
+**Neural Hub preview.** In the 4.2.0 Mac preview, choose **Audacity Studio → Manage Hub Connections…** to see the shared list of providers. Use the Audio Generation panel to create and review a reference tone. Other generation tools continue to use their existing accounts.
+
 These workflows are available in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Windows and Linux 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1). Use the illustrated [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#takes) or [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#takes) for the controls in your edition.
 
 ## Start here

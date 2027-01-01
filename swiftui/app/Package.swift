@@ -6,6 +6,7 @@ let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().pat
 let engineBuildDir = ProcessInfo.processInfo.environment["STUDIO_ENGINE_BUILD_DIR"]
     ?? URL(fileURLWithPath: packageDir).deletingLastPathComponent().appendingPathComponent("build-engine").path
 
+let hubSDK = ProcessInfo.processInfo.environment["NEURAL_HUB_SDK"]
 let package = Package(
     name: "AudacityStudio",
     platforms: [
@@ -32,7 +33,8 @@ let package = Package(
             resources: [
                 .process("Shaders")
             ],
-            linkerSettings: [
+            swiftSettings: hubSDK.map { [.unsafeFlags(["-I", $0])] } ?? [],
+            linkerSettings: (hubSDK.map { [.unsafeFlags(["-L", $0, "-lNeuralHub", "-lhub_client", "-framework", "Security"])] } ?? []) + [
                 .unsafeFlags([
                     "-L\(engineBuildDir)",
                     "-lAudacityEngine",

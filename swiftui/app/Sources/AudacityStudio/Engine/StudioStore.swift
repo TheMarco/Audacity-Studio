@@ -3,6 +3,10 @@ import AppKit
 import Accelerate
 import UniformTypeIdentifiers
 import CAudacityEngine
+#if canImport(NeuralHub)
+import NeuralHub
+import AVFoundation
+#endif
 
 // ============================================================================
 // High-Frequency 60Hz Playback & Metering Telemetry Store (Isolated from StudioStore!)
@@ -1758,6 +1762,46 @@ final class StudioStore {
             return ok
         }
         return false
+    }
+
+    var creatingInHub = false
+    func createHubTake() {
+        #if canImport(NeuralHub)
+        guard !creatingInHub, !telemetry.hasRecordingTake else { return }
+        creatingInHub = true
+        let document = currentDocument, generation = waveformCacheGeneration, position = telemetry.playhead
+        Task { @MainActor in
+            defer { creatingInHub = false }
+            do {
+                let item = try await NeuralHub.create(["audio.wav.v1"])
+                guard let file = item.file, file.pathExtension == "wav" else { return }
+                let player = try AVAudioPlayer(contentsOf: file)
+                guard player.duration.isFinite, player.duration > 0, player.numberOfChannels == 1,
+                      document == currentDocument, generation == waveformCacheGeneration, !telemetry.hasRecordingTake else {
+                    errorMessage = "The project changed or the take is unavailable. No tracks were added."
+                    return
+                }
+                let panel = NSAlert()
+                panel.messageText = "Review Reference Tone"
+                panel.informativeText = String(format: "Mono audio, %.2f seconds. Add as a new track at %.2f seconds?", player.duration, position)
+                panel.addButton(withTitle: "Add Track")
+                panel.addButton(withTitle: "Audition")
+                panel.addButton(withTitle: "Discard")
+                var response = panel.runModal()
+                while response == .alertSecondButtonReturn {
+                    player.currentTime = 0
+                    player.play()
+                    response = panel.runModal()
+                }
+                player.stop()
+                guard response == .alertFirstButtonReturn, !telemetry.hasRecordingTake,
+                      currentDocument == document, waveformCacheGeneration == generation else { return }
+                importAudioURL(file, insertTime: position)
+            } catch { errorMessage = error.localizedDescription }
+        }
+        #else
+        errorMessage = "Install a Neural Hub enabled build of Audacity Studio to continue."
+        #endif
     }
 
     func importAudioPanel(targetTrackId: Int64 = -1, insertTime: Double = 0.0) {

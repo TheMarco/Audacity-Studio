@@ -108,6 +108,7 @@ fn main() {
             updates::prepare_update,
             updates::cancel_update,
             updates::open_update_releases,
+            hub_audio,
             providers::provider_request,
             providers::provider_audio,
             engine::engine_available,
@@ -152,4 +153,26 @@ fn main() {
                 _ => {}
             }
         });
+}
+
+mod neural_hub;
+
+#[tauri::command]
+async fn hub_audio(window: tauri::WebviewWindow) -> Result<tauri::ipc::Response, String> {
+    neural_hub::check(&window)?;
+    let d = neural_hub::compose("audio.wav.v1", false).await?;
+    let path = d["path"].as_str().ok_or("Missing audio")?.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        let mut data = Vec::new();
+        std::fs::File::open(path).and_then(|f| f.take(200 * 1024 * 1024 + 1).read_to_end(&mut data))
+            .map_err(|_| "Cannot load the received take".to_string())?;
+        if data.len() <= 44 || data.len() > 200 * 1024 * 1024 || &data[..4] != b"RIFF"
+            || &data[8..16] != b"WAVEfmt " || &data[20..24] != [1,0,1,0]
+            || &data[24..28] != 48000u32.to_le_bytes().as_slice() || &data[34..36] != [16,0]
+            || &data[36..40] != b"data" || data.len() != 44 + u32::from_le_bytes(data[40..44].try_into().unwrap()) as usize {
+            return Err("Incomplete or unsupported Hub take".to_string());
+        }
+        Ok(tauri::ipc::Response::new(data))
+    }).await.map_err(|_| "Could not review the take".to_string())?
 }

@@ -6,7 +6,11 @@ import AppKit
 // Connect any Audio Generation / Processing MCP (HTTP, SSE, stdio, OAuth 2.1)
 // ============================================================================
 
+#if canImport(NeuralHub)
+import NeuralHub
+#endif
 struct MCPStudioSheetView: View {
+    @State private var hubReport = ""
     @Bindable var store: StudioStore
     @Bindable var mcp: MCPClientManager
     @Environment(\.dismiss) private var dismiss
@@ -98,6 +102,23 @@ struct MCPStudioSheetView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
+            #if canImport(NeuralHub)
+            if activeTab == .connect {
+                HStack {
+                    Button("Create in Neural Hub…") { store.createHubTake() }
+                        .disabled(store.creatingInHub || store.telemetry.hasRecordingTake)
+                    HubConnectionsButton(compact: true)
+                    Button("Check compatibility") {
+                        let file = StudioStore.appSupportDir.appendingPathComponent("mcp-servers.json")
+                        Task {
+                            do { hubReport = try await NeuralHub.inspectAudio(file) }
+                            catch { hubReport = "Saved servers are missing or unreadable. No changes made." }
+                        }
+                    }
+                    Text(hubReport).font(.caption)
+                }.padding(8)
+            }
+            #endif
             Divider().overlay(StudioTheme.borderSubtle)
 
             if let b = bannerMessage {

@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(NeuralHub)
+import NeuralHub
+#endif
 import AppKit
 
 // SwiftUI already owns the window delegate. Intercept Close before the
@@ -397,6 +400,9 @@ struct AudacityStudioApp: App {
         .windowStyle(.titleBar)
         .defaultSize(width: 1460, height: 900)
         .commands {
+            #if canImport(NeuralHub)
+            HubConnectionCommands()
+            #endif
             CommandGroup(replacing: .appInfo) {
                 Button("About Audacity Studio") { StudioAboutPanel.shared.showAbout() }
                 Button(updates.menuLabel) { updates.show() }
@@ -437,6 +443,8 @@ struct AudacityStudioApp: App {
                     .disabled(store.telemetry.recording)
                 Divider()
                 Menu("Import") {
+                    Button("Create in Neural Hub…") { store.createHubTake() }
+                        .disabled(store.telemetry.hasRecordingTake || store.creatingInHub)
                     Button("Audio Files…") { store.importAudioPanel() }
                         .keyboardShortcut("i", modifiers: [.command, .shift])
                         .disabled(store.telemetry.hasRecordingTake)

@@ -1,8 +1,12 @@
-# Audacity Studio 4.1.1 for macOS
+# Audacity Studio 4.2.0 preview for macOS
 
 **Audacity Studio** is a native macOS **SwiftUI + Metal** audio workstation modeled on **Adobe Audition**, built on **Audacity 4.0.2's C++ AU3 engine** (`libAudacityEngine.dylib`).
 
 [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac) · [Keyboard shortcuts](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#shortcuts)
+
+## Neural Hub development build
+
+The separate Mac pilot installer includes Neural Hub and requires a compatible copy to complete setup. Open **Audacity Studio → Manage Hub Connections…** to connect a provider. Use **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural Hub…** to review a reference tone. Existing provider sign-ins and recording stay in Audacity Studio. The public 4.1.1 download is unchanged.
 
 ## Fixes in 4.1.1
 
