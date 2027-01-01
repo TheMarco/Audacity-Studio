@@ -11,6 +11,11 @@ audio_helper = helpers_dir / "StudioAudioWorker.app"
 
 SYSTEM_PREFIXES = ("/System/", "/usr/lib/")
 framework_dirs = []
+# A cached engine may have been linked against a Qt build whose dependencies
+# require a newer OS. Use only an explicitly selected, matching Qt runtime.
+qt_runtime = os.environ.get("STUDIO_QT_FRAMEWORKS")
+if qt_runtime and not Path(qt_runtime).is_absolute():
+    sys.exit("STUDIO_QT_FRAMEWORKS must be an absolute directory.")
 dylib_source_dirs = {}
 
 def run(cmd, check=True):
@@ -51,6 +56,18 @@ def copy_framework(fw_name: str, src_fw: Path) -> Path:
     dst_fw = fw_dir / f"{fw_name}.framework"
     if dst_fw.exists():
         return dst_fw
+    if qt_runtime and fw_name.startswith("Qt"):
+        selected = Path(qt_runtime) / src_fw.name
+        def qt_version(folder):
+            binary = folder / "Versions" / "A" / fw_name
+            lines = run(["otool", "-arch", "arm64", "-L", str(binary)]).stdout.splitlines()
+            identity = re.search(r"current version ([\d.]+)", lines[1]) if len(lines) > 1 else None
+            if not identity or f"{fw_name}.framework/Versions/A/{fw_name}" not in lines[1]:
+                sys.exit(f"Unrecognized Qt framework identity for {fw_name}.")
+            return identity[1]
+        if qt_version(selected) != qt_version(src_fw):
+            sys.exit(f"Selected {fw_name} version differs from the linked Qt SDK.")
+        src_fw = selected
     src_real = src_fw.resolve()
     if src_real.parent not in framework_dirs:
         framework_dirs.append(src_real.parent)
