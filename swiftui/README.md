@@ -228,6 +228,8 @@ export STUDIO_DIST_DIR="$PWD/swiftui/dist/qt-sdk"
 ./swiftui/scripts/build_app.sh
 ```
 
+The build checks every bundled Mach-O deployment target against the app’s macOS requirement before signing. If you reuse an engine build, you can set `STUDIO_QT_FRAMEWORKS` to the absolute path of a verified, compatible Qt framework directory. The selected Qt frameworks must match the SDK version. A new engine build with the official SDK also works.
+
 Since 4.0.11, Studio imports mono and stereo AAC and M4A, including Apple Lossless, using AVFoundation. For M4A export and formats such as AC3, WMA and Matroska, install a compatible FFmpeg runtime and restart the app. The available export formats depend on the encoders installed.
 
 ### Run the engine and editor tests

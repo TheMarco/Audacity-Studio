@@ -106,9 +106,6 @@ done
 cp -R "${AU4_ROOT}/share/nyquist-runtime" "${APP_BUNDLE}/Contents/Resources/share/"
 cp -R "${AU4_ROOT}/share/nyquist-plug-ins" "${APP_BUNDLE}/Contents/Resources/share/"
 
-# A local build also needs Qt and its transitive dependencies on other Macs.
-python3 "${ROOT_DIR}/scripts/bundle_runtime.py" "${APP_BUNDLE}"
-
 # Write macOS Info.plist
 cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -134,7 +131,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
     <key>CFBundleShortVersionString</key>
     <string>4.2.0</string>
     <key>CFBundleVersion</key>
-    <string>14</string>
+    <string>15</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -241,6 +238,9 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" << EOF
 </dict>
 </plist>
 EOF
+
+# Check the deployment target in the completed Info.plist before signing.
+python3 "${ROOT_DIR}/scripts/bundle_runtime.py" "${APP_BUNDLE}"
 
 echo "==> [4/4] Signing ${APP_NAME}.app..."
 codesign --force --deep --sign - "${APP_BUNDLE}"
