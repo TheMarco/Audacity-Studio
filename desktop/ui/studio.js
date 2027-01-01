@@ -288,6 +288,7 @@ function reportContext(){
   if(tracks.some(t=>t.clips.length))flags.push('audio');
   if(selected())flags.push('source');
   if(nativeEngine)flags.push('engine');
+  if(nativeEngine&&!$('#split-stems').hidden)flags.push('stems');
   if(selected()&&!current().sourceFX)flags.push('samples');
   if(single()){
     flags.push('wave');

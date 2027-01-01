@@ -45,6 +45,10 @@
     },
     {
       "mac": null,
+      "portable": "stems"
+    },
+    {
+      "mac": null,
       "portable": "samples"
     }
   ]

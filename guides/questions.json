@@ -136,6 +136,16 @@
     "I made the voice metallic while removing hiss",
     "There's a constant fan hum behind everything I said"
   ],
+  "split-stems": [
+    "How can I separate the drums from my song?",
+    "Can I hear just the drums?",
+    "How can I isolate vocals?",
+    "How can I remove vocals to make a karaoke backing track?",
+    "Where is Split Stems?",
+    "How do I use Demucs?",
+    "How do I split a song into stems?",
+    "I want to extract bass"
+  ],
   "zoom": [
     "How do I zoom in?",
     "How can I see the waveform in more detail?",

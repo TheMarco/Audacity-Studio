@@ -53,7 +53,7 @@ enum EditorGuide {
   "locale": "en",
   "version": "4.2.0",
   "schema": 1,
-  "revision": "e7a7881284515585cf5e",
+  "revision": "7d9eb71a91519c4d222c",
   "requirements": {
     "audio": {
       "target": "import",
@@ -1197,6 +1197,84 @@ enum EditorGuide {
             "whole recording",
             "entire recording",
             "whole track"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "split-stems",
+      "title": "Separate drums, vocals and other parts of a song",
+      "phrases": [
+        "split stems",
+        "separate stems",
+        "stem separation",
+        "separate the drums",
+        "hear just the drums",
+        "drums only",
+        "isolate the drums",
+        "separate vocals",
+        "remove vocals",
+        "isolate vocals",
+        "vocals and instrumental",
+        "karaoke",
+        "backing track",
+        "extract bass",
+        "demucs",
+        "drums and backing",
+        "mute the singer",
+        "separate instruments",
+        "split a song into stems"
+      ],
+      "summary": "Split Stems uses a local model to make separate tracks for the sounds in one clip. Each part is called a stem. You can listen to one on its own or adjust it in the mix.",
+      "steps": [
+        {
+          "label": "Choose the recording",
+          "target": "multi",
+          "instruction": "Click Multitrack, then click the middle of the clip that contains the song.",
+          "detail": "The whole trimmed clip will be processed, even if you highlighted just a few seconds.",
+          "requires": [
+            "audio"
+          ],
+          "recovery": "Look for the block with sound waves. If the project is empty, import a recording first.",
+          "highlights": [
+            "select a song",
+            "trimmed clip"
+          ]
+        },
+        {
+          "label": "Split the sound into parts",
+          "target": "editor",
+          "instruction": "Right-click the clip. In Split Stems… choose 4 stems for drums or bass, or Vocals & instrumental for a voice and backing track. Uncheck Mute original track if it’s on. Click Download & Split or Split Stems.",
+          "detail": "The first split may download a model. Your audio stays on this computer. Leaving the original playing keeps the new tracks muted until you’re ready.",
+          "requires": [
+            "audio",
+            "multi",
+            "source"
+          ],
+          "recovery": "Stop recording and right-click the clip itself. The regular Split command cuts the clip at the playhead. Use Split Stems to isolate instruments.",
+          "highlights": [
+            "demucs",
+            "4 stems",
+            "download",
+            "backing track",
+            "drums"
+          ]
+        },
+        {
+          "label": "Hear just one stem",
+          "target": "play",
+          "instruction": "Find the part you want, such as Drums, Bass, Vocals or Instrumental. If its M button is lit, click it to unmute that row. Click S for Solo, place the playhead over the song and click Play.",
+          "detail": "Solo lets you hear that part on its own. A little of another instrument may still be audible.",
+          "requires": [
+            "audio",
+            "multi"
+          ],
+          "recovery": "Check for other lit S buttons. To return to your original mix, mute the new row with M and turn off its S button.",
+          "highlights": [
+            "solo",
+            "hear only",
+            "listen",
+            "unmute"
           ]
         }
       ]
