@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(NeuralHub)
+import NeuralHub
+#endif
 import CAudacityEngine
 
 struct WaveSelectionActions: View {
@@ -27,7 +30,7 @@ struct WaveSelectionActions: View {
                 Button("Selection Statistics…") { store.activeSheet = .selectionStatistics }
             } label: {
                 Label(count > 1 ? "\(count) ranges" : "Ranges", systemImage: "rectangle.split.3x1")
-            }.fixedSize().controlSize(.small).help("Command-drag to collect time ranges. Tab cycles through them.")
+            }.fixedSize().controlSize(.small).guideTarget("silence").help("Command-drag to collect time ranges. Tab cycles through them.")
         }
     }
 }

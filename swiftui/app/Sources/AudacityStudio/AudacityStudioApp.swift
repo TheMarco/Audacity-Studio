@@ -148,6 +148,9 @@ func isEditingText(in window: NSWindow? = nil) -> Bool {
 
 @MainActor
 private func isModalOrSheetActive(_ store: StudioStore) -> Bool {
+    #if canImport(NeuralHub)
+    if store.help.presented { return true }
+    #endif
     if store.hasOpenSheet { return true }
     if NSApp.modalWindow != nil { return true }
     if let kw = NSApp.keyWindow {
@@ -402,6 +405,10 @@ struct AudacityStudioApp: App {
         .commands {
             #if canImport(NeuralHub)
             HubConnectionCommands()
+            CommandGroup(before: .help) {
+                Button("Ask Audacity Studio…") { store.help.open() }
+                    .disabled(store.hasOpenSheet || store.help.presented)
+            }
             #endif
             CommandGroup(replacing: .appInfo) {
                 Button("About Audacity Studio") { StudioAboutPanel.shared.showAbout() }
@@ -979,6 +986,9 @@ struct StudioRootWorkspaceView: View {
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .guideTarget("editor")
+                        .guideTarget("split")
+                        .guideTarget("remove")
                         .focusable()
                         .focusEffectDisabled()
                         .focused($timelineFocused)
@@ -1020,6 +1030,11 @@ struct StudioRootWorkspaceView: View {
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { availableHeight = $0 }
         .background(StudioTheme.bgVoid)
+        #if canImport(NeuralHub)
+        .guidedHelp(store.help, document: store.helpDocument, flags: store.helpFlags) { target in
+            if target == "restore" { store.revealSidebar(.restore) }
+        }
+        #endif
         .sheet(isPresented: $store.showingRecents) { RecentFilesSheet(store: store) }
         .sheet(item: $store.placement) { MediaPlacementSheet(store: store, placement: $0) }
         .sheet(isPresented: $store.showingRipple) { RippleEditSheet(store: store) }

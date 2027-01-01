@@ -1,0 +1,83 @@
+{
+  "-": [
+    "how do I edit a spreadsheet",
+    "grow tomatoes",
+    "zzxyzz"
+  ],
+  "start": [
+    "I have never done this. Where do I start?",
+    "How do I import an MP3?",
+    "Can I open my recording?",
+    "Add a sound file"
+  ],
+  "range-gain": [
+    "How do I make these words quieter?",
+    "How do I turn down one loud word?",
+    "Why is my voice too quiet?"
+  ],
+  "record": [
+    "Can I record my voice?",
+    "Which button records the microphone?",
+    "How do I make a voiceover?"
+  ],
+  "cut": [
+    "How do I cut out a mistake?",
+    "Can I remove a long pause?",
+    "How do I delete part of a clip?"
+  ],
+  "silence": [
+    "Can I mute one word without a gap?",
+    "How do I silence a cough?",
+    "Can I remove a breath and keep the timing?"
+  ],
+  "split": [
+    "How do I split an audio clip?",
+    "Can I cut this in half without deleting anything?",
+    "Where is the razor?"
+  ],
+  "save": [
+    "How do I save my work?",
+    "Can I keep editing tomorrow?",
+    "Where is save as?"
+  ],
+  "export": [
+    "Can I export an MP3?",
+    "How do I send the recording to a friend?",
+    "How do I make a wav file?"
+  ],
+  "mix": [
+    "How do I turn down the background music?",
+    "Can I mix music with my voice?",
+    "How can I change track volume?"
+  ],
+  "hear": [
+    "Why can't I hear anything?",
+    "My track has no sound",
+    "Why is the audio silent?"
+  ],
+  "noise": [
+    "How do I remove background noise?",
+    "How can I get rid of hiss?",
+    "What is a noise print?"
+  ],
+  "zoom": [
+    "How do I zoom in?",
+    "How can I see the waveform in more detail?",
+    "How do I zoom back out?"
+  ],
+  "undo": [
+    "How do I undo a mistake?",
+    "I accidentally deleted a clip",
+    "Can I redo an edit?"
+  ],
+  "loop": [
+    "How do I loop playback?",
+    "Can I hear this on repeat?",
+    "How do I stop looping?"
+  ],
+  "local-help": [
+    "What is local AI?",
+    "How do I install the help model?",
+    "Can I use help offline?"
+  ]
+}

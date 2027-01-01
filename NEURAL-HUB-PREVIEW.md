@@ -10,6 +10,12 @@ The [preview source](https://github.com/TheMarco/Audacity-Studio/tree/codex/neur
 
 Open **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural Hub…**. Preview a 48 kHz mono reference tone before adding a track. Mac Voices and the existing generation tools stay in Audacity Studio.
 
+## Shared Help development build
+
+This worktree adds **Ask Audacity Studio** on top of the earlier pilot. Choose **Help → Ask Audacity Studio** on Mac or **Ask** on the desktop toolbar. Explore 15 offline guides including recording, removing hiss, mixing music under speech, saving and exporting. Click **Show me**, follow the outline, and choose **Why?** for an explanation. The guide leaves edits to you.
+
+**Local AI** is optional. Neural Hub manages one LFM3-1.7B copy for the suite, with separate model terms and a switch for each editor. The guide works before setup. [Using and building the guide](guides/README.md)
+
 ## Compatibility and rollback
 
 The Hub keeps sign-ins for the current session. Connecting lets you inspect a provider’s tools. Only compatible actions appear in the editor. Existing accounts and paid actions remain in their original apps. To return to the published version, quit the pilot, open the regular editor and use your project backup. Leave Hub in place if another pilot editor uses it. Rerun setup to repair a missing Hub.

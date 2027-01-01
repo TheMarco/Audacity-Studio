@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(NeuralHub)
+import NeuralHub
+#endif
 import AppKit
 
 private struct WindowDragHandle: NSViewRepresentable {
@@ -37,17 +40,18 @@ struct TopToolbarView: View {
         HStack(spacing: 7) {
             ProIconButton(systemName: "square.and.arrow.down", size: 30, iconSize: 14,
                           helpText: "Import Audio (⇧⌘I)") { store.importAudioPanel() }
+                .guideTarget("import")
                 .disabled(store.telemetry.hasRecordingTake)
             HStack(spacing: 1) {
-                modeButton(.waveform, icon: "waveform", shortcut: "⌘1")
-                modeButton(.multitrack, icon: "rectangle.stack", shortcut: "⌘2")
+                modeButton(.waveform, icon: "waveform", shortcut: "⌘1").guideTarget("waveform")
+                modeButton(.multitrack, icon: "rectangle.stack", shortcut: "⌘2").guideTarget("multi")
             }
             .padding(2)
             .background(StudioTheme.bgVoid, in: RoundedRectangle(cornerRadius: 7))
             HStack(spacing: 0) {
-                ProIconButton(systemName: "arrow.uturn.backward", helpText: "Undo (⌘Z)") { store.undo() }
+                ProIconButton(systemName: "arrow.uturn.backward", helpText: "Undo (⌘Z)") { store.undo() }.guideTarget("undo")
                     .disabled(!store.canUndoAudio)
-                ProIconButton(systemName: "arrow.uturn.forward", helpText: "Redo (⇧⌘Z)") { store.redo() }
+                ProIconButton(systemName: "arrow.uturn.forward", helpText: "Redo (⇧⌘Z)") { store.redo() }.guideTarget("redo")
                     .disabled(!store.canRedoAudio)
             }
         }
@@ -136,9 +140,16 @@ struct TopToolbarView: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("More tools")
+            .accessibilityLabel("More tools").guideTarget("tools")
             .accessibilityValue("\(running) running jobs\(listening ? ", listening" : "")")
             .help("More tools · Audio preferences, macros, AI and Agent Hub")
+            #if canImport(NeuralHub)
+            ProIconButton(systemName: "questionmark.circle", size: 28, iconSize: 15,
+                          helpText: "Ask Audacity Studio") { store.help.open() }
+                .guideTarget("help")
+                .accessibilityLabel("Ask Audacity Studio")
+                .disabled(store.hasOpenSheet)
+            #endif
             Button { store.showExportSheet = true } label: {
                 Label("Export", systemImage: "square.and.arrow.up")
                     .padding(.horizontal, 11)
@@ -149,7 +160,7 @@ struct TopToolbarView: View {
             .buttonStyle(.plain)
             .disabled(store.telemetry.hasRecordingTake)
             .opacity(store.telemetry.hasRecordingTake ? 0.5 : 1)
-            .help("Export Audio (⇧⌘E)")
+            .help("Export Audio (⇧⌘E)").guideTarget("export")
         }
         .font(StudioTheme.controlFont)
         .foregroundStyle(StudioTheme.textPrimary)
@@ -169,9 +180,11 @@ private struct ToolbarTransportCenterView: View {
                 ProIconButton(systemName: "backward.end.fill", size: 30, iconSize: 13, helpText: "Return to Start (Home / J)") {
                     store.jumpToStart()
                 }
+                .guideTarget("home")
                 ProIconButton(systemName: "stop.fill", size: 30, iconSize: 13, helpText: "Stop") {
                     store.stopTransport()
                 }
+                .guideTarget("stop")
                 ProIconButton(
                     systemName: (telemetry.playing && !telemetry.paused) ? "pause.fill" : "play.fill",
                     isActive: telemetry.playing && !telemetry.paused,
@@ -182,6 +195,7 @@ private struct ToolbarTransportCenterView: View {
                 ) {
                     store.togglePlayPause()
                 }
+                .guideTarget("play")
                 .disabled(telemetry.recordingPending)
                 ProIconButton(
                     systemName: "record.circle.fill",
@@ -194,6 +208,7 @@ private struct ToolbarTransportCenterView: View {
                 ) {
                     store.toggleRecord()
                 }
+                .guideTarget("record")
                 .disabled(telemetry.recordingPending)
                 .contextMenu {
                     Button("Punch Recording & Loop Takes…") { store.activeSheet = .punchRecording }
@@ -215,6 +230,7 @@ private struct ToolbarTransportCenterView: View {
                 ) {
                     store.setLoopEnabled(!store.loopEnabled)
                 }
+                .guideTarget("loop")
                 ProIconButton(
                     systemName: "mic.fill",
                     isActive: telemetry.monitoring,

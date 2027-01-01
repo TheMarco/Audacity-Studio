@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(NeuralHub)
+import NeuralHub
+#endif
 import AppKit
 
 /// Kept outside the drag surface so the selection never moves under the pointer.
@@ -205,9 +208,11 @@ struct WaveformEditorView: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
+                    .guideTarget("fit")
                     ProIconButton(systemName: "plus.magnifyingglass", size: 22, iconSize: 10.5, helpText: "Zoom In Waveform (+)") {
                         store.zoom(by: 1.55)
                     }
+                    .guideTarget("zoom")
                 }
                 .disabled(!hasClips)
                 .opacity(hasClips ? 1 : 0.4)
@@ -252,6 +257,7 @@ struct WaveformEditorView: View {
                         Label("Noise Print", systemImage: "waveform.badge.magnifyingglass")
                             .labelStyle(AdaptiveActionLabel(compact: compact))
                     }
+                    .guideTarget("noise")
                     .help("Capture Noise Print from Selection")
                 }
             }
@@ -940,7 +946,12 @@ struct WaveformEditorView: View {
 
             if abs(hudGainDb) > 0.05 {
                 Button("Apply") {
-                    if store.applyWaveformGain(hudGainDb) { hudGainDb = 0 }
+                    if store.applyWaveformGain(hudGainDb) {
+                        hudGainDb = 0
+                        #if canImport(NeuralHub)
+                        store.help.completed("gain")
+                        #endif
+                    }
                 }
                 .buttonStyle(.plain)
                 .disabled(!canApply)
@@ -964,6 +975,7 @@ struct WaveformEditorView: View {
         .background(StudioTheme.bgHeader.opacity(0.94), in: Capsule())
         .overlay(Capsule().strokeBorder(StudioTheme.borderLight, lineWidth: 0.75))
         .shadow(color: .black.opacity(0.45), radius: 8, y: 3)
+        .guideTarget("gain")
     }
 
     // MARK: - Calibrated Per-Channel dB & Scale-Matched Hz Rulers

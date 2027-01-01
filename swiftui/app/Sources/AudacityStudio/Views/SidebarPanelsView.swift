@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(NeuralHub)
+import NeuralHub
+#endif
 
 /// Apple Pro / Logic Pro Left Inspector:
 /// Media Pool · Contextual Active FX Chain + Inline Selected Effect Params + `+ Add Effect` Popover · Markers · History · Clip Inspector
@@ -66,7 +69,7 @@ struct SidebarPanelsView: View {
                 switch store.activeSidebarTab {
                 case .files:      filesPanel
                 case .effects:    effectsRackPanel
-                case .restore:    RestorationPanel(store: store)
+                case .restore:    RestorationPanel(store: store).guideTarget("restore")
                 case .markers:    markersPanel
                 case .history:    historyPanel
                 case .properties: StudioInspector(store: store)

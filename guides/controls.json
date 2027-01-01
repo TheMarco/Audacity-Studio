@@ -1,0 +1,51 @@
+{
+  "targets": [
+    "import",
+    "waveform",
+    "editor",
+    "gain",
+    "play",
+    "multi",
+    "undo",
+    "redo",
+    "home",
+    "stop",
+    "record",
+    "export",
+    "level",
+    "split",
+    "remove",
+    "silence",
+    "zoom",
+    "fit",
+    "restore",
+    "tools",
+    "loop",
+    "mix",
+    {
+      "mac": "noise",
+      "portable": "save"
+    },
+    "help",
+    {
+      "mac": null,
+      "portable": "inspector"
+    }
+  ],
+  "flags": [
+    "audio",
+    "source",
+    "wave",
+    "range",
+    "multi",
+    "editRange",
+    {
+      "mac": "profile",
+      "portable": "engine"
+    },
+    {
+      "mac": null,
+      "portable": "samples"
+    }
+  ]
+}

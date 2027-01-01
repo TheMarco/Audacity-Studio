@@ -50,7 +50,8 @@ let package = Package(
         ),
         .testTarget(
             name: "AudacityStudioTests",
-            dependencies: ["AudacityStudio", "CAudacityEngine", "StemKit"]
+            dependencies: ["AudacityStudio", "CAudacityEngine", "StemKit"],
+            swiftSettings: hubSDK.map { [.unsafeFlags(["-I", $0])] } ?? []
         )
     ]
 )

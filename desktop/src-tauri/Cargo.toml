@@ -14,6 +14,8 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+# Pinned from Neural Hub to support the local guide without a broker.
+neural-help = { path = "neural-help" }
 cpal = "0.15.3"
 rtrb = "0.3"
 tauri = { version = "2", features = [] }

@@ -1,3 +1,4 @@
+import {addAudioGuide} from './ask-audio.js';
 import {attachTake,punchGuide,punchPosition} from './takes.js';
 import {chooseTakes,punchSetup} from './takes-view.js';
 import {arm,inputPatch,laneNumber,validPatch,reconcile,inputs,installChannels,captureMeters} from './capture.js';
@@ -280,6 +281,24 @@ async function chooseTargets(){
 
 const restoration={print:null};
 const single=()=>world.classList.contains('single');
+let helpGuide, helpDocument={};
+function reportContext(){
+  if(!helpGuide)return;
+  const flags=[];
+  if(tracks.some(t=>t.clips.length))flags.push('audio');
+  if(selected())flags.push('source');
+  if(nativeEngine)flags.push('engine');
+  if(selected()&&!current().sourceFX)flags.push('samples');
+  if(single()){
+    flags.push('wave');
+    const clip=selected();
+    if(clip&&range&&spans().length===1&&range.end>range.start){
+      flags.push('range');
+      if(!clip.locked&&range.end-range.start<clip.frames)flags.push('editRange');
+    }
+  }else flags.push('multi');
+  helpGuide.update(helpDocument,flags);
+}
 let heldRanges=[],editChannel=null;
 const spans=()=>range?mergedRanges([...heldRanges,range]):[];
 const channelFocus=()=>single()&&current()?.channels.length===2?(editChannel?.index??-1):-1;
@@ -300,6 +319,7 @@ function selection(value,extra=[]){
   $('#remove').title=range?'Delete the selected audio':'Delete selected clip (Backspace)';
 }
 function syncRanges(){
+  reportContext();
   const panel=rows.querySelector('.featured .wave-actions');
   if(!panel)return;
   const list=spans();
@@ -325,7 +345,9 @@ async function editRangesDialog(){
   const action=await dialog('#range-dialog');
   if(!['silence','apply'].includes(action))return;
   const next=rangeGain(current(),clipIndex,list,action==='silence'?0:10**($('#range-db').valueAsNumber/20),channel);
-  remember();tracks[trackIndex]=next;refresh();status('Edited '+list.length+' range(s)');
+  remember();tracks[trackIndex]=next;
+  helpGuide?.completed(action==='silence'?'silence':'gain');
+  refresh();status('Edited '+list.length+' range(s)');
 }
 function addWaveControls(channel,track){
   const wrap=document.createElement('div');wrap.className='wave-actions';
@@ -435,6 +457,7 @@ function switchTab(tab,discard=false){
   if(discard){pause();tabs.splice(tabs.indexOf(activeTab),1)}
   else stashTab();
   activeTab=tab;
+  helpDocument={};
   const s=tab.state;
   delete tab.state;
   mixer.reset();clearAudio();resetView();
@@ -536,6 +559,7 @@ function history(from,to){
   status(from===past?'Undid last edit':'Redid last edit');
 }
 function buttons(){
+  reportContext();
   const t=current(), c=selected();
   const solos=tracks.filter(t=>t.solo).length;
   $('#solo-reset').hidden=!solos;$('#solo-reset').textContent='Solo '+solos+' ×';
@@ -1354,7 +1378,9 @@ function remove(){
     if(current().sourceFX)return status(frozenHint);
     const updated=replaceRange(current(),clipIndex,range,current().channels.map(()=>new Float32Array(0)));
     pause();position=selected().at+range.start;
-    commitSamples(trackIndex,updated,clipIndex,range,'splice');refresh();return;
+    commitSamples(trackIndex,updated,clipIndex,range,'splice');
+    helpGuide?.completed('remove');
+    refresh();return;
   }
   pause();remember();
   tracks[trackIndex]=withClips(current(),current().clips.filter((_,i)=>i!==clipIndex));
@@ -1523,6 +1549,7 @@ function resetView(){
   pressed($('#wave'),false);pressed($('#multi'),true);selection(null);
 }
 function replace(newTracks,name,newMarkers=[],grid=defaultGrid(),master=[],guide,submixes=[]){
+  helpDocument={};
   buses=submixes;
   patch=[];
   picture=guide;
@@ -2482,6 +2509,8 @@ if(window.__TAURI__){
     for(const [ext,label] of [['flac','FLAC'],['mp3','MP3'],['ogg','Ogg Vorbis'],['aup3','Audacity project (.aup3)']])
       format.add(new Option(label,ext));
   }
+  helpGuide=addAudioGuide(window.__TAURI__.core.invoke);
+  reportContext();
   const win=window.__TAURI__.window.getCurrentWindow();
   win.onCloseRequested(async e=>{
     finishTrackName();

@@ -1,0 +1,817 @@
+{
+  "app": "audacity",
+  "platform": "portable",
+  "locale": "en",
+  "version": "0.6.0",
+  "schema": 1,
+  "revision": "cfcb337c73a974e1fba1",
+  "requirements": {
+    "audio": {
+      "target": "import",
+      "instruction": "Click Import and choose a sound file. The peaks on its new track show you where the sound is."
+    },
+    "source": {
+      "target": "editor",
+      "instruction": "In Multitrack, click the clip containing the sound. Click the colored block with peaks, away from its edges."
+    },
+    "wave": {
+      "target": "waveform",
+      "instruction": "Click Waveform to show the selected track in detail. The peaks represent the sound. Taller peaks usually mean louder sound."
+    },
+    "range": {
+      "target": "editor",
+      "instruction": "Drag across one passage in the waveform, below its title. Release when only the words you want are highlighted."
+    },
+    "multi": {
+      "target": "multi",
+      "instruction": "Click Multitrack to see each recording on its own row. A row is called a track."
+    },
+    "editRange": {
+      "target": "editor",
+      "instruction": "In Waveform, drag below the clip title to highlight only the unwanted part. Leave sound on either side. If locked, unlock the clip first."
+    },
+    "engine": {
+      "target": "tools",
+      "instruction": "Restore needs a build with the Audacity audio engine. If Restore is missing here, use Gain / Silence on a selected pause or open a full build."
+    },
+    "samples": {
+      "target": "inspector",
+      "instruction": "This track has Source FX. Save a project copy first. Open Track inspector → Source FX. Choose Keep current sound to keep the effect or Restore original to remove it. Either choice removes the editable effect chain. Then select the passage again."
+    }
+  },
+  "topics": [
+    {
+      "id": "start",
+      "title": "Import a recording and play it",
+      "phrases": [
+        "import",
+        "open audio",
+        "import music",
+        "bring in a file",
+        "add an mp3",
+        "add sound",
+        "where do i start",
+        "first project",
+        "load wav",
+        "start editing",
+        "new session",
+        "newbie",
+        "help me get started"
+      ],
+      "summary": "Start with one sound file. Each horizontal row is a track. The block on it is a clip you can move or edit.",
+      "glossary": {
+        "clip": "A clip is one piece of audio on a track. It can be shorter than the file you imported.",
+        "track": "A track is a horizontal row. Clips on different tracks can play at the same time."
+      },
+      "steps": [
+        {
+          "label": "Bring in one file",
+          "target": "import",
+          "instruction": "Click Import, choose a WAV file and open it. Opening a saved project instead starts a fresh conversation.",
+          "detail": "Choose a recording you recognize so you can hear what your edits do. You can import another sound later."
+        },
+        {
+          "label": "Find your sound",
+          "target": "editor",
+          "instruction": "Look for a block with peaks. Click near the beginning of the block, away from its edges.",
+          "detail": "A horizontal ruler shows time. The vertical line marks where playback starts. That line is called the playhead.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Listen",
+          "target": "play",
+          "instruction": "Click the triangle to play. Press Space to pause or continue. Click the square to stop.",
+          "detail": "When you are ready, ask how to make a few words quieter, cut a mistake or export a mix.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "range-gain",
+      "title": "Make just a few words quieter or louder",
+      "phrases": [
+        "gain",
+        "range gain",
+        "adjust volume",
+        "turn down part of a recording",
+        "fix a loud word",
+        "boost quiet speech",
+        "lower volume of selection",
+        "change volume",
+        "my voice is too quiet",
+        "make these words quieter",
+        "turn down one word",
+        "turn down the voice",
+        "loud word",
+        "turn up my speech",
+        "adjust gain",
+        "decibels",
+        "fix a loud syllable"
+      ],
+      "summary": "Select a short passage, change its volume and listen to it in context. The timing stays the same.",
+      "glossary": {
+        "gain": "Gain means how much louder or quieter a sound becomes. It is measured in decibels (dB).",
+        "waveform": "A waveform is a picture of how a sound changes over time."
+      },
+      "steps": [
+        {
+          "label": "Find the right voice",
+          "target": "waveform",
+          "instruction": "Click the recording in Multitrack, then click Waveform. If you are already looking at the right waveform, stay there.",
+          "detail": "Play a little and listen for the first and last words you want to change.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Select only those words",
+          "target": "editor",
+          "instruction": "Drag over the peaks below the clip title. Stop before the next word. Check the shaded part with Play ranges.",
+          "detail": "Drag again to correct the selection. Select both channels for stereo speech unless you want to change just one side.",
+          "requires": [
+            "audio",
+            "source",
+            "wave"
+          ]
+        },
+        {
+          "label": "Make a small change",
+          "target": "gain",
+          "instruction": "Click Gain / Silence. In Gain dB try −3 for quieter words or 3 for louder ones. Choose Apply gain.",
+          "detail": "A negative number makes audio quieter. If boosted speech sounds harsh or distorted, undo and try a smaller increase.",
+          "requires": [
+            "audio",
+            "source",
+            "wave",
+            "samples",
+            "range"
+          ]
+        },
+        {
+          "label": "Listen across the change",
+          "target": "play",
+          "instruction": "Click just before the words, then press Play. Listen to the sentence at a comfortable volume.",
+          "detail": "The words should sit naturally between their neighbors. Use Undo once and repeat with a smaller adjustment if the difference is distracting.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "record",
+      "title": "Record your microphone",
+      "phrases": [
+        "record",
+        "microphone",
+        "record voice",
+        "voiceover",
+        "record vocals",
+        "recording inputs",
+        "how do i record",
+        "mic setup",
+        "narration",
+        "new take"
+      ],
+      "summary": "Start with a few seconds of speech in a new or empty session. Headphones help keep playback out of the microphone.",
+      "steps": [
+        {
+          "label": "Check the input",
+          "target": "record",
+          "instruction": "Click the small arrow beside the red Record button to check Recording inputs. Check the device in Audio at the bottom right.",
+          "detail": "If nothing is assigned, check your system input and microphone access. For your first test, leave existing tracks unarmed."
+        },
+        {
+          "label": "Record a short line",
+          "target": "record",
+          "instruction": "Click the red Record button. Allow microphone access if asked. Say one short sentence and watch the timer.",
+          "detail": "Leave a moment of quiet before and after. If the meter reaches the top or speech sounds crunchy, turn down the input and try again."
+        },
+        {
+          "label": "Keep the take",
+          "target": "stop",
+          "instruction": "Press the square Stop button. Wait for the recorded clip to appear. If Studio offers to keep or discard a take, keep it.",
+          "detail": "Stopping ends recording. Saving the project is a separate step."
+        },
+        {
+          "label": "Play it back",
+          "target": "home",
+          "instruction": "Go to the start with the leftmost transport button. Click Play and listen to the recorded words.",
+          "detail": "If it is silent, check the microphone you selected. If it sounds good, save the project before recording more.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cut",
+      "title": "Cut out a mistake and close the gap",
+      "phrases": [
+        "cut out a word",
+        "delete part",
+        "cut a mistake",
+        "remove a sentence",
+        "trim silence",
+        "cut a section",
+        "ripple delete",
+        "remove a pause",
+        "cut audio",
+        "edit out",
+        "shorten a clip",
+        "delete audio"
+      ],
+      "summary": "Remove the selected time and join the sound on either side. To keep the timing, ask how to silence a word instead.",
+      "glossary": {
+        "ripple": "A ripple edit closes the gap by moving later audio earlier."
+      },
+      "steps": [
+        {
+          "label": "Open the recording",
+          "target": "waveform",
+          "instruction": "Choose the clip you want, then click Waveform. If the right waveform is already open, stay there.",
+          "detail": "The peaks run from left to right in time. Listen once to find the passage you need.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Mark only the mistake",
+          "target": "editor",
+          "instruction": "Drag across the unwanted sound below the clip title. Click Play ranges to check the words.",
+          "detail": "Leave a little room before the next syllable. If you hear any sound you want to keep, drag again.",
+          "requires": [
+            "audio",
+            "source",
+            "wave"
+          ]
+        },
+        {
+          "label": "Close the gap",
+          "target": "remove",
+          "instruction": "With only the unwanted part highlighted, click Delete. Without a selection, Delete removes the clip.",
+          "detail": "If other tracks must stay in sync, consider silencing the passage instead. Save a project copy first.",
+          "requires": [
+            "audio",
+            "source",
+            "wave",
+            "samples",
+            "editRange"
+          ]
+        },
+        {
+          "label": "Check the result",
+          "target": "play",
+          "instruction": "Click just before the change and press Play. Listen past the end of the edit.",
+          "detail": "If it sounds wrong, click Undo once. Try a slightly shorter selection.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "silence",
+      "title": "Silence a word without shortening the clip",
+      "phrases": [
+        "mute one word",
+        "silence audio",
+        "censor a word",
+        "silence a section",
+        "mute a section",
+        "keep timing",
+        "replace with silence",
+        "remove breath",
+        "silence selected ranges",
+        "silence",
+        "mute a cough",
+        "silent word",
+        "bleep out a cough",
+        "mute a passage"
+      ],
+      "summary": "Replace the unwanted sound with quiet and leave the timing in place. This is useful when recording to a picture.",
+      "steps": [
+        {
+          "label": "Open the recording",
+          "target": "waveform",
+          "instruction": "Choose the clip you want, then click Waveform. If the right waveform is already open, stay there.",
+          "detail": "The peaks run from left to right in time. Listen once to find the passage you need.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Mark the noise",
+          "target": "editor",
+          "instruction": "Drag across just the sound you want to silence. Stay on the waveform with the peaks.",
+          "detail": "For stereo speech, leave the channel selector on Both. A single-channel edit can leave the word audible on the other side.",
+          "requires": [
+            "audio",
+            "source",
+            "wave"
+          ]
+        },
+        {
+          "label": "Quiet the selection",
+          "target": "silence",
+          "instruction": "Click Gain / Silence and choose Silence. The selected area should become a flat line.",
+          "detail": "The clip keeps its original length. If the silence feels abrupt, undo and lower the gain instead.",
+          "requires": [
+            "audio",
+            "source",
+            "wave",
+            "samples",
+            "range"
+          ]
+        },
+        {
+          "label": "Check the result",
+          "target": "play",
+          "instruction": "Click just before the change and press Play. Listen past the end of the edit.",
+          "detail": "If it sounds wrong, click Undo once. Try a slightly shorter selection.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "split",
+      "title": "Split a clip into two pieces",
+      "phrases": [
+        "split",
+        "razor",
+        "slice clip",
+        "cut in half",
+        "separate audio",
+        "divide track",
+        "split at playhead"
+      ],
+      "summary": "A split gives you two pieces without removing any audio. You can move one piece later.",
+      "steps": [
+        {
+          "label": "See the clips",
+          "target": "multi",
+          "instruction": "Click Multitrack. Find the colored block that contains the sound you want to split.",
+          "detail": "Use Multitrack to rearrange pieces. Waveform is useful for editing a passage within a piece.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Place the playhead",
+          "target": "editor",
+          "instruction": "Click the clip, then click on the time ruler directly above the point where you want the split. Stay inside the clip.",
+          "detail": "The playhead is the vertical line. Splitting exactly at an existing edge cannot make two pieces.",
+          "requires": [
+            "audio",
+            "multi"
+          ]
+        },
+        {
+          "label": "Make the split",
+          "target": "split",
+          "instruction": "Click Split above the tracks, or press S. If Split is dim, move the line inside the selected clip.",
+          "detail": "Play across the join. It should sound unchanged. Undo if the split landed in the wrong place.",
+          "requires": [
+            "audio",
+            "source",
+            "multi"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "save",
+      "title": "Save an editable project",
+      "phrases": [
+        "save",
+        "save project",
+        "save as",
+        "keep my work",
+        "project file",
+        "asdp",
+        "aup3",
+        "save session",
+        "reopen project",
+        "save my edits"
+      ],
+      "summary": "A project keeps the tracks and clips for another editing session. Export a separate audio file when someone just needs to listen.",
+      "steps": [
+        {
+          "label": "Save the session",
+          "target": "save",
+          "instruction": "Click Save beside Export. Choose a folder, give your project a name you’ll recognize and confirm the save.",
+          "detail": "Include a version in the name before a major change. Keep the original recording as a backup.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Check the project file",
+          "target": "save",
+          "instruction": "Look for the .asdp session file in the folder you chose. To reopen it later, use Import.",
+          "detail": "For a file that plays in a music player, ask how to export a mix.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "export",
+      "title": "Export a mix you can share",
+      "phrases": [
+        "export",
+        "render",
+        "share",
+        "send recording",
+        "make mp3",
+        "save as mp3",
+        "convert to wav",
+        "mixdown",
+        "make a wav file",
+        "export audio",
+        "deliver a file"
+      ],
+      "summary": "Export combines the parts you can hear into a new audio file. Save the editable project too if you want to revise it later.",
+      "glossary": {
+        "mixdown": "A mixdown combines audible tracks into one file.",
+        "wav": "WAV is a common audio file format. A PCM WAV preserves detail and takes more space than MP3."
+      },
+      "steps": [
+        {
+          "label": "Listen to the mix",
+          "target": "play",
+          "instruction": "Play part of the session. Check that the tracks you want are audible. Stop before exporting.",
+          "detail": "Muted tracks and Solo buttons can change what you hear. Clear unwanted mutes or solos first.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Make a listening copy",
+          "target": "export",
+          "instruction": "Click Export. Under Range choose Full mix. Pick WAV for a high-quality copy or MP3 for a smaller file if available.",
+          "detail": "Use the current sample rate unless the recipient gave you a different one. Check the file name and choose Export.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Check the new file",
+          "target": "export",
+          "instruction": "Open the exported file in a music player. Listen to its beginning and end, then check one spot where the tracks overlap.",
+          "detail": "Missing something? Return to Studio, check the export range and Solo buttons and export a fresh copy.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mix",
+      "title": "Turn down music under a voice",
+      "phrases": [
+        "balance tracks",
+        "balance music",
+        "track volume",
+        "make music quieter",
+        "background music",
+        "mix music with voice",
+        "lower music",
+        "add a backing track",
+        "turn down the music"
+      ],
+      "summary": "Put the music and speech on separate tracks. Turn down the music track until every word is easy to hear.",
+      "glossary": {
+        "track": "One horizontal row of audio is a track. Its volume control affects the whole row.",
+        "db": "Decibels (dB) describe a change in level. Negative changes make audio quieter."
+      },
+      "steps": [
+        {
+          "label": "See the two tracks",
+          "target": "multi",
+          "instruction": "Click Multitrack. Import the voice and music separately so each gets a row. Click a clip on the music row.",
+          "detail": "If the voice and music are already mixed into one file, this control changes both together."
+        },
+        {
+          "label": "Start both at the right time",
+          "target": "editor",
+          "instruction": "Drag the music clip by its title to line it up with the speech. Select the music clip when you finish.",
+          "detail": "Clips on different rows play together where they overlap. Keep the voice track in place.",
+          "requires": [
+            "audio",
+            "multi"
+          ]
+        },
+        {
+          "label": "Lower the music",
+          "target": "level",
+          "instruction": "On the music row, drag the horizontal volume slider below M and S to the left. Try about 6 dB below its current value.",
+          "detail": "This affects every clip on that row. Move the slider back to its previous value if the music disappears.",
+          "requires": [
+            "audio",
+            "source",
+            "multi"
+          ]
+        },
+        {
+          "label": "Listen for the words",
+          "target": "play",
+          "instruction": "Play a passage with speech and music together. Lower the music further if it masks any of the words.",
+          "detail": "Check a quiet sentence as well as a loud one. If only one track plays, look for a lit S or Solo button.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hear",
+      "title": "Find out why a track is silent",
+      "phrases": [
+        "no sound",
+        "cant hear",
+        "muted",
+        "audio is silent",
+        "no playback",
+        "nothing plays",
+        "no audio",
+        "solo",
+        "sound missing",
+        "cannot hear anything",
+        "headphones"
+      ],
+      "summary": "First check that playback is moving, then check whether the track is muted or another track is playing alone.",
+      "glossary": {
+        "solo": "Solo lets you listen to just the tracks marked S. Other tracks can go quiet."
+      },
+      "steps": [
+        {
+          "label": "Check the timer",
+          "target": "play",
+          "instruction": "Click Play. Look for a moving timer. If the line is past the last clip, go to the beginning and try again.",
+          "detail": "If no audio is loaded, import a file first. Keep the listening level low until you know where sound is going.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Look at all the tracks",
+          "target": "multi",
+          "instruction": "Choose Multitrack and click a clip that should be playing.",
+          "detail": "Make sure the playhead passes through that clip. A gap in the timeline has nothing to play.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Check Mute and Solo",
+          "target": "mix",
+          "instruction": "Look for a lit M or S to the left of the waveform. Turn off unwanted mutes and solos. Check that the volume slider is not all the way down.",
+          "detail": "Mute silences a track. Solo asks to hear only the tracks you picked.",
+          "requires": [
+            "audio",
+            "source",
+            "multi"
+          ]
+        },
+        {
+          "label": "Check the output",
+          "target": "tools",
+          "instruction": "If the meters move but you hear nothing, open Audio at the bottom right and check the output device.",
+          "detail": "Check system volume and the connection to your headphones, then test the same file in another player."
+        }
+      ]
+    },
+    {
+      "id": "noise",
+      "title": "Reduce steady background noise",
+      "phrases": [
+        "background noise",
+        "remove hiss",
+        "noise reduction",
+        "fan noise",
+        "air conditioner",
+        "noise print",
+        "clean speech",
+        "clean up recording",
+        "audio restoration",
+        "reduce hum",
+        "static",
+        "hiss",
+        "hum",
+        "buzz",
+        "remove background hum",
+        "reduce static",
+        "remove a fan"
+      ],
+      "summary": "Teach Studio what the steady background sounds like, then reduce that sound in a passage of speech. Work on a copy first.",
+      "glossary": {
+        "noise print": "A noise print is a short example of the sound you want Studio to reduce."
+      },
+      "steps": [
+        {
+          "label": "Find the right recording",
+          "target": "waveform",
+          "instruction": "Select a clip with steady background noise and click Waveform. Play it to find a short pause with no talking.",
+          "detail": "This works best for steady hiss or a fan. A single cough or a competing voice needs a different approach.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Select the noise alone",
+          "target": "editor",
+          "instruction": "Drag over about half a second of only background noise below the clip title. Leave out speech and music.",
+          "detail": "This sample is called a noise print. If it contains speech, parts of the voice can disappear too.",
+          "requires": [
+            "audio",
+            "source",
+            "wave"
+          ]
+        },
+        {
+          "label": "Capture, then clean a sentence",
+          "target": "restore",
+          "instruction": "Click Restore → Noise Reduction. Click Capture Noise Print (or Replace Noise Print). In that dialog drag across one noisy sentence. Compare Play Original with Preview. If it sounds natural, click Noise Reduction to apply.",
+          "detail": "If speech sounds watery, try less reduction or a cleaner sample of noise. Close the dialog when you finish.",
+          "requires": [
+            "audio",
+            "source",
+            "wave",
+            "samples",
+            "range",
+            "engine"
+          ]
+        },
+        {
+          "label": "Listen for side effects",
+          "target": "play",
+          "instruction": "Play the same words again. Listen for the ends of words and soft consonants.",
+          "detail": "Some quiet background may sound more natural than a voice that has lost detail. Undo and adjust if needed.",
+          "requires": [
+            "audio"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zoom",
+      "title": "Zoom in on a tiny sound",
+      "phrases": [
+        "zoom",
+        "zoom in",
+        "zoom out",
+        "find a click",
+        "waveform too small",
+        "fit to window",
+        "see more detail",
+        "magnify"
+      ],
+      "summary": "Zoom changes how much time you see. It leaves the recording and volume alone.",
+      "steps": [
+        {
+          "label": "Choose Waveform",
+          "target": "waveform",
+          "instruction": "Click the clip and switch to Waveform. Click near the sound you want to inspect.",
+          "detail": "Use the ruler to keep track of where you are. The vertical line marks a time in the recording.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Look closer",
+          "target": "zoom",
+          "instruction": "Click + at the right end of the toolbar, beside the zoom slider. Zoom in a little at a time.",
+          "detail": "As you zoom, the same sound takes up more space on screen. You can now select it more precisely.",
+          "requires": [
+            "audio",
+            "source",
+            "wave"
+          ]
+        },
+        {
+          "label": "See the whole recording",
+          "target": "fit",
+          "instruction": "Click Fit to bring the rest of the waveform back into view.",
+          "detail": "If the shape is still too short vertically, the audio may be quiet. Zooming in time does not change volume.",
+          "requires": [
+            "audio",
+            "source",
+            "wave"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "undo",
+      "title": "Undo a mistake or put an edit back",
+      "phrases": [
+        "undo",
+        "redo",
+        "made a mistake",
+        "reverse last edit",
+        "take it back",
+        "accidentally deleted",
+        "bring it back",
+        "revert",
+        "recover deleted clip"
+      ],
+      "summary": "Undo walks back the most recent edit. Redo puts it back while it is still in the redo history.",
+      "steps": [
+        {
+          "label": "Go back one edit",
+          "target": "undo",
+          "instruction": "Click the curved arrow pointing left. Check the audio after each click. If it is dim, there is no earlier edit available here.",
+          "detail": "Leave any text field first. A keyboard shortcut while typing may change the text instead of the audio."
+        },
+        {
+          "label": "Put an edit back",
+          "target": "redo",
+          "instruction": "If you went too far, click the curved arrow pointing right before making another edit.",
+          "detail": "A fresh edit can replace the redo history. Save a project copy before trying a major change."
+        }
+      ]
+    },
+    {
+      "id": "loop",
+      "title": "Repeat a passage while listening",
+      "phrases": [
+        "loop playback",
+        "repeat audio",
+        "play on repeat",
+        "listen repeatedly",
+        "loop a selection",
+        "loop over and over",
+        "looping",
+        "repeat",
+        "stop looping",
+        "repeating audio"
+      ],
+      "summary": "Loop playback lets you listen repeatedly without adding copies of the clip.",
+      "steps": [
+        {
+          "label": "Find the sound",
+          "target": "waveform",
+          "instruction": "Choose the clip, click Waveform, then drag over a passage to hear.",
+          "detail": "Use a short section first. The selection is highlighted over the peaks.",
+          "requires": [
+            "audio"
+          ]
+        },
+        {
+          "label": "Turn on repeat",
+          "target": "loop",
+          "instruction": "Click the repeat arrows beside the timer to loop playback. If you want a particular section, select it before pressing Play.",
+          "detail": "This is a listening control. It leaves the arrangement intact.",
+          "requires": [
+            "audio",
+            "source",
+            "wave"
+          ]
+        },
+        {
+          "label": "Return to normal",
+          "target": "stop",
+          "instruction": "Click Stop, then click the repeat arrows again if they are lit.",
+          "detail": "For a repeated sound in an exported file, arrange real copies on the timeline."
+        }
+      ]
+    },
+    {
+      "id": "local-help",
+      "title": "Use local AI in Help",
+      "phrases": [
+        "lfm3",
+        "local llm",
+        "help model",
+        "local ai",
+        "download help model",
+        "neural hub",
+        "ask audacity",
+        "ai help",
+        "what is local model",
+        "chat help",
+        "offline",
+        "help offline",
+        "AI guide",
+        "how does help work"
+      ],
+      "summary": "The built-in manual answers even when offline. With your permission the local model can highlight a relevant step in an answer. It can choose the wrong step.",
+      "steps": [
+        {
+          "label": "Find the setting",
+          "target": "help",
+          "instruction": "Click Ask about this, then Local AI at the top of Help. If needed, set up the model in Neural Hub. Come back to Local AI and turn it on for Audacity Studio.",
+          "detail": "The shared copy uses about 1.1 GB plus memory while working. Hub receives the question and matching instructions on this computer. Leave private information out of your question. Each editor asks separately."
+        }
+      ]
+    }
+  ]
+}

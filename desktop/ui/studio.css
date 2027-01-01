@@ -70,7 +70,7 @@ dialog label{display:flex;align-items:center;justify-content:space-between}
 #master-effect-names{color:#83cfc8;overflow-wrap:anywhere}
 #master-import .right{flex-wrap:wrap;margin-top:20px}
 #discard{color:#ff9d9a}
-#updates[hidden],#updates-dialog [hidden]{display:none}
+#ask-audio[hidden],#updates[hidden],#updates-dialog [hidden]{display:none}
 #updates{padding:3px 6px}
 #updates-dialog{width:468px}
 #updates-notes{max-height:140px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
@@ -382,3 +382,5 @@ dialog.review{width:min(900px,94vw);padding:20px;overflow:auto}
 #freeze-notice{color:#fac77f}
 #track-freeze{margin-top:5px}
 .row.frozen .channel .name::before{content:'❄ ';color:#90deff}
+
+@media(max-width:1060px){#ask-audio{padding-inline:4px}header .right:has(#ask-audio:not([hidden])) button svg{display:none}}

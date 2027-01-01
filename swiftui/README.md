@@ -8,6 +8,8 @@
 
 The separate Mac pilot installer includes Neural Hub and requires a compatible copy to complete setup. Open **Audacity Studio → Manage Hub Connections…** to connect a provider. Use **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural Hub…** to review a reference tone. Existing provider sign-ins and recording stay in Audacity Studio. The public 4.1.1 download is unchanged.
 
+In the [shared Help preview](../guides/README.md), click **?** next to Export or choose **Help → Ask Audacity Studio**. To soften a word, ask how to make a phrase quieter and choose **Show me**. Drag over the word in the upper waveform. The guide points to **Range Gain**. Try −3 dB and click **Apply**. The manual runs on this Mac, including when Hub is closed. Build with the matching SDK to include the new reader.
+
 ## Fixes in 4.1.1
 
 - Stop works during rapid seeks. This fixes a separate freeze from the one addressed in 4.1.0.

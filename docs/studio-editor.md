@@ -2,6 +2,8 @@
 
 **Neural Hub preview.** In the 4.2.0 Mac preview, choose **Audacity Studio → Manage Hub Connections…** to see the shared list of providers. Use the Audio Generation panel to create and review a reference tone. Other generation tools continue to use their existing accounts.
 
+**Shared Help preview.** Open **Ask Audacity Studio** in Help on Mac or click **Ask** in the desktop toolbar. Try “Why can’t I hear anything?” or “How do I remove hiss?” and click **Show me**. The guide shows the next control and explains missing steps. **Why?** gives a listening tip. Choose **Ask about this** for follow-ups or **Done** to stop. [Guide details](../guides/README.md)
+
 These workflows are available in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Windows and Linux 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1). Use the illustrated [Mac manual](https://themarco.github.io/Audacity-Studio/manual/?platform=mac#takes) or [Windows and Linux manual](https://themarco.github.io/Audacity-Studio/manual/?platform=desktop#takes) for the controls in your edition.
 
 ## Start here

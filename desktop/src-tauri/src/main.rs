@@ -89,6 +89,8 @@ fn main() {
         .manage(updates::Updater::default())
         .manage(providers::Providers::default())
         .invoke_handler(tauri::generate_handler![
+            guide_commands::guide_query,
+            guide_commands::hub_help,
             audio::audio_devices,
             audio::audio_source,
             audio::audio_part,
@@ -155,6 +157,7 @@ fn main() {
         });
 }
 
+mod guide_commands;
 mod neural_hub;
 
 #[tauri::command]

@@ -70,6 +70,37 @@ final class PlaybackTelemetryStore {
 @Observable
 @MainActor
 final class StudioStore {
+    #if canImport(NeuralHub)
+    let help = GuideSession(editor: "Audacity Studio", registry: EditorGuide.registry, book: EditorGuide.book)
+    private(set) var helpDocument = UUID().uuidString
+
+    var helpFlags: [String] {
+        var flags = [String]()
+        if snapshot.tracks.contains(where: { $0.isWave && $0.clips?.isEmpty == false }) {
+            flags.append("audio")
+        }
+        if selectedTrack?.clips?.isEmpty == false { flags.append("source") }
+        if editorMode == .waveform {
+            flags.append("wave")
+            if waveformSelections.count == 1, let selection = waveformGainRange {
+                flags.append("range")
+                let tracks = snapshot.tracks.filter { $0.isWave && $0.selected }
+                if tracks.count == 1, tracks.first?.id == selectedTrackId,
+                   selectedTrack?.clips?.contains(where: { clip in
+                       clip.start <= selection.lowerBound && selection.upperBound <= clip.end
+                       && selection.upperBound - selection.lowerBound < clip.end - clip.start
+                   }) == true {
+                    flags.append("editRange")
+                }
+            }
+        } else {
+            flags.append("multi")
+        }
+        if snapshot.hasNoiseProfile { flags.append("profile") }
+        return flags
+    }
+    #endif
+
     // Isolated 60Hz telemetry + fixed power-of-two multiresolution tile cache + Dual MCP
     let telemetry = PlaybackTelemetryStore()
     let tileCache = AudioTileCache()
@@ -940,6 +971,10 @@ final class StudioStore {
     }
 
     func resetWorkspaceUIState() {
+        #if canImport(NeuralHub)
+        // A new file can replace a project without changing its tab ID.
+        helpDocument = UUID().uuidString
+        #endif
         additionalClips.removeAll()
         mediaPool.removeAll()
         documentAlias = ""
@@ -2226,7 +2261,11 @@ final class StudioStore {
             return
         }
         guard sel.hasTimeRange else { return }
-        reportLastErrorIf(au_edit_delete(sel.t0, sel.t1, ripple), successMsg: ripple ? "Ripple Deleted" : "Split Deleted")
+        let deleted = au_edit_delete(sel.t0, sel.t1, ripple)
+        #if canImport(NeuralHub)
+        if deleted && ripple { help.completed("remove") }
+        #endif
+        reportLastErrorIf(deleted, successMsg: ripple ? "Ripple Deleted" : "Split Deleted")
         refreshSnapshot(invalidateWaveforms: true)
     }
 
@@ -2246,10 +2285,17 @@ final class StudioStore {
         }
         guard sel.hasTimeRange else { return }
         if editorMode == .waveform && (waveformSelections.count > 1 || focusedChannel != .both) {
-            changeRangeGain(0, ranges: waveformSelections)
+            let silenced = changeRangeGain(0, ranges: waveformSelections)
+            #if canImport(NeuralHub)
+            if silenced { help.completed("silence") }
+            #endif
             return
         }
-        reportLastErrorIf(au_edit_silence(sel.t0, sel.t1), successMsg: "Silenced selection")
+        let silenced = au_edit_silence(sel.t0, sel.t1)
+        #if canImport(NeuralHub)
+        if silenced { help.completed("silence") }
+        #endif
+        reportLastErrorIf(silenced, successMsg: "Silenced selection")
         refreshSnapshot(invalidateWaveforms: true)
     }
 

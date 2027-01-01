@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(NeuralHub)
+import NeuralHub
+#endif
 import AppKit
 import UniformTypeIdentifiers
 
@@ -1233,6 +1236,8 @@ private struct TrackHeaderView: View {
                         }
                     }
 
+                    .guideTarget(isSelected ? "mix" : "")
+
                     // Row 3: Lightroom Volume + Pan Knob + Isolated 60Hz Mini Meter
                     HStack(spacing: 8) {
                         LightroomSlider(
@@ -1248,6 +1253,7 @@ private struct TrackHeaderView: View {
                             compact: true,
                             adjustmentName: "\(track.name) gain", step: 0.5
                         )
+                        .guideTarget(isSelected ? "level" : "")
 
                         StudioRotaryKnob(
                             value: Binding(

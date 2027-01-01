@@ -17,6 +17,8 @@ The Mac 4.2.0 pilot includes [Neural Hub](https://github.com/TheMarco/Neural-Hub
 
 The 0.6.0 Windows and Linux source preview is a separate channel. The public installers remain Mac 4.1.1 and desktop 0.5.1. Keep project backups and the previous editor.
 
+The [shared Help preview](guides/README.md) adds 15 offline guides. Click the question mark beside Export on Mac or **Ask** on the desktop toolbar. Ask “How do I make those words quieter?” and choose **Show me**. The guide follows the selection to the volume control. Optional Local AI in Neural Hub can highlight a step.
+
 [Preview release notes, Mac setup and rollback](NEURAL-HUB-PREVIEW.md)
 
 **New in [Mac 4.1.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) and [Windows and Linux 0.5.1](https://github.com/TheMarco/Audacity-Studio/releases/tag/desktop-v0.5.1)**

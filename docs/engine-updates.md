@@ -2,6 +2,8 @@
 
 **Mac 4.2.0 and desktop 0.6.0 source preview.** Neural Hub integration lives in the editor. The audio engine, project format and real-time recording path are unchanged. Mac users review a mono 48 kHz tone before creating a track.
 
+The shared Help build reads selection state in the editor and offers instructions. It adds no audio processing, playback hooks or project data. A successful range edit can advance the current guide. Canceling the dialog keeps that step in place.
+
 The Mac editor uses Audacity’s C++ audio engine with a SwiftUI and Metal interface. The [Windows and Linux editors](../desktop/) use the same C++ engine in a local worker for processing. Their live playback, recording and mixing follow different paths, so a fix can affect different platforms in different ways.
 
 ## How fixes reach Studio
