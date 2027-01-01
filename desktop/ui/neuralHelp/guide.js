@@ -267,27 +267,38 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
     }
     el.append(node('small',turn.local?'Editor guide · LFM3 highlight':'Editor guide','source'),node('h3',a.source.title));
     if (a.definition) el.append(node('strong',a.definition));
-    el.append(node('p',a.summary));
+    if (a.advice) {
+      const step=a.steps[a.bookmark.index];
+      el.append(node('h4','Step '+(a.bookmark.index+1)+' · '+step.label),
+        node('strong',a.advice.heading),node('p',a.advice.message));
+    } else el.append(node('p',a.summary));
     if (active) {
       const place=lesson??a;
       const step=place.steps[place.bookmark.index];
-      if (!step.ready || a.followUp || lesson) {
+      if (lesson || (!step.ready && !a.advice)) {
         const current=node('section','','step active');
         current.append(node('h4','Step '+(place.bookmark.index+1)+' · '+step.label),node('p',step.instruction));
-        if (step.ready) current.append(node('p',step.detail,'quiet'));
         el.append(current);
       }
       el.append(button(lesson?'Resume guide':'Show me',()=>void follow(place.source.id,place.bookmark.index),'primary'));
+    }
+    if (active) {
+      el.append(row(...['Where is it?','Why this step?','That didn’t work','What’s next?'].map(prompt=>
+        button(prompt,()=>void ask(prompt,undefined,true),'link'))));
+    }
+    const numbered=a.advice?node('details'):el;
+    if (a.advice) {
+      numbered.append(node('summary','Full guide'),node('p',a.summary));
+      el.append(numbered);
     }
     a.steps.forEach((step,i)=>{
       const item=step.preview??step;
       const section=node('section','','step reading'+(a.focus===i?' active':''));
       section.append(node('h4',(i+1)+' · '+item.label),node('p',item.instruction),node('p',item.detail,'quiet'));
-      el.append(section);
+      if (active) section.append(button('Show step '+(i+1),()=>void follow(a.source.id,i),'link'));
+      numbered.append(section);
     });
     if (active) {
-      el.append(row(...['Where is it?','Why this step?','What’s next?'].map(prompt=>
-        button(prompt,()=>void ask(prompt,undefined,true),'link'))));
       if (related.length) {
         const more=node('details');
         more.append(node('summary','Related guides'),list(related));
@@ -446,20 +457,34 @@ export function createGuide({editor, manual, hub, reveal=()=>{}, resolve}) {
     const detail=node('p',step.ready?step.detail:'Then · '+step.detail,'quiet');
     detail.hidden=step.ready;
     const more=button('Why?',()=>{
+      recovery.hidden=true;
+      stuck.textContent='Stuck?';
       detail.hidden=!detail.hidden;
       more.textContent=detail.hidden?'Why?':'Less';
       paint();
     },'link');
-    const controls=row(button('Ask about this',open,'link'));
-    if (step.ready) controls.append(more);
-    controls.append(node('span','','grow'),
+    const recovery=node('p',step.recovery??'','quiet');
+    recovery.hidden=true;
+    const stuck=button('Stuck?',()=>{
+      recovery.hidden=!recovery.hidden;
+      stuck.textContent=recovery.hidden?'Stuck?':'Hide tip';
+      if (!recovery.hidden && step.ready) {
+        detail.hidden=true;
+        more.textContent='Why?';
+      }
+      paint();
+    },'link');
+    const prompts=row(button('Ask about this',open,'link'));
+    if (step.ready) prompts.append(more);
+    if (step.recovery) prompts.append(stuck);
+    const controls=row(node('span','','grow'),
       button('Previous',()=>void follow(answer.source.id,index-1),'',index===0));
     if (index+1<total) controls.append(button('Next',()=>void follow(answer.source.id,index+1),'primary',!step.ready));
     else controls.append(button('Finish',finish,'primary'));
     const missing=node('p','The control is out of view. Follow the directions above or return to the answer.','quiet');
     missing.hidden=true;
     card.replaceChildren(row(title,node('small',(index+1)+' of '+total),move,button('Done',finish,'link')),
-      meter,node('h4',step.label),node('p',step.instruction),detail,missing,controls);
+      meter,node('h4',step.label),node('p',step.instruction),detail,recovery,missing,prompts,controls);
     card.hidden=false;
     card.scrollTop=0;
     function restoreFocus(label) {

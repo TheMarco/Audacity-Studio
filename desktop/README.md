@@ -2,7 +2,7 @@
 
 The 0.6.0 source branch adds Neural Hub integration when built with the shared SDK. The Mac version has its own SwiftUI installer. The 0.5.1 downloads below remain unchanged. Existing account connections stay in this editor.
 
-In the [shared Help preview](../guides/README.md), click **Ask** near Save. Ask how to soften one word. Choose **Show me**, switch to Waveform, drag below the clip title and click **Gain / Silence**. Try −3 dB and listen again. The installed guide works offline even in a standalone desktop build. Local AI requires a compatible Hub and SDK.
+In the [shared Help preview](../guides/README.md), click **Ask** near Save. Ask how to soften one word. Choose **Show me**, switch to Waveform, drag below the clip title and click **Gain / Silence**. Try −3 dB and listen again. The installed guide works offline even in a standalone desktop build. Local AI requires a compatible Hub and SDK. Choose **Stuck?** for a check you can try at the current step.
 
 Audacity Studio for Windows x64 and Linux x64 pairs a Tauri editor with a local worker built from [Studio’s Audacity C++ engine](../swiftui/engine/). The [native Mac app](../swiftui/#open-files-from-finder) has a separate interface and project format. The separate Mac Tauri build exercises the portable interface without the packaged engine.
 

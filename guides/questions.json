@@ -2,82 +2,186 @@
   "-": [
     "how do I edit a spreadsheet",
     "grow tomatoes",
-    "zzxyzz"
+    "zzxyzz",
+    "Can you generate a beat from scratch?",
+    "Is there a way to export my browser bookmarks?",
+    "How do I remove a watermark from a photo?",
+    "Where do I get tax help?"
   ],
   "start": [
     "I have never done this. Where do I start?",
     "How do I import an MP3?",
     "Can I open my recording?",
-    "Add a sound file"
+    "Add a sound file",
+    "I dragged in my podcast, how can I play it back?",
+    "I have an mp3 on my laptop. Now what?",
+    "What are the spiky lines on the screen?",
+    "i've got an interview on my computer, how do i get it in here and listen to it",
+    "Someone emailed me an interview as an mp3. Where do I put it so I can listen to it here?"
   ],
   "range-gain": [
     "How do I make these words quieter?",
     "How do I turn down one loud word?",
-    "Why is my voice too quiet?"
+    "Why is my voice too quiet?",
+    "The first syllable is way louder than the rest",
+    "One tiny part of my recording is hard to hear",
+    "How do I turn up just the last sentence?",
+    "What's the difference between a waveform and gain?",
+    "one sentence is way too loud but the rest is fine, how do i fix only that bit",
+    "she mumbles her name and you can barely hear it, can i boost just that part",
+    "My guest mumbles one sentence in the middle. Can I boost only that bit?"
   ],
   "record": [
     "Can I record my voice?",
     "Which button records the microphone?",
-    "How do I make a voiceover?"
+    "How do I make a voiceover?",
+    "How can I get my voice into the computer through the mic?",
+    "I want to narrate something from scratch",
+    "How can I check the mic before doing a whole take?",
+    "how do i talk into my mic and get it in here",
+    "i pressed the red button and spoke but i only got a flat line",
+    "What should I do before recording?",
+    "Can you help me check the input before I record?",
+    "I recorded silence, why?",
+    "My recording is just a flat line",
+    "My microphone is not picking up sound",
+    "how do I get my own voice into this thing with my headset"
   ],
   "cut": [
     "How do I cut out a mistake?",
     "Can I remove a long pause?",
-    "How do I delete part of a clip?"
+    "How do I delete part of a clip?",
+    "I said um twice. How do I get rid of one and join it back up?",
+    "I need the long wait in the middle gone",
+    "Take out the awkward silence and pull the rest together",
+    "What is a ripple?",
+    "i said the same sentence twice, how do i take one out so it flows straight on",
+    "I coughed halfway through. How do I take it out so the talking carries straight on?"
   ],
   "silence": [
     "Can I mute one word without a gap?",
     "How do I silence a cough?",
-    "Can I remove a breath and keep the timing?"
+    "Can I remove a breath and keep the timing?",
+    "A cough during a pause. Can I blank out the noise without making it shorter?",
+    "I need to mute a swear word but leave the timing alone",
+    "Cut the sound for half a second, leave everything in place",
+    "need to blank out a swear word but everything after it has to stay at the same time",
+    "Someone says a surname I need to blank out, but everything after it has to stay at the same time"
   ],
   "split": [
     "How do I split an audio clip?",
     "Can I cut this in half without deleting anything?",
-    "Where is the razor?"
+    "Where is the razor?",
+    "Can I snip a recording in half and keep both sides?",
+    "I want two clips where there's currently one",
+    "Put a cut here without taking anything out",
+    "how can i chop my recording in half so i can move the second part on its own",
+    "I want to break this one long piece in half so I can move the second part later"
   ],
   "save": [
     "How do I save my work?",
     "Can I keep editing tomorrow?",
-    "Where is save as?"
+    "Where is save as?",
+    "I'm halfway through the podcast. How do I carry on tomorrow?",
+    "Can I come back and still move the parts around?",
+    "I need a file that keeps the tracks separate",
+    "i'm not finished, how do i keep this so i can carry on working on it tomorrow",
+    "I'm stopping for today and want to carry on tomorrow with all my tracks still separate"
   ],
   "export": [
     "Can I export an MP3?",
     "How do I send the recording to a friend?",
-    "How do I make a wav file?"
+    "How do I make a wav file?",
+    "I want to send the finished song to my sister",
+    "How do I turn my project into a file for my phone?",
+    "My friend doesn't have this app. How do I send them the audio?",
+    "What is a mixdown?",
+    "my friend can't open the file i sent, it ends in aup3",
+    "how do i get an mp3 out of this",
+    "My friend can't open the file I sent and just wants something they can listen to on their phone"
   ],
   "mix": [
     "How do I turn down the background music?",
     "Can I mix music with my voice?",
-    "How can I change track volume?"
+    "How can I change track volume?",
+    "The background song drowns out what I'm saying",
+    "I can't hear the interview over the music",
+    "How do I balance a song against my narration?",
+    "the background song is drowning out my talking",
+    "The song is drowning out my talking"
   ],
   "hear": [
     "Why can't I hear anything?",
     "My track has no sound",
-    "Why is the audio silent?"
+    "Why is the audio silent?",
+    "The playhead moves but I get nothing in my headphones",
+    "I can see the wave but I can't hear it",
+    "Only one of my tracks makes any sound",
+    "What's solo for?",
+    "i can see the waves moving but one of my tracks makes no sound",
+    "why can i only hear one track when i have three",
+    "I press play, the line moves, but one of my tracks makes no sound at all"
   ],
   "noise": [
     "How do I remove background noise?",
     "How can I get rid of hiss?",
-    "What is a noise print?"
+    "What is a noise print?",
+    "There's a constant fan behind my voice",
+    "How do I get rid of that hiss in my podcast?",
+    "My mic picked up an air conditioner the entire time",
+    "What does noise print mean?",
+    "there's a constant hum from my fridge behind my voice",
+    "i tried to get rid of the hiss and now i sound like a robot underwater",
+    "My voice sounds underwater after noise reduction",
+    "I made the voice metallic while removing hiss",
+    "There's a constant fan hum behind everything I said"
   ],
   "zoom": [
     "How do I zoom in?",
     "How can I see the waveform in more detail?",
-    "How do I zoom back out?"
+    "How do I zoom back out?",
+    "Everything is squashed. How can I see the whole recording again?",
+    "Can I get a closer look at one syllable?",
+    "Need to see the waveform bigger",
+    "there's a little click somewhere but the wave is too squished to see it",
+    "There's a tiny click somewhere and the wave is too squashed for me to see it"
   ],
   "undo": [
     "How do I undo a mistake?",
     "I accidentally deleted a clip",
-    "Can I redo an edit?"
+    "Oops I chopped off the wrong end",
+    "I messed up my last edit. How can I reverse it?",
+    "oops i deleted the wrong bit, how do i get it back",
+    "I just deleted the wrong bit, how do I get it back?"
   ],
   "loop": [
     "How do I loop playback?",
     "Can I hear this on repeat?",
-    "How do I stop looping?"
+    "How do I stop looping?",
+    "Can I listen to the same few words over and over?",
+    "It keeps jumping back and playing the same bit",
+    "How do I stop it repeating?",
+    "can it keep playing the same few seconds over and over while i listen for a problem",
+    "Can I make the same five seconds play over and over while I work out what's wrong?"
   ],
   "local-help": [
     "What is local AI?",
     "How do I install the help model?",
-    "Can I use help offline?"
+    "Can I use help offline?",
+    "How do I enable the little language model?",
+    "Does Ask work without wifi?",
+    "Where can I get the AI download?",
+    "can i get answers to my questions here without sending them to the internet"
+  ],
+  "podcast": [
+    "How do I finish a podcast with background music?",
+    "Can you walk me through getting a podcast episode ready to share?",
+    "Where do I start with a podcast mix?",
+    "I've got my finished talking and an intro tune. How do I turn them into a complete episode?"
+  ],
+  "redo": [
+    "Can I redo an edit?",
+    "How do I bring the edit I undid back?",
+    "I hit Undo one step too many, can I redo?"
   ]
 }

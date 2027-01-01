@@ -53,35 +53,42 @@ enum EditorGuide {
   "locale": "en",
   "version": "4.2.0",
   "schema": 1,
-  "revision": "d054a9728875916731da",
+  "revision": "e7a7881284515585cf5e",
   "requirements": {
     "audio": {
       "target": "import",
-      "instruction": "Click Import Audio at the top left and choose a recording. Look for a new track with a shape made of peaks."
+      "instruction": "Click Import Audio at the top left and choose a recording. Look for a new track with a shape made of peaks.",
+      "recovery": "Start with a short recording you can already play. Import it here, then look for a clip on a track."
     },
     "source": {
       "target": "editor",
-      "instruction": "In Multitrack, click the clip containing the sound. Click the colored block with peaks, away from its edges."
+      "instruction": "In Multitrack, click the clip containing the sound. Click the colored block with peaks, away from its edges.",
+      "recovery": "Click the body of a recorded clip. A track name or an empty gap does not select a recording."
     },
     "wave": {
       "target": "waveform",
-      "instruction": "Click Waveform to show the selected track in detail. The peaks represent the sound. Taller peaks usually mean louder sound."
+      "instruction": "Click Waveform to show the selected track in detail. The peaks represent the sound. Taller peaks usually mean louder sound.",
+      "recovery": "Select a clip in Multitrack before opening Waveform. Look for peaks matching the voice you want."
     },
     "range": {
       "target": "editor",
-      "instruction": "Drag across one passage in the upper waveform. If you see Band EQ, drag above the colored frequency display. Look for Range Gain."
+      "instruction": "Drag across one passage in the upper waveform. If you see Band EQ, drag above the colored frequency display. Look for Range Gain.",
+      "recovery": "Drag across the peaks below the time marks. Check for a highlighted band wider than a single line."
     },
     "multi": {
       "target": "multi",
-      "instruction": "Click Multitrack to see each recording on its own row. A row is called a track."
+      "instruction": "Click Multitrack to see each recording on its own row. A row is called a track.",
+      "recovery": "Return to Multitrack to work with separate rows. The upper waveform shows one recording in detail."
     },
     "editRange": {
       "target": "editor",
-      "instruction": "Select only the unwanted words in the upper waveform. Leave some sound on either side and check that just the intended track is selected."
+      "instruction": "Select only the unwanted words in the upper waveform. Leave some sound on either side and check that just the intended track is selected.",
+      "recovery": "Select part of the recording you want to edit. Drag across sound rather than empty space past the end."
     },
     "profile": {
       "target": "noise",
-      "instruction": "Drag over a little steady background noise in the upper waveform, then click Noise Print. Leave speech out."
+      "instruction": "Drag over a little steady background noise in the upper waveform, then click Noise Print. Leave speech out.",
+      "recovery": "Listen for a pause that contains just the steady noise. Highlight that pause and capture a noise print before choosing the speech."
     }
   },
   "topics": [
@@ -101,7 +108,38 @@ enum EditorGuide {
         "start editing",
         "new session",
         "newbie",
-        "help me get started"
+        "help me get started",
+        "play it back",
+        "play a recording",
+        "listen to my file",
+        "mp3 on my computer",
+        "open an mp3",
+        "bring in a podcast",
+        "sound waves",
+        "spiky lines",
+        "peaks on the screen",
+        "import a song",
+        "open a wav",
+        "load recording",
+        "have an mp3",
+        "got an mp3",
+        "existing mp3",
+        "mp3 on laptop",
+        "open sound file",
+        "never done this",
+        "where should i begin",
+        "first time",
+        "new here",
+        "getting started",
+        "mailed recording",
+        "emailed",
+        "emailed mp3",
+        "email mp3",
+        "sent me a recording",
+        "load mp3",
+        "listen here",
+        "listen to mp3",
+        "play an mp3"
       ],
       "summary": "Start with one sound file. Each horizontal row is a track. The block on it is a clip you can move or edit.",
       "glossary": {
@@ -112,8 +150,9 @@ enum EditorGuide {
         {
           "label": "Bring in one file",
           "target": "import",
-          "instruction": "Click the down arrow at the top left, or choose File → Import → Audio Files. Pick a WAV file and open it.",
-          "detail": "Choose a recording you recognize so you can hear what your edits do. You can import another sound later."
+          "instruction": "Click the down arrow at the top left, or choose File → Import → Audio Files. Pick your audio file, such as an MP3 or WAV and open it.",
+          "detail": "Choose a recording you recognize so you can hear what your edits do. You can import another sound later.",
+          "recovery": "If the file opens in another app, return here and use Import. For a first test try a short WAV file you can already play."
         },
         {
           "label": "Find your sound",
@@ -122,7 +161,8 @@ enum EditorGuide {
           "detail": "A horizontal ruler shows time. The vertical line marks where playback starts. That line is called the playhead.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "A flat line may be a pause. Look for taller peaks further along the row. If the whole row is flat, play the original file separately."
         },
         {
           "label": "Listen",
@@ -131,7 +171,8 @@ enum EditorGuide {
           "detail": "When you are ready, ask how to make a few words quieter, cut a mistake or export a mix.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "If the timer moves but the room stays quiet, ask “Why can’t I hear anything?” for the output checks."
         }
       ]
     },
@@ -155,7 +196,30 @@ enum EditorGuide {
         "turn up my speech",
         "adjust gain",
         "decibels",
-        "fix a loud syllable"
+        "fix a loud syllable",
+        "quiet part",
+        "soft words",
+        "faint voice",
+        "louder syllable",
+        "turn up the volume",
+        "too loud",
+        "turn down the sound",
+        "quiet sentence",
+        "turn up a passage",
+        "loud burst",
+        "louder than the rest",
+        "hard to hear words",
+        "volume of one phrase",
+        "one loud word",
+        "one quiet word",
+        "one syllable",
+        "single word",
+        "just one sentence",
+        "select a few words",
+        "select only a few words",
+        "just one word",
+        "lower volume",
+        "drag gain"
       ],
       "summary": "Select a short passage, change its volume and listen to it in context. The timing stays the same.",
       "glossary": {
@@ -170,6 +234,11 @@ enum EditorGuide {
           "detail": "Play a little and listen for the first and last words you want to change.",
           "requires": [
             "audio"
+          ],
+          "recovery": "If the peaks look wrong, return to Multitrack. Listen to the track with the voice and select its clip.",
+          "highlights": [
+            "right voice",
+            "which clip"
           ]
         },
         {
@@ -181,6 +250,12 @@ enum EditorGuide {
             "audio",
             "source",
             "wave"
+          ],
+          "recovery": "If all you see is a line, drag sideways across the peaks. A line marks a moment. A highlight covers a stretch of time.",
+          "highlights": [
+            "select",
+            "highlight",
+            "few words"
           ]
         },
         {
@@ -193,6 +268,15 @@ enum EditorGuide {
             "source",
             "wave",
             "range"
+          ],
+          "recovery": "If the whole clip changed, Undo once. Highlight only the words and check that the selection is still there before applying gain.",
+          "highlights": [
+            "drag gain",
+            "range gain",
+            "lower volume",
+            "gain knob",
+            "which way",
+            "decibels"
           ]
         },
         {
@@ -202,6 +286,11 @@ enum EditorGuide {
           "detail": "The words should sit naturally between their neighbors. Use Undo once and repeat with a smaller adjustment if the difference is distracting.",
           "requires": [
             "audio"
+          ],
+          "recovery": "If one syllable jumps in volume, Undo the last change. Try a smaller adjustment and place both ends of the highlight in quiet gaps.",
+          "highlights": [
+            "listen across",
+            "too abrupt"
           ]
         }
       ]
@@ -219,27 +308,94 @@ enum EditorGuide {
         "how do i record",
         "mic setup",
         "narration",
-        "new take"
+        "new take",
+        "mic",
+        "narrate",
+        "start recording",
+        "voice recording",
+        "talk into the computer",
+        "hear my mic",
+        "check microphone",
+        "flat line",
+        "flat waveform",
+        "recorded silence",
+        "mic not working",
+        "red button",
+        "recorded nothing",
+        "microphone silent",
+        "input level",
+        "wrong input",
+        "cant record",
+        "no peaks",
+        "nothing recorded",
+        "before recording",
+        "preparing to record",
+        "recording setup",
+        "test my microphone",
+        "flat line recording",
+        "mic muted",
+        "recording is silent",
+        "microphone not picking up sound",
+        "own voice",
+        "headset",
+        "headset microphone",
+        "my voice in",
+        "record headset",
+        "get my voice into",
+        "stop recording",
+        "keep recording",
+        "keep take",
+        "hear recording",
+        "hear recording just made",
+        "listen to recording",
+        "choose microphone",
+        "pick mic",
+        "test input"
       ],
-      "summary": "Start with a few seconds of speech in a new or empty session. Headphones help keep playback out of the microphone.",
+      "summary": "A microphone turns your voice into a recording. For a silent take, look for peaks anywhere in the clip first. If there is no recorded sound, check the mic and make a new take.",
       "steps": [
         {
           "label": "Check the input",
           "target": "record",
           "instruction": "Right-click the red Record button and choose Recording Inputs. Check which microphone or input is assigned. Return to the editor.",
-          "detail": "If nothing is assigned, check your system input and microphone access. For your first test, leave existing tracks unarmed."
+          "detail": "If nothing is assigned, check your system input and microphone access. For your first test, leave existing tracks unarmed.",
+          "recovery": "If the mic is missing, plug it in before choosing the input. Check microphone access for this app in your computer’s privacy settings.",
+          "highlights": [
+            "mic",
+            "microphone",
+            "headset",
+            "input",
+            "no peaks",
+            "flat line",
+            "right mic",
+            "right microphone",
+            "pick mic"
+          ]
         },
         {
           "label": "Record a short line",
           "target": "record",
           "instruction": "Click the red Record button. Allow microphone access if asked. Say one short sentence and watch the timer.",
-          "detail": "Leave a moment of quiet before and after. If the meter reaches the top or speech sounds crunchy, turn down the input and try again."
+          "detail": "Leave a moment of quiet before and after. If the meter reaches the top or speech sounds crunchy, turn down the input and try again.",
+          "recovery": "If the timer moves but you see no peaks, stop. Check the microphone’s mute switch and record a short test with the correct input.",
+          "highlights": [
+            "permission",
+            "short test",
+            "start recording"
+          ]
         },
         {
           "label": "Keep the take",
           "target": "stop",
           "instruction": "Press the square Stop button. Wait for the recorded clip to appear. If Studio offers to keep or discard a take, keep it.",
-          "detail": "Stopping ends recording. Saving the project is a separate step."
+          "detail": "Stopping ends recording. Saving the project is a separate step.",
+          "recovery": "Stop only once. If a take is waiting for a decision, keep it before you start another recording.",
+          "highlights": [
+            "stop recording",
+            "keep take",
+            "keep recording",
+            "stop button"
+          ]
         },
         {
           "label": "Play it back",
@@ -248,6 +404,13 @@ enum EditorGuide {
           "detail": "If it is silent, check the microphone you selected. If it sounds good, save the project before recording more.",
           "requires": [
             "audio"
+          ],
+          "recovery": "If the new clip starts later, move to just before its first peaks. If there are peaks but no sound, check the playback device.",
+          "highlights": [
+            "play back",
+            "listen recording",
+            "hear recording",
+            "listen back"
           ]
         }
       ]
@@ -267,7 +430,40 @@ enum EditorGuide {
         "cut audio",
         "edit out",
         "shorten a clip",
-        "delete audio"
+        "delete audio",
+        "cut out",
+        "join back up",
+        "remove an um",
+        "close up",
+        "awkward silence",
+        "pause in the middle",
+        "long wait",
+        "shorten silence",
+        "take out the pause",
+        "pull together",
+        "remove a mistake",
+        "cut and join",
+        "edit a podcast",
+        "cut a repeat",
+        "repeated word",
+        "same sentence twice",
+        "said twice",
+        "take one out",
+        "remove words",
+        "remove a section",
+        "delete the middle",
+        "close the space",
+        "join after deleting",
+        "delete the pause",
+        "cut a piece",
+        "remove a cough",
+        "coughed",
+        "take it out",
+        "cough",
+        "carries straight on",
+        "carries on",
+        "join words",
+        "talking carries on"
       ],
       "summary": "Remove the selected time and join the sound on either side. To keep the timing, ask how to silence a word instead.",
       "glossary": {
@@ -281,7 +477,8 @@ enum EditorGuide {
           "detail": "The peaks run from left to right in time. Listen once to find the passage you need.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "Check that the highlighted clip has the right voice. Play a second before the mistake."
         },
         {
           "label": "Mark only the mistake",
@@ -292,7 +489,8 @@ enum EditorGuide {
             "audio",
             "source",
             "wave"
-          ]
+          ],
+          "recovery": "If you can’t see the two ends, zoom in. Start and finish the selection in pauses to avoid clipping a word."
         },
         {
           "label": "Close the gap",
@@ -304,7 +502,8 @@ enum EditorGuide {
             "source",
             "wave",
             "editRange"
-          ]
+          ],
+          "recovery": "If the timing must stay the same, Undo the cut and use Silence on the selection instead."
         },
         {
           "label": "Check the result",
@@ -313,7 +512,8 @@ enum EditorGuide {
           "detail": "If it sounds wrong, click Undo once. Try a slightly shorter selection.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "If the join feels rushed, Undo once. Select less of the pause and listen again from the preceding word."
         }
       ]
     },
@@ -334,7 +534,27 @@ enum EditorGuide {
         "mute a cough",
         "silent word",
         "bleep out a cough",
-        "mute a passage"
+        "mute a passage",
+        "mute a noise",
+        "censor",
+        "blank out",
+        "swear word",
+        "leave in place",
+        "keep the timing",
+        "without shortening",
+        "without making shorter",
+        "without moving anything",
+        "mute part",
+        "keep the length",
+        "quiet a noise",
+        "leave a pause",
+        "silence a click",
+        "leave everything",
+        "everything in place",
+        "keep the gap",
+        "without changing duration",
+        "mute the sound",
+        "keep all the time"
       ],
       "summary": "Replace the unwanted sound with quiet and leave the timing in place. This is useful when recording to a picture.",
       "steps": [
@@ -345,7 +565,8 @@ enum EditorGuide {
           "detail": "The peaks run from left to right in time. Listen once to find the passage you need.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "Check the row name and listen before changing it. A sound may also be coming from a second track."
         },
         {
           "label": "Mark the noise",
@@ -356,7 +577,8 @@ enum EditorGuide {
             "audio",
             "source",
             "wave"
-          ]
+          ],
+          "recovery": "If the selection includes part of a word, zoom in and drag again. Listen for the end of the previous word."
         },
         {
           "label": "Quiet the selection",
@@ -368,7 +590,8 @@ enum EditorGuide {
             "source",
             "wave",
             "range"
-          ]
+          ],
+          "recovery": "If everything moved earlier, Undo once. Quiet just the selected section with Silence to keep the timing."
         },
         {
           "label": "Check the result",
@@ -377,7 +600,8 @@ enum EditorGuide {
           "detail": "If it sounds wrong, click Undo once. Try a slightly shorter selection.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "If private words are still audible, check the edges of the selection and other tracks. Keep the words silenced. Verify the exported copy before sharing."
         }
       ]
     },
@@ -391,7 +615,30 @@ enum EditorGuide {
         "cut in half",
         "separate audio",
         "divide track",
-        "split at playhead"
+        "split at playhead",
+        "split in two",
+        "keep both",
+        "both sides",
+        "snip",
+        "two pieces",
+        "two clips",
+        "cut without removing",
+        "cut without deleting",
+        "cut without taking out",
+        "split recording",
+        "two halves",
+        "chop in half",
+        "cut into two",
+        "split into parts",
+        "two independent clips",
+        "move second part",
+        "move second half",
+        "cut a clip in two",
+        "move each piece",
+        "chop recording",
+        "splitting",
+        "before splitting",
+        "playhead splitting"
       ],
       "summary": "A split gives you two pieces without removing any audio. You can move one piece later.",
       "steps": [
@@ -402,6 +649,10 @@ enum EditorGuide {
           "detail": "Use Multitrack to rearrange pieces. Waveform is useful for editing a passage within a piece.",
           "requires": [
             "audio"
+          ],
+          "recovery": "If there is only one large waveform, switch to Multitrack so you can see the clip edges.",
+          "highlights": [
+            "show clips"
           ]
         },
         {
@@ -412,6 +663,11 @@ enum EditorGuide {
           "requires": [
             "audio",
             "multi"
+          ],
+          "recovery": "A split needs room on each side. Click once inside the clip, away from its ends.",
+          "highlights": [
+            "playhead",
+            "split position"
           ]
         },
         {
@@ -423,6 +679,10 @@ enum EditorGuide {
             "audio",
             "source",
             "multi"
+          ],
+          "recovery": "The pieces can still touch and sound continuous. Zoom in and look for a new boundary before splitting again.",
+          "highlights": [
+            "split button"
           ]
         }
       ]
@@ -440,7 +700,26 @@ enum EditorGuide {
         "aup3",
         "save session",
         "reopen project",
-        "save my edits"
+        "save my edits",
+        "keep tracks separate",
+        "edit the tracks later",
+        "move parts later",
+        "come back and edit",
+        "session for later",
+        "separate tracks",
+        "keep working",
+        "continue later",
+        "finish later",
+        "work tomorrow",
+        "come back tomorrow",
+        "carry on editing",
+        "come back later",
+        "keep things separate",
+        "keep it editable",
+        "editable project",
+        "working file",
+        "work next week",
+        "return to my project"
       ],
       "summary": "A project keeps the tracks and clips for another editing session. Export a separate audio file when someone just needs to listen.",
       "steps": [
@@ -451,7 +730,8 @@ enum EditorGuide {
           "detail": "Include a version in the name before a major change. Keep the original recording as a backup.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "If Save fails, choose a new name in a local folder that you can write to. Leave the last good copy alone."
         },
         {
           "label": "Check the project file",
@@ -460,7 +740,8 @@ enum EditorGuide {
           "detail": "For a file that plays in a music player, ask how to export a mix.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "A project may not open in a music player. Use Export to make a WAV or MP3 for someone to listen to."
         }
       ]
     },
@@ -478,7 +759,43 @@ enum EditorGuide {
         "mixdown",
         "make a wav file",
         "export audio",
-        "deliver a file"
+        "deliver a file",
+        "to my phone",
+        "file for phone",
+        "send a mix",
+        "play outside",
+        "finished song",
+        "send podcast",
+        "one audio file",
+        "combine tracks in one file",
+        "listening copy",
+        "send the audio",
+        "play in the car",
+        "play on a phone",
+        "friend cant open",
+        "share aup3",
+        "send aup3",
+        "wont play outside",
+        "cannot play project files",
+        "send project to friend",
+        "listen without audacity",
+        "open file sent",
+        "listening file",
+        "sent an aup3",
+        "mp3 out",
+        "mp3 output",
+        "mp3 out of this",
+        "create mp3",
+        "send a copy",
+        "share with a friend",
+        "send to someone",
+        "finished file",
+        "file to share",
+        "send instead",
+        "send the finished result",
+        "email",
+        "for the web",
+        "post online"
       ],
       "summary": "Export combines the parts you can hear into a new audio file. Save the editable project too if you want to revise it later.",
       "glossary": {
@@ -493,7 +810,8 @@ enum EditorGuide {
           "detail": "Muted tracks and Solo buttons can change what you hear. Clear unwanted mutes or solos first.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "Listen where the tracks overlap. If you hear just one track, check Mute and Solo before exporting."
         },
         {
           "label": "Make a listening copy",
@@ -502,7 +820,8 @@ enum EditorGuide {
           "detail": "Use the current sample rate unless the recipient gave you a different one. Check the file name and choose Export.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "If you only got a snippet, check the export range. Choose the whole mix and use a new filename."
         },
         {
           "label": "Check the new file",
@@ -511,7 +830,8 @@ enum EditorGuide {
           "detail": "Missing something? Return to Studio, check the export range and Solo buttons and export a fresh copy.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "Check the file’s name and folder. Play the exported copy in a separate player and compare its length with the session."
         }
       ]
     },
@@ -527,7 +847,29 @@ enum EditorGuide {
         "mix music with voice",
         "lower music",
         "add a backing track",
-        "turn down the music"
+        "turn down the music",
+        "lower the song",
+        "music too loud",
+        "talking over music",
+        "music drowns out speech",
+        "song drowns out voice",
+        "hear over music",
+        "voice and music",
+        "song and narration",
+        "balance song",
+        "voice buried",
+        "background song",
+        "background track",
+        "music covers the voice",
+        "mix narration",
+        "mix two tracks",
+        "interview over music",
+        "hear the voice over music",
+        "hear speech over a song",
+        "cant hear voice over music",
+        "over the music",
+        "speech under music",
+        "speech drowned out"
       ],
       "summary": "Put the music and speech on separate tracks. Turn down the music track until every word is easy to hear.",
       "glossary": {
@@ -539,7 +881,8 @@ enum EditorGuide {
           "label": "See the two tracks",
           "target": "multi",
           "instruction": "Click Multitrack. Import the voice and music separately so each gets a row. Click a clip on the music row.",
-          "detail": "If the voice and music are already mixed into one file, this control changes both together."
+          "detail": "If the voice and music are already mixed into one file, this control changes both together.",
+          "recovery": "If voice and music appear in the same waveform, track volume changes both. Use separate source recordings when you have them."
         },
         {
           "label": "Start both at the right time",
@@ -549,7 +892,8 @@ enum EditorGuide {
           "requires": [
             "audio",
             "multi"
-          ]
+          ],
+          "recovery": "If you changed the length, Undo once. Drag by the clip title, away from the ends."
         },
         {
           "label": "Lower the music",
@@ -560,7 +904,8 @@ enum EditorGuide {
             "audio",
             "source",
             "multi"
-          ]
+          ],
+          "recovery": "If the speaker also got quieter, check that you adjusted only the row with music. Return the other row to its previous value."
         },
         {
           "label": "Listen for the words",
@@ -569,7 +914,8 @@ enum EditorGuide {
           "detail": "Check a quiet sentence as well as a loud one. If only one track plays, look for a lit S or Solo button.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "Try listening at low speaker volume. If you have to strain to understand words, lower just the music a little more."
         }
       ]
     },
@@ -587,7 +933,28 @@ enum EditorGuide {
         "solo",
         "sound missing",
         "cannot hear anything",
-        "headphones"
+        "headphones",
+        "no sound from headphones",
+        "playhead moves",
+        "only one track",
+        "only one plays",
+        "nothing in headphones",
+        "silent track",
+        "hear nothing",
+        "check output",
+        "cant hear anything",
+        "no sound on playback",
+        "sound has gone",
+        "silent on playback",
+        "sound stopped",
+        "no sound from tracks",
+        "hear one track",
+        "timer",
+        "timer isnt moving",
+        "press play",
+        "meters moving",
+        "timer stopped",
+        "track muted"
       ],
       "summary": "First check that playback is moving, then check whether the track is muted or another track is playing alone.",
       "glossary": {
@@ -601,6 +968,11 @@ enum EditorGuide {
           "detail": "If no audio is loaded, import a file first. Keep the listening level low until you know where sound is going.",
           "requires": [
             "audio"
+          ],
+          "recovery": "If playback stops immediately, click inside a clip instead of beyond its right edge.",
+          "highlights": [
+            "timer",
+            "play position"
           ]
         },
         {
@@ -610,6 +982,11 @@ enum EditorGuide {
           "detail": "Make sure the playhead passes through that clip. A gap in the timeline has nothing to play.",
           "requires": [
             "audio"
+          ],
+          "recovery": "If the play position crosses a gap, move it into a part with visible peaks.",
+          "highlights": [
+            "all tracks",
+            "multitrack"
           ]
         },
         {
@@ -621,13 +998,26 @@ enum EditorGuide {
             "audio",
             "source",
             "multi"
+          ],
+          "recovery": "M silences this row. S lets selected rows play alone. Look for a lit S on other rows as well.",
+          "highlights": [
+            "mute",
+            "solo",
+            "muted"
           ]
         },
         {
           "label": "Check the output",
           "target": "tools",
           "instruction": "If the meters move but you hear nothing, open More tools → Audio Hardware & Preferences and check the output device.",
-          "detail": "Check system volume and the connection to your headphones, then test the same file in another player."
+          "detail": "Check system volume and the connection to your headphones, then test the same file in another player.",
+          "recovery": "If another app is also silent, check your computer’s output first. After reconnecting headphones, reselect the device here.",
+          "highlights": [
+            "headphones",
+            "speakers",
+            "output device",
+            "meters moving"
+          ]
         }
       ]
     },
@@ -651,9 +1041,42 @@ enum EditorGuide {
         "buzz",
         "remove background hum",
         "reduce static",
-        "remove a fan"
+        "remove a fan",
+        "steady buzz",
+        "constant hum",
+        "fan behind voice",
+        "constant fan",
+        "air conditioning",
+        "background hiss",
+        "noise floor",
+        "room noise",
+        "steady noise",
+        "buzzing",
+        "humming",
+        "hissing",
+        "ac noise",
+        "sound like a robot",
+        "underwater",
+        "metallic voice",
+        "after noise reduction",
+        "speech sounds watery",
+        "hollow sounding",
+        "hiss underwater",
+        "voice has artifacts",
+        "noise removal",
+        "get rid of hiss",
+        "robot voice after noise removal",
+        "watery",
+        "watery voice",
+        "voice sounds robotic after noise reduction",
+        "noise reduction sounds strange",
+        "background highlight",
+        "highlight first",
+        "how much background",
+        "how much noise",
+        "background noise sample"
       ],
-      "summary": "Teach Studio what the steady background sounds like, then reduce that sound in a passage of speech. Work on a copy first.",
+      "summary": "If a cleanup made your speech sound watery or metallic, Undo that change first. If you can’t undo it, return to the untouched recording. Work on a copy and test just one sentence.",
       "glossary": {
         "noise print": "A noise print is a short example of the sound you want Studio to reduce."
       },
@@ -661,10 +1084,14 @@ enum EditorGuide {
         {
           "label": "Find the right recording",
           "target": "waveform",
-          "instruction": "Select a clip with steady background noise and click Waveform. Play it to find a short pause with no talking.",
+          "instruction": "If the voice already sounds processed, start from the original. Select a clip and choose Waveform. Play it to find a short pause with no talking.",
           "detail": "This works best for steady hiss or a fan. A single cough or a competing voice needs a different approach.",
           "requires": [
             "audio"
+          ],
+          "recovery": "If the noise changes from one clip to another, practice on just one recording. Keep an untouched copy.",
+          "highlights": [
+            "which recording"
           ]
         },
         {
@@ -676,6 +1103,13 @@ enum EditorGuide {
             "audio",
             "source",
             "wave"
+          ],
+          "recovery": "If the sample includes breathing or speech, drag again in a pause. Use actual background hiss, not a completely silent gap.",
+          "highlights": [
+            "how much background",
+            "half second",
+            "highlight first",
+            "select background"
           ]
         },
         {
@@ -688,6 +1122,11 @@ enum EditorGuide {
             "source",
             "wave",
             "range"
+          ],
+          "recovery": "If Noise Print is unavailable, make sure the upper waveform has a highlighted span of audio, not a single vertical line.",
+          "highlights": [
+            "noise print",
+            "capture sample"
           ]
         },
         {
@@ -700,6 +1139,10 @@ enum EditorGuide {
             "source",
             "wave",
             "profile"
+          ],
+          "recovery": "If only a pause gets quieter, your noise sample may still be selected. Select the sentence you want to improve.",
+          "highlights": [
+            "choose sentence"
           ]
         },
         {
@@ -713,15 +1156,47 @@ enum EditorGuide {
             "wave",
             "profile",
             "range"
+          ],
+          "recovery": "If speech sounds metallic, Undo the last reduction and try less than 6 dB. Avoid applying the same reduction twice.",
+          "highlights": [
+            "reduction",
+            "many db",
+            "amount"
           ]
         },
         {
           "label": "Listen for side effects",
           "target": "play",
-          "instruction": "Play the same words again. Listen for the ends of words and soft consonants.",
+          "instruction": "Play the same words again. If they sound watery, Undo the reduction. Capture a cleaner noise sample and try a lighter reduction.",
           "detail": "Some quiet background may sound more natural than a voice that has lost detail. Undo and adjust if needed.",
           "requires": [
             "audio"
+          ],
+          "recovery": "If the ends of words disappear, Undo the reduction. Capture a fresh sample without speech, then use a lighter reduction.",
+          "highlights": [
+            "watery",
+            "hiss after",
+            "metallic",
+            "underwater",
+            "voice sounds",
+            "speech sounds"
+          ]
+        },
+        {
+          "label": "Clean the rest once",
+          "target": "editor",
+          "instruction": "Happy with the test? Undo just the test reduction first. Select the full stretch with that same background noise. Repeat the reduction once with the setting you liked.",
+          "detail": "This avoids processing the test sentence twice. If the background changes later, use a separate sample and test for that section.",
+          "requires": [
+            "audio",
+            "source",
+            "wave"
+          ],
+          "recovery": "If Undo would remove other work, use the untouched copy. Recreate the noise print from the same pause if it’s no longer available.",
+          "highlights": [
+            "whole recording",
+            "entire recording",
+            "whole track"
           ]
         }
       ]
@@ -737,7 +1212,26 @@ enum EditorGuide {
         "waveform too small",
         "fit to window",
         "see more detail",
-        "magnify"
+        "magnify",
+        "whole recording",
+        "see the full track",
+        "waveform squashed",
+        "waveform bigger",
+        "whole song",
+        "zoom into a word",
+        "fit audio",
+        "get closer",
+        "closer look",
+        "too close",
+        "see everything again",
+        "get back on screen",
+        "see the details",
+        "up close",
+        "zoomed in",
+        "zoomed out",
+        "zooming",
+        "find everything",
+        "view the whole thing"
       ],
       "summary": "Zoom changes how much time you see. It leaves the recording and volume alone.",
       "steps": [
@@ -748,7 +1242,8 @@ enum EditorGuide {
           "detail": "Use the ruler to keep track of where you are. The vertical line marks a time in the recording.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "Choose a clip with peaks first. A gap between clips has no waveform to enlarge."
         },
         {
           "label": "Look closer",
@@ -759,7 +1254,8 @@ enum EditorGuide {
             "audio",
             "source",
             "wave"
-          ]
+          ],
+          "recovery": "If you lose your place, fit the whole waveform and put the playhead near the word before zooming again."
         },
         {
           "label": "See the whole recording",
@@ -770,37 +1266,45 @@ enum EditorGuide {
             "audio",
             "source",
             "wave"
-          ]
+          ],
+          "recovery": "If you expected the other tracks to appear, switch to Multitrack. Fitting the view changes only how much time you see."
         }
       ]
     },
     {
       "id": "undo",
-      "title": "Undo a mistake or put an edit back",
+      "title": "Undo your last change",
       "phrases": [
         "undo",
-        "redo",
         "made a mistake",
         "reverse last edit",
         "take it back",
         "accidentally deleted",
         "bring it back",
         "revert",
-        "recover deleted clip"
+        "recover deleted clip",
+        "oops",
+        "by accident",
+        "accidentally",
+        "take that back",
+        "put it back",
+        "reverse what I did",
+        "go back one edit",
+        "recover after a mistake",
+        "wrong end",
+        "last action",
+        "go back to before",
+        "back to before the last edit",
+        "undo my last action"
       ],
-      "summary": "Undo walks back the most recent edit. Redo puts it back while it is still in the redo history.",
+      "summary": "Undo takes back your most recent edit. If you already went back too far, use Redo instead.",
       "steps": [
         {
           "label": "Go back one edit",
           "target": "undo",
           "instruction": "Click the curved arrow pointing left. Check the audio after each click. If it is dim, there is no earlier edit available here.",
-          "detail": "Leave any text field first. A keyboard shortcut while typing may change the text instead of the audio."
-        },
-        {
-          "label": "Put an edit back",
-          "target": "redo",
-          "instruction": "If you went too far, click the curved arrow pointing right before making another edit.",
-          "detail": "A fresh edit can replace the redo history. Save a project copy before trying a major change."
+          "detail": "Leave any text field first. A keyboard shortcut while typing may change the text instead of the audio.",
+          "recovery": "If Undo is unavailable, check that you are looking at the document you edited. A new document has its own history."
         }
       ]
     },
@@ -817,7 +1321,20 @@ enum EditorGuide {
         "looping",
         "repeat",
         "stop looping",
-        "repeating audio"
+        "repeating audio",
+        "over and over",
+        "play the same part",
+        "repeating",
+        "jumping back",
+        "keeps playing",
+        "repeat a section",
+        "keep replaying",
+        "listen again and again",
+        "cycle playback",
+        "same few words",
+        "words over and over",
+        "same words over and over",
+        "listen over and over"
       ],
       "summary": "Loop playback lets you listen repeatedly without adding copies of the clip.",
       "steps": [
@@ -828,7 +1345,8 @@ enum EditorGuide {
           "detail": "Use a short section first. The selection is highlighted over the peaks.",
           "requires": [
             "audio"
-          ]
+          ],
+          "recovery": "Check for a highlighted stretch of sound. A single line marks a start position only."
         },
         {
           "label": "Turn on repeat",
@@ -839,13 +1357,148 @@ enum EditorGuide {
             "audio",
             "source",
             "wave"
-          ]
+          ],
+          "recovery": "If the repeat is too short to hear, stop playback and select a longer passage before pressing Play again."
         },
         {
           "label": "Return to normal",
           "target": "stop",
           "instruction": "Click Stop, then click the repeat arrows again if they are lit.",
-          "detail": "For a repeated sound in an exported file, arrange real copies on the timeline."
+          "detail": "For a repeated sound in an exported file, arrange real copies on the timeline.",
+          "recovery": "Stop ends this playback. If the arrows are still lit, switch repeat off before pressing Play again."
+        }
+      ]
+    },
+    {
+      "id": "podcast",
+      "title": "Finish a podcast with background music",
+      "phrases": [
+        "podcast mix",
+        "podcast episode",
+        "mix a podcast",
+        "finish a podcast",
+        "podcast music",
+        "export a podcast",
+        "prepare episode",
+        "podcast with background music",
+        "podcast ready to share",
+        "release a podcast",
+        "podcast workflow",
+        "complete episode",
+        "intro tune",
+        "finished talking",
+        "turn into episode",
+        "speech intro",
+        "podcast intro"
+      ],
+      "summary": "Keep an editable session, balance speech against music, then check the listening copy. Start with separate voice and music recordings.",
+      "glossary": {
+        "mixdown": "A mixdown combines the tracks into one listening file. Keep the session to change a track separately later.",
+        "episode": "An episode is one complete programme, including its introduction and ending."
+      },
+      "steps": [
+        {
+          "label": "Protect the original session",
+          "target": "editor",
+          "instruction": "Choose File → Save Project As. Pick a folder and give your project a name you’ll recognize. Click Save.",
+          "detail": "Include a version in the name before a major change. Keep the original recording as a backup.",
+          "requires": [
+            "audio"
+          ],
+          "recovery": "If Save fails, choose a new name in a local folder that you can write to. Leave the last good copy alone."
+        },
+        {
+          "label": "Find the separate recordings",
+          "target": "multi",
+          "instruction": "Switch to Multitrack. Look for separate voice and music rows. If you need to, import them as separate files. Click the music clip.",
+          "detail": "If the voice and music are already mixed into one file, this control changes both together.",
+          "recovery": "If voice and music appear in the same waveform, track volume changes both. Use separate source recordings when you have them."
+        },
+        {
+          "label": "Start both at the right time",
+          "target": "editor",
+          "instruction": "In Multitrack, drag the music by its title. For an intro, start it first. Drag the speech by its title to where the introduction should give way to your voice. Click the music again.",
+          "detail": "Overlap the music and speech only where you want both sounds to play. Zoom in if their starting points are hard to see.",
+          "requires": [
+            "audio",
+            "multi"
+          ],
+          "recovery": "If you changed the length, Undo once. Drag by the clip title, away from the ends."
+        },
+        {
+          "label": "Give speech room",
+          "target": "level",
+          "instruction": "On the music row, drag VOL left a little. Start about 6 dB below its current value.",
+          "detail": "This affects every clip on that row. Move the slider back to its previous value if the music disappears.",
+          "requires": [
+            "audio",
+            "source",
+            "multi"
+          ],
+          "recovery": "If the speaker also got quieter, check that you adjusted only the row with music. Return the other row to its previous value."
+        },
+        {
+          "label": "Check the quietest speaker",
+          "target": "play",
+          "instruction": "Play the quietest sentence where music overlaps. Check the ends of the words at low listening volume. Stop playback before exporting.",
+          "detail": "Listen on headphones and a speaker if you have both. If speech disappears, lower the music a little more. Save the session again once you are happy.",
+          "requires": [
+            "audio"
+          ],
+          "recovery": "Try listening at low speaker volume. If you have to strain to understand words, lower just the music a little more."
+        },
+        {
+          "label": "Export the whole episode",
+          "target": "export",
+          "instruction": "Click Export. In Export Mode, choose Entire Multitrack Mixdown. Pick WAV for a high-quality copy or MP3 for a smaller file if available.",
+          "detail": "Use the current sample rate unless the recipient gave you a different one. Check the file name and choose Export.",
+          "requires": [
+            "audio"
+          ],
+          "recovery": "If you only got a snippet, check the export range. Choose the whole mix and use a new filename."
+        },
+        {
+          "label": "Listen outside the editor",
+          "target": "export",
+          "instruction": "Open the exported file in a music player. Listen to its beginning and end, then check one spot where the tracks overlap.",
+          "detail": "Missing something? Return to Studio, check the export range and Solo buttons and export a fresh copy.",
+          "requires": [
+            "audio"
+          ],
+          "recovery": "Check the file’s name and folder. Play the exported copy in a separate player and compare its length with the session."
+        }
+      ]
+    },
+    {
+      "id": "redo",
+      "title": "Bring back an edit with Redo",
+      "phrases": [
+        "redo",
+        "redo change",
+        "get the last change back",
+        "bring edit back",
+        "put it back after undo",
+        "redo it",
+        "undid",
+        "went back too far",
+        "redid",
+        "undo too much",
+        "bring back my change",
+        "undo by accident",
+        "undo accidentally",
+        "went back one step too many",
+        "one step too far",
+        "bring back what I undid"
+      ],
+      "summary": "If you went back too far, use Redo before making any new edits. Each Redo brings back one change.",
+      "glossary": {},
+      "steps": [
+        {
+          "label": "Redo the change you wanted to keep",
+          "target": "redo",
+          "instruction": "If you went too far, click the curved arrow pointing right before making another edit.",
+          "detail": "A fresh edit can replace the redo history. Save a project copy before trying a major change.",
+          "recovery": "If you made another edit after Undo, Redo may be unavailable. Check the result before making any more changes."
         }
       ]
     },
@@ -866,7 +1519,33 @@ enum EditorGuide {
         "offline",
         "help offline",
         "AI guide",
-        "how does help work"
+        "how does help work",
+        "language model",
+        "download AI",
+        "download the model",
+        "enable AI",
+        "turn off AI",
+        "disable AI",
+        "AI download",
+        "LLM",
+        "AI assistant",
+        "without internet",
+        "no internet",
+        "without wifi",
+        "does ask work offline",
+        "local model",
+        "help chat",
+        "questions online",
+        "does my question leave",
+        "ask privately",
+        "without sending questions",
+        "help assistant",
+        "offline answers",
+        "set up the assistant",
+        "cloud service",
+        "AI on my own device",
+        "questions internet",
+        "are questions sent"
       ],
       "summary": "The built-in manual answers even when offline. With your permission the local model can highlight a relevant step in an answer. It can choose the wrong step.",
       "steps": [
@@ -874,7 +1553,8 @@ enum EditorGuide {
           "label": "Find the setting",
           "target": "help",
           "instruction": "Click Ask about this, then Local AI at the top of Help. If needed, set up the model in Neural Hub. Come back to Local AI and turn it on for Audacity Studio.",
-          "detail": "The shared copy uses about 1.1 GB plus memory while working. Hub receives the question and matching instructions on this computer. Leave private information out of your question. Each editor asks separately."
+          "detail": "The shared copy uses about 1.1 GB plus memory while working. Hub receives the question and matching instructions on this computer. Leave private information out of your question. Each editor asks separately.",
+          "recovery": "You can ask questions immediately without a download. If local highlights are unavailable, check the model and this app’s access in Neural Hub."
         }
       ]
     }

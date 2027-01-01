@@ -35,8 +35,51 @@ pub fn term_score(tf: f32, normalizer: f32, title: bool, alias: bool) -> f32 {
 use crate::book::{Step, Topic};
 use std::collections::{HashMap, HashSet};
 
+// Normalize only the forms we can safely collapse in an editor. Generic stemming
+// can turn "recording" (a file) into "record" (a microphone), or "layers" into
+// a verb. Keep directions, negatives and timing words such as "without".
+fn root(word: &str) -> &str {
+    match word {
+        "colour" | "colors" | "colours" => "color",
+        "pictures" => "picture",
+        "images" => "image",
+        "photos" => "photo",
+        "files" => "file",
+        "projects" => "project",
+        "edges" => "edge",
+        "corners" => "corner",
+        "shapes" => "shape",
+        "circles" => "circle",
+        "objects" => "object",
+        "points" => "point",
+        "lines" => "line",
+        "tracks" => "track",
+        "clips" => "clip",
+        "recordings" => "recording",
+        "sentences" => "sentence",
+        "words" => "word",
+        "voices" => "voice",
+        "looks" | "looking" => "look",
+        "plays" | "playing" | "played" => "play",
+        "zoomed" | "zooming" => "zoom",
+        "editing" | "edited" => "edit",
+        "imported" | "importing" => "import",
+        "exported" | "exporting" => "export",
+        "keeps" | "keeping" | "kept" => "keep",
+        "accidentally" => "accident",
+        "saving" | "saved" => "save",
+        "vectorise" | "vectorizing" => "vectorize",
+        "jpg" => "jpeg",
+        "grey" => "gray",
+        "cannot" => "cant",
+        _ => word,
+    }
+}
+
 fn tokens(text: &str) -> Vec<String> {
+    // “From scratch” is an idiom. “A scratch on a photo” is a defect.
     text.to_lowercase()
+        .replace("from scratch", "fromscratch")
         .replace(['’', '\''], "")
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| {
@@ -89,16 +132,35 @@ fn tokens(text: &str) -> Vec<String> {
                         | "like"
                         | "there"
                         | "have"
-                        | "change"
                         | "button"
                         | "menu"
                         | "why"
                         | "using"
                         | "try"
+                        | "should"
+                        | "did"
+                        | "ive"
+                        | "we"
+                        | "us"
+                        | "our"
+                        | "its"
+                        | "thats"
+                        | "they"
+                        | "them"
+                        | "these"
+                        | "those"
+                        | "which"
+                        | "really"
+                        | "thing"
+                        | "things"
+                        | "way"
+                        | "bit"
+                        | "little"
+                        | "from"
                         | "work"
                 )
         })
-        .map(str::to_owned)
+        .map(|s| root(s).to_owned())
         .collect()
 }
 
@@ -169,17 +231,87 @@ impl Index {
             return vec![];
         }
         for word in &mut query {
-            if word.len() >= 5 && !self.names.contains(word) {
+            // An ordinary word that already occurs in the manual is stronger
+            // evidence than edit distance. In particular "black" isn't "blank".
+            if word.len() >= 5
+                && !self.df.contains_key(word)
+                && !matches!(
+                    word.as_str(),
+                    "black" | "blank" | "white" | "right" | "light" | "noise" | "voice"
+                )
+            {
                 let mut close = self.names.iter().filter(|w| w.len() >= 5 && near(w, word));
                 if let (Some(candidate), None) = (close.next(), close.next()) {
                     word.clone_from(candidate);
                 }
             }
         }
+        // The person opening a file may be the recipient. “Make a PDF
+        // my printer can open” and “open the PDF my printer sent” point
+        // in opposite directions. Keep the order before removing filler.
+        let words = text.to_lowercase().replace(['’', '\''], "");
+        let words: Vec<_> = words
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let opening = words
+            .iter()
+            .rposition(|w| matches!(*w, "open" | "load" | "import"));
+        let output = words.iter().rposition(|w| {
+            matches!(
+                *w,
+                "send" | "share" | "save" | "export" | "convert" | "render"
+            )
+        });
+        let recipient = opening.is_some_and(|i| {
+            let before = &words[..i];
+            let third_person = matches!(
+                before,
+                [
+                    ..,
+                    "recipient"
+                        | "printer"
+                        | "friend"
+                        | "client"
+                        | "others"
+                        | "they"
+                        | "someone"
+                        | "anyone"
+                        | "else",
+                    "can" | "cant" | "cannot" | "could" | "to"
+                ]
+            );
+            third_person
+                || (!matches!(before.last(), Some(&"i" | &"we"))
+                    && before.iter().any(|w| {
+                        matches!(
+                            *w,
+                            "make"
+                                | "create"
+                                | "send"
+                                | "share"
+                                | "save"
+                                | "export"
+                                | "render"
+                                | "convert"
+                        )
+                    }))
+        });
+        let wants_input = opening > output && !recipient;
+        // "Save an edited PDF" describes an output. "Edit a PDF" alone
+        // describes input. Conversion can mean either, so leave it to ranking.
+        let wants_output =
+            recipient || (opening.is_none() && output.is_some_and(|i| words[i] != "convert"));
         let mut seen = HashSet::new();
         let terms: Vec<_> = query.iter().filter(|w| seen.insert(*w)).collect();
+        let unknown = terms.iter().filter(|w| !self.df.contains_key(**w)).count();
         let mut scores = vec![];
         for (i, entry) in self.entries.iter().enumerate() {
+            if (wants_input && entry.title.iter().any(|w| w == "export"))
+                || (wants_output && entry.title.iter().any(|w| w == "import" || w == "open"))
+            {
+                continue;
+            }
             let mut hits = 0;
             let mut score = 0.;
             let norm = 0.35 + 0.65 * entry.length as f32 / self.mean;
@@ -187,6 +319,14 @@ impl Index {
             let exact = labels
                 .clone()
                 .any(|label| !label.is_empty() && query == *label);
+            // Keep “turn down one word” useful when someone inserts
+            // “loud” before “word”. A contiguous phrase still wins a tie.
+            let concept = labels
+                .clone()
+                .filter(|tag| tag.len() >= 2 && tag.iter().all(|w| seen.contains(w)))
+                .map(|tag| tag.iter().collect::<HashSet<_>>().len())
+                .max()
+                .unwrap_or(0);
             let span = labels
                 .filter(|tag| phrase(&query, tag))
                 .map(Vec::len)
@@ -204,18 +344,52 @@ impl Index {
                     score += idf * term_score(tf, norm, title, alias);
                 }
             }
-            if hits == 0
+            // A lone command such as "export" does not establish that we
+            // know how to export several unknown things. And two generic
+            // matches on opposite sides of an unknown object (e.g. "remove
+            // vocals from a photo") are not evidence for a crop.
+            if (hits == 1 && unknown >= 2)
+                || (span == 0 && hits == 2 && unknown > 0 && concept < 2)
+                || hits == 0
                 || (hits == 1 && span == 0 && terms.len() > 1)
                 || (hits * 3 < terms.len() && span < 2)
             {
                 continue;
             }
-            score += 2. * span as f32 + if exact { 10. } else { 0. };
+            score += 1.4 * concept.saturating_sub(1) as f32
+                + 2. * span as f32
+                + if exact { 10. } else { 0. };
             scores.push((i, score));
         }
         scores.sort_by(|a, b| b.1.total_cmp(&a.1));
         scores.into_iter().map(|s| s.0).take(3).collect()
     }
+}
+
+// The book can name exact controls and symptoms. Only an unambiguous
+// phrase wins. Ties go through ordinary ranking and optional local AI.
+// These hints never enter the model prompt or set the navigation index.
+pub(crate) fn explicit_step(steps: &[Step], text: &str) -> Option<usize> {
+    let query = tokens(text);
+    let mut size = 0;
+    let mut winner = None;
+    for (index, step) in steps.iter().enumerate() {
+        let longest = step
+            .highlights
+            .iter()
+            .map(|s| tokens(s))
+            .filter(|key| phrase(&query, key))
+            .map(|key| key.len())
+            .max()
+            .unwrap_or(0);
+        if longest > size {
+            size = longest;
+            winner = Some(index);
+        } else if longest == size {
+            winner = None;
+        }
+    }
+    winner
 }
 
 pub(crate) fn focus(steps: &[Step], text: &str) -> usize {

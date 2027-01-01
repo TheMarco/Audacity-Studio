@@ -34,6 +34,7 @@ struct Pack {
 struct Preparation {
     target: String,
     instruction: String,
+    recovery: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -52,8 +53,11 @@ pub(crate) struct Topic {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Step {
     pub label: String,
+    #[serde(default)]
+    pub highlights: Vec<String>,
     instruction: String,
     detail: String,
+    recovery: Option<String>,
     target: String,
     #[serde(default)]
     requires: Vec<String>,
@@ -132,6 +136,54 @@ pub struct Instruction<'a> {
     pub detail: &'a str,
     pub target: &'a str,
     pub ready: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<&'a str>,
+}
+
+/// A short answer about the live step. It has no destination of its own.
+/// Reopening the guide always checks the current editor state again.
+#[derive(Serialize)]
+pub struct Advice<'a> {
+    pub heading: &'static str,
+    pub message: &'a str,
+}
+
+fn advice<'a>(
+    intent: Intent,
+    current: &Instruction<'a>,
+    previous: &Bookmark,
+    total: usize,
+) -> Advice<'a> {
+    let (heading, message) = if !current.ready {
+        match intent {
+            Intent::Trouble if current.recovery.is_some() => {
+                ("Try this first", current.recovery.unwrap())
+            }
+            Intent::Explain => ("Before this step", current.instruction),
+            _ => ("Get ready first", current.instruction),
+        }
+    } else {
+        match intent {
+            Intent::Explain => ("Why this step?", current.detail),
+            Intent::Locate => ("Where to look", current.instruction),
+            Intent::Trouble if previous.state == Progress::Blocked => {
+                ("You’re ready for this step", current.instruction)
+            }
+            Intent::Trouble => ("What to check", current.recovery.unwrap_or(current.detail)),
+            Intent::Next if previous.state != Progress::Guiding => {
+                ("Start here", current.instruction)
+            }
+            Intent::Next if previous.index + 1 == total => ("That’s the last step", current.detail),
+            Intent::Next => ("Next step", current.instruction),
+            Intent::Back if previous.index == 0 => {
+                ("You’re at the first step", current.instruction)
+            }
+            Intent::Back => ("Previous step", current.instruction),
+            Intent::Start => ("From the beginning", current.instruction),
+            Intent::Repeat => ("Try this step", current.instruction),
+        }
+    };
+    Advice { heading, message }
 }
 
 #[derive(Serialize)]
@@ -143,7 +195,11 @@ pub struct Answer<'a> {
     pub steps: Vec<Instruction<'a>>,
     pub bookmark: Bookmark,
     pub focus: usize,
+    /// One unambiguous phrase in the question names this exact step.
+    pub direct_focus: bool,
     pub follow_up: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advice: Option<Advice<'a>>,
     pub selection: Option<Selection>,
 }
 
@@ -211,6 +267,7 @@ impl Book {
                 || !host.flags.contains(key)
                 || !valid_target(&prep.target)
                 || !prose(&prep.instruction)
+                || prep.recovery.as_deref().is_some_and(|s| !prose(s))
             {
                 return Err(format!("Invalid prerequisite {key}"));
             }
@@ -230,8 +287,10 @@ impl Book {
             for step in &topic.steps {
                 if !valid_target(&step.target)
                     || !prose(&step.label)
+                    || !step.highlights.iter().all(|s| prose(s))
                     || !prose(&step.instruction)
                     || !prose(&step.detail)
+                    || step.recovery.as_deref().is_some_and(|s| !prose(s))
                     || !step
                         .requires
                         .iter()
@@ -271,6 +330,7 @@ impl Book {
                 target: &prep.target,
                 detail: &step.label,
                 ready: false,
+                recovery: prep.recovery.as_deref(),
             }
         } else {
             Instruction {
@@ -280,11 +340,12 @@ impl Book {
                 target: &step.target,
                 detail: &step.detail,
                 ready: true,
+                recovery: step.recovery.as_deref(),
             }
         }
     }
 
-    fn resume(&self, query: &Query) -> Option<(usize, usize)> {
+    fn resume(&self, query: &Query) -> Option<(usize, usize, Intent)> {
         let place = query.bookmark.as_ref()?;
         if place.scope != query.scope
             || place.app != self.pack.app
@@ -307,7 +368,7 @@ impl Book {
             }
             _ => place.index,
         };
-        Some((i, index))
+        Some((i, index, action))
     }
 
     /// All steps stay in authored order. Focus is a reading aid and is never
@@ -332,7 +393,7 @@ impl Book {
             return Err("Invalid question");
         }
         let mut related = vec![];
-        let (i, index, follow_up) = if let Some(topic) = &q.topic {
+        let (i, index, action) = if let Some(topic) = &q.topic {
             if !q.text.is_empty() || q.bookmark.is_some() {
                 return Err("Ambiguous question");
             }
@@ -343,10 +404,10 @@ impl Book {
                     .position(|t| &t.id == topic)
                     .ok_or("Unknown lesson")?,
                 q.index,
-                false,
+                None,
             )
-        } else if let Some((i, step)) = self.resume(q) {
-            (i, step, true)
+        } else if let Some((i, step, intent)) = self.resume(q) {
+            (i, step, Some(intent))
         } else {
             let hits = self.index.find(&q.text);
             let Some((&first, rest)) = hits.split_first() else {
@@ -356,7 +417,7 @@ impl Book {
                 });
             };
             related.extend(rest.iter().map(|&i| self.pack.topics[i].link()));
-            (first, 0, false)
+            (first, 0, None)
         };
         let topic = &self.pack.topics[i];
         let steps: Vec<_> = topic
@@ -365,6 +426,10 @@ impl Book {
             .map(|s| self.instruction(s, &q.flags))
             .collect();
         let current = steps.get(index).ok_or("Unknown step")?;
+        let follow_up = action.is_some();
+        let advice = action
+            .zip(q.bookmark.as_ref())
+            .map(|(intent, place)| advice(intent, current, place, steps.len()));
         let reading = q.topic.is_none() && !follow_up;
         let state = if !current.ready {
             Progress::Blocked
@@ -384,7 +449,12 @@ impl Book {
             index,
             state,
         };
-        let selection = if reading && topic.steps.len() > 1 {
+        let direct = if reading {
+            rank::explicit_step(&topic.steps, &q.text)
+        } else {
+            None
+        };
+        let selection = if reading && direct.is_none() && topic.steps.len() > 1 {
             Selection::new(
                 q.text.clone(),
                 topic.steps.iter().map(Step::passage).collect(),
@@ -394,7 +464,7 @@ impl Book {
             None
         };
         let focus = if reading {
-            rank::focus(&topic.steps, &q.text)
+            direct.unwrap_or_else(|| rank::focus(&topic.steps, &q.text))
         } else {
             index
         };
@@ -405,7 +475,9 @@ impl Book {
             steps,
             bookmark,
             focus,
+            direct_focus: direct.is_some(),
             follow_up,
+            advice,
             selection,
         };
         Ok(Reply {

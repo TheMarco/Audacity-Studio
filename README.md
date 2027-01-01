@@ -17,7 +17,7 @@ Audacity Studio 4.2.0 for Mac includes [Neural Hub](https://github.com/TheMarco/
 
 Audacity Studio 0.6.0 for Windows and Linux has its own update channel. The public installers remain Mac 4.1.1 and desktop 0.5.1. Keep project backups and the previous editor.
 
-The [shared Help preview](guides/README.md) adds 15 offline guides. Click the question mark beside Export on Mac or **Ask** on the desktop toolbar. Ask “How do I make those words quieter?” and choose **Show me**. The guide follows the selection to the volume control. Optional Local AI in Neural Hub can highlight a step.
+The [shared Help preview](guides/README.md) adds 17 offline guides. Click the question mark beside Export on Mac or **Ask** on the desktop toolbar. Ask “How do I make those words quieter?” and choose **Show me**. The guide follows the selection to the volume control. Optional Local AI in Neural Hub can highlight a step. Choose **Stuck?** for a check you can try at the current step.
 
 [Release notes, Mac setup and rollback](NEURAL-HUB.md)
 

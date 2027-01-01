@@ -3,6 +3,7 @@
 pub enum Intent {
     Explain,
     Locate,
+    Trouble,
     Repeat,
     Next,
     Back,
@@ -25,7 +26,6 @@ pub fn intent(text: &str) -> Option<Intent> {
         "ok ",
         "okay ",
         "and ",
-        "then ",
         "so ",
         "please ",
         "can you ",
@@ -35,6 +35,10 @@ pub fn intent(text: &str) -> Option<Intent> {
         words = words.strip_prefix(prefix).unwrap_or(words);
     }
     words = words.strip_suffix(" please").unwrap_or(words);
+    // “Then what?” is a complete question. “What?” on its own is ambiguous.
+    if words != "then what" {
+        words = words.strip_prefix("then ").unwrap_or(words);
+    }
     Some(match words {
         "why"
         | "why this"
@@ -47,6 +51,9 @@ pub fn intent(text: &str) -> Option<Intent> {
         | "what does this mean"
         | "what does it mean"
         | "what does that mean"
+        | "whats that mean"
+        | "whats this mean"
+        | "what does this button do"
         | "what is that"
         | "whats that"
         | "what is this"
@@ -81,6 +88,12 @@ pub fn intent(text: &str) -> Option<Intent> {
         | "where is that"
         | "wheres that"
         | "where is this"
+        | "where is that button"
+        | "where is the button"
+        | "wheres that button"
+        | "what does it look like"
+        | "point it out"
+        | "show me that button"
         | "where do i find it"
         | "where do i find that"
         | "where do i click"
@@ -97,16 +110,31 @@ pub fn intent(text: &str) -> Option<Intent> {
         | "i dont see it"
         | "its not there"
         | "its missing"
-        | "its greyed out"
+        | "im lost" => Intent::Locate,
+        "its greyed out"
         | "its grayed out"
         | "its disabled"
         | "im stuck"
-        | "im lost"
+        | "the button is greyed out"
+        | "the button is grayed out"
+        | "i cant click it"
+        | "it wont let me"
+        | "it doesnt work"
+        | "that doesnt work"
+        | "it still doesnt work"
+        | "it didnt do anything"
+        | "i tried that"
+        | "that didnt help"
+        | "that didnt work for me"
+        | "nothing changed"
+        | "still stuck"
+        | "why didnt that work"
+        | "it looks the same"
         | "help im stuck"
         | "it didnt work"
         | "that didnt work"
-        | "nothing happened" => Intent::Locate,
-        "try again" | "show me" | "show me again" | "repeat" | "repeat that"
+        | "nothing happened" => Intent::Trouble,
+        "try again" | "show it again" | "show me" | "show me again" | "repeat" | "repeat that"
         | "repeat this step" | "say that again" | "one step at a time" | "step by step"
         | "walk me through it" | "how do i do that" | "how do i do this" | "resume"
         | "resume guide" | "resume the guide" | "where was i" | "what step am i on" => {
@@ -122,6 +150,7 @@ pub fn intent(text: &str) -> Option<Intent> {
         | "what comes next"
         | "what now"
         | "now what"
+        | "then what"
         | "what then"
         | "what do i do now"
         | "what do i do next"

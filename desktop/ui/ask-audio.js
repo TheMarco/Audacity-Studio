@@ -15,8 +15,15 @@ export function addAudioGuide(invoke){
     editor:'Audacity Studio',
     hub:request=>invoke('hub_help',{request}),
     manual:request=>invoke('guide_query',{request}),
-    resolve:name=>document.querySelector(targets[name]) ??
-      (name==='editor'?document.getElementById('view'):null),
+    resolve(name){
+      // Once the inspector opens, keep the Source FX action clear of the tip.
+      if(name==='inspector'){
+        const source=document.getElementById('track-source');
+        if(source?.getClientRects().length)return source;
+      }
+      return document.querySelector(targets[name]) ??
+        (name==='editor'?document.getElementById('view'):null);
+    },
   });
   const ask=document.getElementById('ask-audio');
   ask.onclick=()=>help.open();

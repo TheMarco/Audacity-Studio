@@ -15,7 +15,7 @@ Open **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural H
 
 ## Shared Help development build
 
-This worktree adds **Ask Audacity Studio** to the linked Mac and portable builds. Choose **Help → Ask Audacity Studio** on Mac or **Ask** on the desktop toolbar. Explore 15 offline guides including recording, removing hiss, mixing music under speech, saving and exporting. Click **Show me**, follow the outline, and choose **Why?** for an explanation. The guide leaves edits to you.
+This worktree adds **Ask Audacity Studio** to the linked Mac and portable builds. Choose **Help → Ask Audacity Studio** on Mac or **Ask** on the desktop toolbar. Explore 17 offline guides including recording, removing hiss, mixing music under speech, saving and exporting. Click **Show me**, follow the outline, and choose **Why?** for an explanation. The guide leaves edits to you. Choose **Stuck?** for a check you can try at the current step.
 
 **Local AI** is optional. Neural Hub manages one LFM3-1.7B copy for the suite, with separate model terms and a switch for each editor. The guide works before setup. [Using and building the guide](guides/README.md)
 
