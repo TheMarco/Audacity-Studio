@@ -1811,14 +1811,14 @@ final class StudioStore {
                 let item = try await NeuralHub.create(["audio.wav.v1"])
                 guard let file = item.file, file.pathExtension == "wav" else { return }
                 let player = try AVAudioPlayer(contentsOf: file)
-                guard player.duration.isFinite, player.duration > 0, player.numberOfChannels == 1,
+                guard player.duration.isFinite, player.duration > 0, (1...2).contains(player.numberOfChannels),
                       document == currentDocument, generation == waveformCacheGeneration, !telemetry.hasRecordingTake else {
                     errorMessage = "The project changed or the take is unavailable. No tracks were added."
                     return
                 }
                 let panel = NSAlert()
-                panel.messageText = "Review Reference Tone"
-                panel.informativeText = String(format: "Mono audio, %.2f seconds. Add as a new track at %.2f seconds?", player.duration, position)
+                panel.messageText = "Review audio from Neural Hub"
+                panel.informativeText = String(format: "%@ audio, %.2f seconds. Add as a new track at %.2f seconds?", player.numberOfChannels == 1 ? "Mono" : "Stereo", player.duration, position)
                 panel.addButton(withTitle: "Add Track")
                 panel.addButton(withTitle: "Audition")
                 panel.addButton(withTitle: "Discard")

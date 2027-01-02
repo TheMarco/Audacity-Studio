@@ -13,7 +13,10 @@
 
 ## Neural Creative Suite
 
-[Download for Apple silicon](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.1/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) · [Install with Neural Hub](https://themarco.github.io/NeuralCreativeSuite/#downloads)
+**Neural Creative Suite 0.2.5** · Choose **Create in Neural Hub…** from Audio Generation on Mac or AI Studio on Windows and Linux. Select an audio tool. Review the returned audio before adding a track. Choose the provider account and review the inputs before you approve **Run once**. Each run may cost credits. If no file arrives, check the provider’s history before trying again.
+
+
+[Download for Apple silicon](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.5/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) · [Install with Neural Hub](https://themarco.github.io/NeuralCreativeSuite/#downloads)
 
 Audacity Studio 4.2.0 for Mac includes [Neural Hub](https://github.com/TheMarco/NeuralCreativeSuite). Use **Audacity Studio → Manage Hub Connections…** even before opening a project. Choose **AI & MCP → AI & MCP Studio (Audio Generation)… → Create in Neural Hub…** to review a 48 kHz reference tone. Accept it to add a track, then use normal undo if needed. Existing Suno, ElevenLabs and local tools keep their own controls.
 
