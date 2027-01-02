@@ -173,8 +173,10 @@ async fn hub_audio(window: tauri::WebviewWindow) -> Result<tauri::ipc::Response,
         std::fs::File::open(path).and_then(|f| f.take(200 * 1024 * 1024 + 1).read_to_end(&mut data))
             .map_err(|_| "Cannot load the received take".to_string())?;
         if data.len() <= 44 || data.len() > 200 * 1024 * 1024 || &data[..4] != b"RIFF"
-            || &data[8..16] != b"WAVEfmt " || &data[20..24] != [1,0,1,0]
-            || &data[24..28] != 48000u32.to_le_bytes().as_slice() || &data[34..36] != [16,0]
+            || &data[8..16] != b"WAVEfmt " || data[16..22] != [16,0,0,0,1,0]
+            || !matches!(data[22..24], [1,0] | [2,0]) || data[34..36] != [16,0]
+            || !(8000..=192000).contains(&u32::from_le_bytes(data[24..28].try_into().unwrap()))
+            || data[32..34] != [2*data[22],0] || (data.len()-44) % (2*data[22] as usize) != 0
             || &data[36..40] != b"data" || data.len() != 44 + u32::from_le_bytes(data[40..44].try_into().unwrap()) as usize {
             return Err("Incomplete or unsupported Hub take".to_string());
         }

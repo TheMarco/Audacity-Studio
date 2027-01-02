@@ -1,6 +1,9 @@
 # Audacity Studio 4.2.0 · Neural Creative Suite
 
-The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neural-hub) adds a shared Neural Hub menu and an offline guide. The [published 4.1.1 installers](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) keep their independent setup. [Download the Mac installer](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.2/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) or open **Neural Hub → Apps** to install Audacity Studio.
+**Neural Creative Suite 0.2.5** · Choose **Create in Neural Hub…** from Audio Generation on Mac or AI Studio on Windows and Linux. Select an audio tool. Review the returned audio before adding a track. Choose the provider account and review the inputs before you approve **Run once**. Each run may cost credits. If no file arrives, check the provider’s history before trying again.
+
+
+The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neural-hub) adds a shared Neural Hub menu and an offline guide. The [published 4.1.1 installers](https://github.com/TheMarco/Audacity-Studio/releases/tag/v4.1.1) keep their independent setup. [Download the Mac installer](https://github.com/TheMarco/NeuralCreativeSuite/releases/download/v0.2.5/Install-Audacity-Studio-4.2.0-macOS-arm64.zip) or open **Neural Hub → Apps** to install Audacity Studio.
 
 [Neural Creative Suite](https://themarco.github.io/NeuralCreativeSuite/) · [All five manuals](https://themarco.github.io/NeuralCreativeSuite/#guides)
 
@@ -8,7 +11,7 @@ The [Hub integration](https://github.com/TheMarco/Audacity-Studio/tree/codex/neu
 
 **Audacity Studio 0.6.0** can connect to Hub when installed from the [suite downloads](https://themarco.github.io/NeuralCreativeSuite/#downloads). Choose the kit for your computer, extract the whole folder and run **Install Neural Hub**. On Linux use the Ubuntu 24.04 instructions in the kit. Keep a backup of projects that you also edit with an older version.
 
-Open **Neural Hub → Apps** and launch Audacity Studio. Open **AI Studio**, then choose **Manage Hub Connections…**. Sign in through your browser and check which tools the service offers. You can close and reopen your editor without signing in again. If Hub quits or a provider expires access, reconnect from **Connections**.
+Open **Neural Hub → Apps** and launch Audacity Studio. Open **AI Studio**, then choose **Manage Hub Connections…**. Sign in through your browser and check which tools the service offers. You can close and reopen your editor without signing in again. Remembered accounts reconnect when Hub opens online. If access expires, reconnect from **Connections**.
 
 Use **Hub → Apps → Check for Updates** for this installation. Quit Hub and the editors before installing a newer kit. Existing standalone downloads have separate installers. A test profile or a loose copy cannot enroll itself in your suite. Keep the two editions separate when you test a project.
 
@@ -17,7 +20,7 @@ Maintainers can run the installed executable with `--check-neural-hub` to check 
 ## Set up on Mac
 
 1. Back up your project and quit earlier versions. Use an Apple silicon Mac with macOS 14 or later. Apple has notarized the signed Mac installers.
-2. Open **Install Audacity Studio**. Choose **Install Both** if Neural Hub is missing. Setup verifies and reuses a compatible Hub. Canceling the required step cancels the editor installation. The apps go in **Home → Applications → Neural Creative Suite**.
+2. Open **Install Audacity Studio**. Choose **Install Both** if Neural Hub is missing. Setup verifies and reuses a compatible Hub. Canceling the required step cancels the editor installation. Setup offers **Applications → Neural Creative Suite** for all users or **Home → Applications → Neural Creative Suite** for your account.
 3. In the application menu next to the Apple logo, choose **Manage Hub Connections…**. Pick **Connect…** beside any listed provider or **Add MCP Server** for your own endpoint. Hub starts offline and asks before going online. **Help → Neural Hub Help** opens the connection guide.
 4. Choose **Help → Audacity Studio Help** for the editor manual. In the complete Mac kit, **All guides** opens any of the five manuals offline.
 

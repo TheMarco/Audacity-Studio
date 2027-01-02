@@ -1,5 +1,8 @@
 # Audacity Studio for Windows and Linux 0.6.0
 
+**Neural Creative Suite 0.2.5** · Choose **Create in Neural Hub…** from Audio Generation on Mac or AI Studio on Windows and Linux. Select an audio tool. Review the returned audio before adding a track. Choose the provider account and review the inputs before you approve **Run once**. Each run may cost credits. If no file arrives, check the provider’s history before trying again.
+
+
 The 0.6.0 source branch adds Neural Hub integration when built with the shared SDK. The Mac version has its own SwiftUI installer. The 0.5.1 downloads below remain unchanged. Existing account connections stay in this editor.
 
 In the [shared guides](../guides/README.md), click **Ask** near Save. Ask how to soften one word. Choose **Show me**, switch to Waveform, drag below the clip title and click **Gain / Silence**. Try −3 dB and listen again. The installed guide works offline even in a standalone desktop build. Local AI requires a compatible Hub and SDK. Choose **Stuck?** for a check you can try at the current step.
