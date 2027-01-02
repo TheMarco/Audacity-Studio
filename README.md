@@ -13,6 +13,8 @@
 
 ## Neural Creative Suite
 
+**Mac suite 0.2.7** · Connect an agent to the editor and look for `hub_list_providers`. Use `hub_list_tools` and `hub_get_tool_schema` to inspect available workflows. Recognized lookups on trusted servers run automatically. Check the tool’s approval reason and review possible charges or changes in Hub. The agent can propose a plan with `hub_prepare_plan`, check `hub_list_jobs` and withdraw an item with `hub_cancel_job`. Stop recording first. Audition the WAV, then choose **Add Track** or **Discard**.
+
 **Neural Creative Suite 0.2.5** · Choose **Create in Neural Hub…** from Audio Generation on Mac or AI Studio on Windows and Linux. Select an audio tool. Review the returned audio before adding a track. Choose the provider account and review the inputs before you approve **Run once**. Each run may cost credits. If no file arrives, check the provider’s history before trying again.
 
 

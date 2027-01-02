@@ -1810,34 +1810,89 @@ final class StudioStore {
             do {
                 let item = try await NeuralHub.create(["audio.wav.v1"])
                 guard let file = item.file, file.pathExtension == "wav" else { return }
-                let player = try AVAudioPlayer(contentsOf: file)
-                guard player.duration.isFinite, player.duration > 0, (1...2).contains(player.numberOfChannels),
-                      document == currentDocument, generation == waveformCacheGeneration, !telemetry.hasRecordingTake else {
-                    errorMessage = "The project changed or the take is unavailable. No tracks were added."
-                    return
-                }
-                let panel = NSAlert()
-                panel.messageText = "Review audio from Neural Hub"
-                panel.informativeText = String(format: "%@ audio, %.2f seconds. Add as a new track at %.2f seconds?", player.numberOfChannels == 1 ? "Mono" : "Stereo", player.duration, position)
-                panel.addButton(withTitle: "Add Track")
-                panel.addButton(withTitle: "Audition")
-                panel.addButton(withTitle: "Discard")
-                var response = panel.runModal()
-                while response == .alertSecondButtonReturn {
-                    player.currentTime = 0
-                    player.play()
-                    response = panel.runModal()
-                }
-                player.stop()
-                guard response == .alertFirstButtonReturn, !telemetry.hasRecordingTake,
-                      currentDocument == document, waveformCacheGeneration == generation else { return }
-                importAudioURL(file, insertTime: position)
+                _ = reviewAndImportHubWAV(file: file, position: position, document: document, generation: generation)
             } catch { errorMessage = error.localizedDescription }
         }
         #else
         errorMessage = "Install a Neural Hub enabled build of Audacity Studio to continue."
         #endif
     }
+
+    #if canImport(NeuralHub)
+    static var hubAgentToolNames: Set<String> { HubAgent.names }
+
+    // The engine may reuse a numeric document ID after a restart.
+    private let hubSession = UUID().uuidString
+
+    /// Routes one known Hub tool through the SDK with original arguments and editor context.
+    /// Discovery/status/execute return safe dictionaries; import acts only via human review.
+    func hubAgentCall(name: String, arguments: [String: Any], authorized: () -> Bool) async -> (Bool, String) {
+        func fail(_ message: String) -> (Bool, String) {
+            (false, "{\"ok\":false,\"error\":\"\(message)\"}")
+        }
+        guard Self.hubAgentToolNames.contains(name) else { return fail("Unknown tool") }
+        guard authorized() else { return fail("Agent access ended.") }
+        let importing = name == "hub_import_result"
+        if importing {
+            guard !creatingInHub, !telemetry.hasRecordingTake else {
+                return fail("Finish recording or reviewing the current take first.")
+            }
+            creatingInHub = true
+        }
+        defer { if importing { creatingInHub = false } }
+        let document = currentDocument
+        let context = "audacity:\(hubSession):\(document)"
+        do {
+            let reply = try await HubAgent.call(name: name, arguments: arguments, context: context,
+                authorized: { authorized() && self.currentDocument == document }) { file in
+                let position = self.telemetry.playhead
+                guard self.reviewAndImportHubWAV(file: file, position: position, document: document,
+                          generation: self.waveformCacheGeneration, authorized: authorized) else { return false }
+                self.recordProvenance(actor: "external-agent", serverOrAgent: "Local MCP", action: name,
+                    detail: "Imported Hub result at \(String(format: "%.2fs", position))")
+                return true
+            }
+            let data = try JSONSerialization.data(withJSONObject: reply, options: [.sortedKeys])
+            return (true, String(decoding: data, as: UTF8.self))
+        } catch CocoaError.userCancelled {
+            return fail("Review was declined, access ended, or the project changed.")
+        } catch {
+            errorMessage = error.localizedDescription
+            return fail("Hub request failed. Check Neural Hub Activity.")
+        }
+    }
+
+    /// Shared human-review gate for Hub-produced WAV takes: validates, offers Audition,
+    /// and imports at the playhead. Returns true only after a real import.
+    private func reviewAndImportHubWAV(file: URL, position: Double, document: Int64, generation: Int, authorized: () -> Bool = { true }) -> Bool {
+        guard let player = try? AVAudioPlayer(contentsOf: file) else {
+            errorMessage = "The take is unavailable. No tracks were added."
+            return false
+        }
+        guard player.duration.isFinite, player.duration > 0, (1...2).contains(player.numberOfChannels),
+              document == currentDocument, generation == waveformCacheGeneration, !telemetry.hasRecordingTake else {
+            errorMessage = "The project changed or the take is unavailable. No tracks were added."
+            return false
+        }
+        let panel = NSAlert()
+        panel.messageText = "Review audio from Neural Hub"
+        panel.informativeText = String(format: "%@ audio, %.2f seconds. Add as a new track at %.2f seconds?", player.numberOfChannels == 1 ? "Mono" : "Stereo", player.duration, position)
+        panel.addButton(withTitle: "Add Track")
+        panel.addButton(withTitle: "Audition")
+        panel.addButton(withTitle: "Discard")
+        var response = panel.runModal()
+        while response == .alertSecondButtonReturn {
+            player.currentTime = 0
+            player.play()
+            response = panel.runModal()
+        }
+        player.stop()
+        guard response == .alertFirstButtonReturn, !telemetry.hasRecordingTake,
+              currentDocument == document, waveformCacheGeneration == generation else { return false }
+        guard authorized() else { return false }
+        return importAudioURL(file, insertTime: position)
+    }
+    #endif
 
     func importAudioPanel(targetTrackId: Int64 = -1, insertTime: Double = 0.0) {
         let panel = NSOpenPanel()
@@ -1851,11 +1906,12 @@ final class StudioStore {
         }
     }
 
-    func importAudioURL(_ url: URL, targetTrackId: Int64 = -1, insertTime: Double = 0.0) {
+    @discardableResult
+    func importAudioURL(_ url: URL, targetTrackId: Int64 = -1, insertTime: Double = 0.0) -> Bool {
         let wasEmpty = snapshot.tracks.isEmpty
         let ok = url.path.withCString { au_import_file($0, targetTrackId, insertTime) }
         reportLastErrorIf(ok, successMsg: "Imported \(url.lastPathComponent)")
-        guard ok else { return }
+        guard ok else { return false }
         noteRecent(url, project: false)
         if !mediaPool.contains(where: { $0.url == url }) {
             mediaPool.append(MediaPoolItem(url: url))
@@ -1864,6 +1920,7 @@ final class StudioStore {
         if wasEmpty {
             fitSessionToViewport()
         }
+        return true
     }
 
     /// The engine decodes the complete set first, then inserts one undoable group.

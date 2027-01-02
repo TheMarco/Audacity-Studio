@@ -2,6 +2,9 @@ import Foundation
 import Network
 import Security
 import CAudacityEngine
+#if canImport(NeuralHub)
+import NeuralHub
+#endif
 
 // ============================================================================
 // Audacity Studio Local MCP Server (Agent Hub)
@@ -479,7 +482,7 @@ final class LocalMCPServerManager {
                     continue
                 }
                 let p = (item["params"] as? [String: Any]) ?? [:]
-                responses.append(dispatchRPC(id: item["id"], method: m, params: p))
+                responses.append(await dispatchRPC(id: item["id"], method: m, params: p))
             }
             if responses.isEmpty {
                 return ("202 Accepted", Data(), [:])
@@ -502,7 +505,7 @@ final class LocalMCPServerManager {
             return ("202 Accepted", Data(), [:])
         }
 
-        let responseObj = dispatchRPC(id: rpcId, method: rpcMethod, params: params)
+        let responseObj = await dispatchRPC(id: rpcId, method: rpcMethod, params: params)
         let bytes = (try? JSONSerialization.data(withJSONObject: responseObj)) ?? Data()
         return ("200 OK", bytes, [:])
     }
@@ -526,7 +529,7 @@ final class LocalMCPServerManager {
         return obj
     }
 
-    private func dispatchRPC(id: Any?, method: String, params: [String: Any]) -> [String: Any] {
+    private func dispatchRPC(id: Any?, method: String, params: [String: Any]) async -> [String: Any] {
         switch method {
         case "initialize":
             logActivity(method: "initialize", detail: "Client handshake completed", ok: true)
@@ -544,9 +547,10 @@ final class LocalMCPServerManager {
             return rpcOk(id: id, result: [:])
 
         case "tools/list":
-            let toolList: [[String: Any]] = Self.toolCatalog.map { t in
+            var toolList: [[String: Any]] = Self.toolCatalog.map { t in
                 ["name": t.name, "description": t.description, "inputSchema": t.inputSchema]
             }
+            if requireBearerAuth { toolList.append(contentsOf: Self.hubToolList()) }
             return rpcOk(id: id, result: ["tools": toolList])
 
         case "tools/call":
@@ -554,7 +558,7 @@ final class LocalMCPServerManager {
                 return rpcErr(id: id, code: -32602, message: "Missing tool name")
             }
             let args = (params["arguments"] as? [String: Any]) ?? [:]
-            let (ok, text) = executeTool(name: name, args: args)
+            let (ok, text) = await executeToolAsync(name: name, args: args)
             logActivity(method: name, detail: String(text.prefix(110)), ok: ok)
             return rpcOk(id: id, result: [
                 "content": [["type": "text", "text": text]],
@@ -1132,6 +1136,90 @@ final class LocalMCPServerManager {
             return (false, "Unknown tool '\(name)'")
         }
     }
+
+    // MARK: - Neural Hub Tools (Async Dispatch, Authenticated Mode Only)
+
+    /// Async entry point for tools/call. Legacy tools stay synchronous;
+    /// Hub tools await the SDK via StudioStore. No SDK => no Hub tools.
+    func executeToolAsync(name: String, args: [String: Any]) async -> (Bool, String) {
+        #if canImport(NeuralHub)
+        if StudioStore.hubAgentToolNames.contains(name) {
+            guard requireBearerAuth else {
+                return (false, "Hub tools require the local server's authenticated mode.")
+            }
+            guard let store else { return (false, "Audacity Studio session is not ready.") }
+            let connection = authToken
+            return await store.hubAgentCall(name: name, arguments: args) {
+                self.isRunning && self.requireBearerAuth && !connection.isEmpty && self.authToken == connection
+            }
+        }
+        if name == "audacity_batch_execute",
+           let steps = args["steps"] as? [[String: Any]],
+           steps.contains(where: { StudioStore.hubAgentToolNames.contains($0["tool"] as? String ?? "") }) {
+            return await executeBatchAsync(args: args)
+        }
+        #endif
+        return executeTool(name: name, args: args)
+    }
+
+    #if canImport(NeuralHub)
+    /// Async batch preserves the sync limits/format while allowing Hub steps.
+    private func executeBatchAsync(args: [String: Any]) async -> (Bool, String) {
+        func json(_ obj: Any) -> String {
+            guard let d = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),
+                  let s = String(data: d, encoding: .utf8) else { return "{}" }
+            return s
+        }
+        guard let steps = args["steps"] as? [[String: Any]], !steps.isEmpty else {
+            return (false, "Missing non-empty 'steps' array")
+        }
+        guard steps.count <= 64 else {
+            return (false, "Batch exceeds maximum of 64 steps")
+        }
+        let stopOnError = (args["stopOnError"] as? Bool) ?? true
+        let connection = authToken
+        var results: [[String: Any]] = []
+        for (idx, step) in steps.enumerated() {
+            guard isRunning, requireBearerAuth, !connection.isEmpty, authToken == connection else {
+                return (false, "Agent access ended.")
+            }
+            guard let tool = step["tool"] as? String else {
+                return (false, "Step \(idx) missing 'tool'")
+            }
+            if tool == "audacity_batch_execute" {
+                return (false, "Nested audacity_batch_execute is not allowed (step \(idx))")
+            }
+            let sArgs = (step["arguments"] as? [String: Any]) ?? [:]
+            let (ok, out) = await executeToolAsync(name: tool, args: sArgs)
+            results.append(["step": idx, "tool": tool, "ok": ok, "output": out])
+            if !ok && stopOnError {
+                return (false, json(["ok": false, "failedStep": idx, "results": results]))
+            }
+        }
+        return (true, json(["ok": true, "stepsCompleted": results.count, "results": results]))
+    }
+    #endif
+
+    static func hubToolList() -> [[String: Any]] {
+        #if canImport(NeuralHub)
+        return hubToolDocs.map { ["name": $0.name, "description": $0.description, "inputSchema": $0.inputSchema] }
+        #else
+        return []
+        #endif
+    }
+
+    #if canImport(NeuralHub)
+    /// Shared Hub tools surfaced from the SDK's own registry, limited to known names.
+    static var hubToolDocs: [LocalMCPToolDoc] {
+        NeuralHub.agentTools.compactMap { entry in
+            guard let name = entry["name"] as? String,
+                  StudioStore.hubAgentToolNames.contains(name),
+                  let description = entry["description"] as? String,
+                  let inputSchema = entry["inputSchema"] as? [String: Any] else { return nil }
+            return LocalMCPToolDoc(name: name, description: description, inputSchema: inputSchema)
+        }
+    }
+    #endif
 
     // MARK: - MCP Resources & Built-in Workflow Prompts
 

@@ -1,5 +1,8 @@
 # Audacity Studio 4.2.0 for macOS
 
+**Mac suite 0.2.7, build 19.** Connect a local agent and stop recording. Ask for a new sound through Neural Hub. Review any charges, then audition the returned WAV and choose **Add Track** or **Discard**. The standalone and Desktop Preview versions use separate downloads.
+
+
 **Neural Creative Suite 0.2.5** · Choose **Create in Neural Hub…** from Audio Generation on Mac or AI Studio on Windows and Linux. Select an audio tool. Review the returned audio before adding a track. Choose the provider account and review the inputs before you approve **Run once**. Each run may cost credits. If no file arrives, check the provider’s history before trying again.
 
 
