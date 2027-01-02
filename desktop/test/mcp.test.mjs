@@ -47,3 +47,17 @@ test('mix and edit requests validate before reaching the shared editor',async()=
   assert.deepEqual(reply.result.structuredContent,{tool:'studio_mix',track:2,solo:true,gain:-3});
   assert.equal(edits,1);
 });
+
+test('suite receives the Hub catalog from the native host and accepts bounded plan arrays',async()=>{
+  const catalog=[{name:'hub_prepare_plan',inputSchema:{properties:{
+    requestId:{type:'string'},items:{type:'array',minItems:2,maxItems:8}
+  },required:['requestId','items']}}];
+  const call=(args,specs)=>respond(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+    params:{name:'hub_prepare_plan',arguments:args}}),async()=>({planId:'test'}),true,specs);
+  const good={requestId:'test',items:[{},{}]};
+  assert.equal((await call(good,[])).error.code,-32602);
+  assert.equal((await call(good,catalog)).result.structuredContent.planId,'test');
+  for(const items of [{},[],[{}],Array(9).fill({})])
+    assert.equal((await call({...good,items},catalog)).result.isError,true);
+  assert.equal((await call({...good,context:'foreign'},catalog)).result.isError,true);
+});

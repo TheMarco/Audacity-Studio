@@ -1,5 +1,7 @@
 # Audacity Studio for Windows and Linux 0.6.0
 
+**Suite 0.2.7 on Windows and Linux** · Start the installed editor with `--mcp` and keep your target tab open. An assistant can request audio from providers connected in Neural Hub. Review paid requests in Hub. Importing a ready take adds a track with Undo.
+
 **Neural Creative Suite 0.2.5** · Choose **Create in Neural Hub…** from Audio Generation on Mac or AI Studio on Windows and Linux. Select an audio tool. Review the returned audio before adding a track. Choose the provider account and review the inputs before you approve **Run once**. Each run may cost credits. If no file arrives, check the provider’s history before trying again.
 
 
@@ -154,6 +156,8 @@ Native playback caches channels larger than 2 MiB in temporary files with a read
 Use **Updates** in the footer to check for new versions of Audacity Studio, change the daily check and automatic download settings, or skip a version. Verified updates install when you quit normally. You can cancel a pending update before quitting. If you use a Debian package, update through your package manager or download the new package. Background checks are off during MCP sessions. The native Mac app has a separate release channel.
 
 ## Connect an assistant
+
+In the Windows and Linux 0.2.7 suite, ask the assistant to list connected audio tools, make one short effect and add the result to the active tab. The assistant calls `hub_list_providers`, `hub_list_tools` and `hub_get_tool_schema`, then proposes a request with `hub_execute_tool`. Review the estimate in Hub. Use `hub_job_status` and `hub_import_result` with the same job ID. A verified WAV becomes a new track. Undo removes it. The assistant never needs an account token or an audio file path. If a job loses its reply, check Hub Activity and provider history before sending another request.
 
 Configure a local stdio MCP server in your assistant. Use the installed executable as the command, with one argument, `--mcp`. On Linux, the Debian package uses the following command.
 

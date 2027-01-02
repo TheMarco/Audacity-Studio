@@ -13,6 +13,8 @@
 
 ## Neural Creative Suite
 
+**Suite 0.2.7 on Windows and Linux** · Start the installed editor with `--mcp` and keep your target tab open. An assistant can request audio from providers connected in Neural Hub. Review paid requests in Hub. Importing a ready take adds a track with Undo.
+
 **Neural Creative Suite 0.2.5** · Choose **Create in Neural Hub…** from Audio Generation on Mac or AI Studio on Windows and Linux. Select an audio tool. Review the returned audio before adding a track. Choose the provider account and review the inputs before you approve **Run once**. Each run may cost credits. If no file arrives, check the provider’s history before trying again.
 
 

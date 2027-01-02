@@ -113,6 +113,8 @@ fn main() {
             updates::open_update_releases,
             neural_hub::hub_connections,
             hub_audio,
+            hub_agent_catalog,
+            hub_agent_request,
             providers::provider_request,
             providers::provider_audio,
             engine::engine_available,
@@ -166,20 +168,77 @@ mod neural_hub;
 async fn hub_audio(window: tauri::WebviewWindow) -> Result<tauri::ipc::Response, String> {
     neural_hub::check(&window)?;
     let d = neural_hub::compose("audio.wav.v1", false).await?;
+    tauri::async_runtime::spawn_blocking(move || checked_take(&d))
+        .await.map_err(|_| "Could not review the take".to_string())?
+}
+
+fn checked_take(d: &serde_json::Value) -> Result<tauri::ipc::Response, String> {
     let path = d["path"].as_str().ok_or("Missing audio")?.to_owned();
+    use std::io::Read;
+    let mut data = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(200 * 1024 * 1024 + 1).read_to_end(&mut data))
+        .map_err(|_| "Cannot load the received take".to_string())?;
+    if data.len() <= 44
+        || data.len() > 200 * 1024 * 1024
+        || &data[..4] != b"RIFF"
+        || &data[8..16] != b"WAVEfmt "
+        || data[16..22] != [16, 0, 0, 0, 1, 0]
+        || !matches!(data[22..24], [1, 0] | [2, 0])
+        || data[34..36] != [16, 0]
+        || !(8000..=192000).contains(&u32::from_le_bytes(data[24..28].try_into().unwrap()))
+        || data[32..34] != [2 * data[22], 0]
+        || (data.len() - 44) % (2 * data[22] as usize) != 0
+        || &data[36..40] != b"data"
+        || data.len() != 44 + u32::from_le_bytes(data[40..44].try_into().unwrap()) as usize
+    {
+        return Err("Incomplete or unsupported Hub take".to_string());
+    }
+    Ok(tauri::ipc::Response::new(data))
+}
+
+#[tauri::command]
+fn hub_agent_catalog(window: tauri::WebviewWindow) -> Result<Vec<serde_json::Value>, String> {
+    neural_hub::check(&window)?;
+    if !mcp_enabled() {
+        return Ok(Vec::new());
+    }
+    #[cfg(neural_hub)]
+    return Ok(neural_hub::agent_tools());
+    #[cfg(not(neural_hub))]
+    Ok(Vec::new())
+}
+
+#[tauri::command]
+async fn hub_agent_request(
+    window: tauri::WebviewWindow,
+    context: String,
+    name: String,
+    arguments: serde_json::Value,
+) -> Result<tauri::ipc::Response, String> {
+    neural_hub::check(&window)?;
+    if !mcp_enabled() {
+        return Err("The editor was opened without --mcp.".into());
+    }
+    #[cfg(not(neural_hub))]
+    {
+        let _ = (context, name, arguments);
+        Err("Use the suite installation to connect to Hub.".into())
+    }
+    #[cfg(neural_hub)]
     tauri::async_runtime::spawn_blocking(move || {
-        use std::io::Read;
-        let mut data = Vec::new();
-        std::fs::File::open(path).and_then(|f| f.take(200 * 1024 * 1024 + 1).read_to_end(&mut data))
-            .map_err(|_| "Cannot load the received take".to_string())?;
-        if data.len() <= 44 || data.len() > 200 * 1024 * 1024 || &data[..4] != b"RIFF"
-            || &data[8..16] != b"WAVEfmt " || data[16..22] != [16,0,0,0,1,0]
-            || !matches!(data[22..24], [1,0] | [2,0]) || data[34..36] != [16,0]
-            || !(8000..=192000).contains(&u32::from_le_bytes(data[24..28].try_into().unwrap()))
-            || data[32..34] != [2*data[22],0] || (data.len()-44) % (2*data[22] as usize) != 0
-            || &data[36..40] != b"data" || data.len() != 44 + u32::from_le_bytes(data[40..44].try_into().unwrap()) as usize {
-            return Err("Incomplete or unsupported Hub take".to_string());
+        use neural_hub::AgentReply;
+        let job = arguments.get("jobId").cloned();
+        match neural_hub::agent_call(&context, &name, arguments)? {
+            AgentReply::Data(data) => Ok(tauri::ipc::Response::new(data.to_string())),
+            AgentReply::Media(item) => {
+                if item["output"]["kind"] != "audio.wav.v1" || item.get("id") != job.as_ref() {
+                    return Err("Unexpected Hub take.".into());
+                }
+                checked_take(&item)
+            }
         }
-        Ok(tauri::ipc::Response::new(data))
-    }).await.map_err(|_| "Could not review the take".to_string())?
+    })
+    .await
+    .map_err(|_| "Hub request interrupted".to_string())?
 }

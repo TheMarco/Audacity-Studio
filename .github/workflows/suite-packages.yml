@@ -1,7 +1,7 @@
 name: Suite packages
 on:
   push:
-    branches: [codex/suite-desktop-025]
+    branches: [codex/suite-desktop-027]
   workflow_dispatch:
 permissions:
   contents: read
@@ -83,7 +83,7 @@ jobs:
         with:
           repository: TheMarco/NeuralCreativeSuite
           path: .suite
-          ref: d15f6b9632d08c24f5045b8511dcb6d3e1e9db0c
+          ref: 250d5e0ff905637bb12c1cd88fedec925a579e95
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -222,7 +222,7 @@ jobs:
         with:
           repository: TheMarco/NeuralCreativeSuite
           path: .suite
-          ref: d15f6b9632d08c24f5045b8511dcb6d3e1e9db0c
+          ref: 250d5e0ff905637bb12c1cd88fedec925a579e95
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:

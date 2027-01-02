@@ -1550,6 +1550,7 @@ function resetView(){
   pressed($('#wave'),false);pressed($('#multi'),true);selection(null);
 }
 function replace(newTracks,name,newMarkers=[],grid=defaultGrid(),master=[],guide,submixes=[]){
+  delete activeTab.hubContext;
   helpDocument={};
   buses=submixes;
   patch=[];
@@ -2541,10 +2542,33 @@ function state(){
     tracks:tracks.map(trackState)};
 }
 
+// Use a fresh opaque identity for each document, including a reused empty tab.
+// The local MCP caller cannot choose another tab or receive its file path.
+async function hubRequest(name,args){
+  const tab=activeTab;
+  const context=tab.hubContext??=('audio:'+crypto.getRandomValues(new Uint32Array(4)).join('-'));
+  const unchanged=()=>activeTab===tab&&tab.hubContext===context;
+  const importing=name==='hub_import_result';
+  const version=revision;
+  try{
+    const result=await window.__TAURI__.core.invoke('hub_agent_request',{context,name,arguments:args});
+    if(!unchanged())throw Error('The audio document changed. Return to the original tab.');
+    if(!importing)return result;
+    const parts=await openAudio(result,'Neural Hub.wav');
+    const added=importedTracks('Neural Hub',parts);
+    if(!added.length||!unchanged()||version!==revision||busy||recording||drag||$('dialog[open]'))
+      throw Error('The edit changed. No tracks were added.');
+    pause();
+    append(added);
+    return {status:'imported',id:args.jobId,addedTracks:added.length};
+  }catch(error){throw Error(error?.message||String(error))}
+}
+
 async function operate(name,args){
   if(name==='studio_state')return state();
   if(busy||drag||recording||$('dialog[open]')||document.activeElement.matches('input'))
     throw Error('Finish the current edit or recording first');
+  if(name.startsWith('hub_'))return hubRequest(name,args);
   const index=args.track-1;
   const track=tracks[index];
   if(args.track&&!track)throw Error('Track does not exist');

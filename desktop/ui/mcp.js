@@ -73,7 +73,8 @@ function validate(tool,args){
   for(const [key,v] of Object.entries(args)){
     const spec=properties[key];
     if(!Object.hasOwn(properties,key)||
-      (spec.type==='integer'?!Number.isSafeInteger(v):typeof v!==spec.type)||
+      (spec.type==='integer'?!Number.isSafeInteger(v):spec.type==='array'?!Array.isArray(v):typeof v!==spec.type)||
+      (Array.isArray(v)&&(v.length<spec.minItems||v.length>spec.maxItems))||
       (typeof v==='number'&&(!Number.isFinite(v)||v<spec.minimum||v>spec.maximum))||
       (typeof v==='string'&&(!v.trim()||v.length>(spec.maxLength??4096)))||
       (spec.type==='object'&&(!v||Array.isArray(v)))||
@@ -84,8 +85,8 @@ function validate(tool,args){
   if(tool.name==='studio_transport'&&args.action==='seek'&&args.seconds===undefined)throw Error('Missing seconds');
 }
 
-export async function respond(line,editor,native=false){
-  const offered=native?[...tools,...nativeTools]:tools;
+export async function respond(line,editor,native=false,hubTools=[]){
+  const offered=[...tools,...(native?nativeTools:[]),...hubTools];
   let msg;
   const error=(code,message)=>({jsonrpc:'2.0',id:msg?.id??null,error:{code,message}});
   try{msg=JSON.parse(line)}catch{return error(-32700,'Parse error')}
@@ -116,12 +117,13 @@ export async function respond(line,editor,native=false){
 
 export async function serve(invoke,editor,onConnection,native=false){
   if(!await invoke('mcp_enabled'))return;
+  const hubTools=await invoke('hub_agent_catalog');
   onConnection(true);
   try{
     while(true){
       const line=await invoke('next_request');
       if(line===null)return;
-      const result=await respond(line,editor,native);
+      const result=await respond(line,editor,native,hubTools);
       if(result)await invoke('send_reply',{line:JSON.stringify(result)});
     }
   }finally{onConnection(false)}

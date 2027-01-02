@@ -1,5 +1,7 @@
 # Audacity Studio 4.2.0 for macOS
 
+**Suite 0.2.7** · For the Mac agent setup, see [the suite guide](https://github.com/TheMarco/NeuralCreativeSuite/blob/v0.2.7/docs/Editor%20agents.md). Windows and Linux use the [desktop assistant](../desktop/README.md#connect-an-assistant).
+
 **Neural Creative Suite 0.2.5** · Choose **Create in Neural Hub…** from Audio Generation on Mac or AI Studio on Windows and Linux. Select an audio tool. Review the returned audio before adding a track. Choose the provider account and review the inputs before you approve **Run once**. Each run may cost credits. If no file arrives, check the provider’s history before trying again.
 
 
